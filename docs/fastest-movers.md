@@ -20,3 +20,10 @@ that field. Until two compatible snapshots exist, both lists are empty and
 
 This is a ranking of observed moves, not a forecast or a liquidity filter.
 The dashboard shows the snapshot time so an interrupted ingest is visible.
+
+Half-hourly ingestion sends Telegram alerts for symbols newly entering either
+ranking list, provided the three-hour move is at least +3% for gainers or at most
+-3% for losers. Missing three-hour data does not qualify. A symbol that stays
+in the same list does not trigger a later alert merely by crossing this threshold.
+The threshold filters notifications; dashboard rankings retain all qualifying
+one-hour movers.
