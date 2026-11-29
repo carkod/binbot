@@ -1,5 +1,6 @@
 import {
   BotPosition,
+  BotStatus,
   EntryMode,
   MarketType,
   QuoteAsset,
@@ -45,6 +46,7 @@ describe("estimated exit PnL", () => {
 
   it("values saved contracts with their multiplier without applying leverage again", () => {
     const bot = makeBot({
+      status: BotStatus.ACTIVE,
       futures_leverage: 5,
       deal: { ...singleBot.deal, base_order_size: 200, opening_price: 100 },
     });
@@ -61,6 +63,7 @@ describe("estimated exit PnL", () => {
 
   it("uses filled entry and saved exit prices rather than the live market price", () => {
     const bot = makeBot({
+      status: BotStatus.ACTIVE,
       position: BotPosition.SHORT,
       deal: {
         ...singleBot.deal,
@@ -90,6 +93,7 @@ describe("estimated exit PnL", () => {
 
   it("uses the conditional entry price when valuing saved contracts", () => {
     const bot = makeBot({
+      status: BotStatus.PENDING,
       entry_mode: EntryMode.CONDITIONAL_LIMIT,
       entry_price: 50,
       deal: { ...singleBot.deal, base_order_size: 20, current_price: 100 },
@@ -108,6 +112,7 @@ describe("estimated exit PnL", () => {
       stopLoss: expect.closeTo(-6.5, 8),
       takeProfit: expect.closeTo(10, 8),
     });
+    bot.status = BotStatus.ACTIVE;
     bot.deal = { ...bot.deal, opening_price: 100, opening_qty: 2 };
     expect(estimateBotExitPnl(bot)).toEqual({
       stopLoss: expect.closeTo(-13, 8),
@@ -118,6 +123,40 @@ describe("estimated exit PnL", () => {
       stopLoss: expect.closeTo(-13, 8),
       takeProfit: expect.closeTo(20, 8),
     });
+  });
+
+  it("recalculates an unstarted futures order from edited margin despite a saved size", () => {
+    const bot = makeBot({
+      pair: "ARCUSDTM",
+      futures_leverage: 5,
+      fiat_order_size: 74.15,
+      stop_loss: 3,
+      deal: {
+        ...singleBot.deal,
+        base_order_size: 13401,
+        current_price: 0.027665,
+      },
+    });
+
+    expect(estimateBotExitPnl(bot).stopLoss).toBeCloseTo(-11.1225, 8);
+    bot.fiat_order_size = 37.075;
+    expect(estimateBotExitPnl(bot).stopLoss).toBeCloseTo(-5.56125, 8);
+  });
+
+  it("keeps submitted contract exposure when the margin field changes", () => {
+    const bot = makeBot({
+      status: BotStatus.PENDING,
+      futures_leverage: 5,
+      deal: { ...singleBot.deal, base_order_size: 200, current_price: 100 },
+    });
+
+    expect(
+      estimateBotExitPnl(bot, { contractMultiplier: 0.01 }).stopLoss,
+    ).toBeCloseTo(-13, 8);
+    bot.fiat_order_size = 50;
+    expect(
+      estimateBotExitPnl(bot, { contractMultiplier: 0.01 }).stopLoss,
+    ).toBeCloseTo(-13, 8);
   });
 
   it("estimates the trailing activation threshold when trailing is enabled", () => {

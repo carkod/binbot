@@ -179,7 +179,7 @@ class TopGainersLosersSeriesCrud:
         environment: str,
         frontend_domain: str,
     ) -> None:
-        """Alert fresh ranking entries with a matching three-hour move of at least 3%."""
+        """Alert new top-five entries with a matching three-hour move of at least 3%."""
         if (
             previous.recorded_at is None
             or previous.comparison_at is None
@@ -197,8 +197,8 @@ class TopGainersLosersSeriesCrud:
             ("Rising", 1, current.gainers, previous.gainers),
             ("Falling", -1, current.losers, previous.losers),
         ):
-            old_members = {mover.symbol for mover in old_movers}
-            for rank, mover in enumerate(movers, start=1):
+            old_members = {mover.symbol for mover in old_movers[:5]}
+            for rank, mover in enumerate(movers[:5], start=1):
                 if mover.symbol in old_members:
                     continue
                 if (

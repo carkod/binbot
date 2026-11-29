@@ -2,7 +2,7 @@ import { Provider } from "react-redux";
 import { vi } from "vitest";
 import { singleBot, type Bot } from "../../../features/bots/botInitialState";
 import { resetBot, setField } from "../../../features/bots/botSlice";
-import { EntryMode, MarketType } from "../../../utils/enums";
+import { BotStatus, EntryMode, MarketType } from "../../../utils/enums";
 import { act, render, screen } from "../../../utils/render";
 import { SymbolContext } from "../../hooks";
 import { makeStore } from "../../store";
@@ -71,6 +71,7 @@ it("updates both estimates as order size and exit settings change", () => {
 
 it("updates saved-contract estimates when the conditional entry price changes", () => {
   const store = renderPnl({
+    status: BotStatus.PENDING,
     pair: "BTCUSDTM",
     deal: { ...singleBot.deal, base_order_size: 200 },
   });
@@ -83,6 +84,25 @@ it("updates saved-contract estimates when the conditional entry price changes", 
 
   expect(screen.getByText("-5.00 USDT")).toBeTruthy();
   expect(screen.getByText("+10.00 USDT")).toBeTruthy();
+});
+
+it("halves ARC stop-loss PnL when preview margin is halved at 5x leverage", () => {
+  const store = renderPnl({
+    pair: "ARCUSDTM",
+    entry_price: 0.027665,
+    futures_leverage: 5,
+    fiat_order_size: 74.15,
+    stop_loss: 3,
+    deal: { ...singleBot.deal, base_order_size: 13401 },
+  });
+
+  expect(screen.getByText("-11.12 USDT")).toBeTruthy();
+
+  act(() => {
+    store.dispatch(setField({ name: "fiat_order_size", value: 37.075 }));
+  });
+
+  expect(screen.getByText("-5.56 USDT")).toBeTruthy();
 });
 
 it("shows unavailable until an order size is entered", () => {

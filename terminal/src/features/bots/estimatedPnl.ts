@@ -1,5 +1,5 @@
 import { entryReferencePrice } from "../../utils/charting/editing";
-import { BotPosition, MarketType } from "../../utils/enums";
+import { BotPosition, BotStatus, MarketType } from "../../utils/enums";
 import type { Bot } from "./botInitialState";
 
 /** Gross exit PnL in the pair's quote currency, before fees and slippage. */
@@ -25,10 +25,13 @@ export function estimateBotExitPnl(
 
   const baseOrderSize = bot.deal?.base_order_size ?? 0;
 
+  const isOrderPreview =
+    bot.status === BotStatus.INACTIVE && !bot.orders?.length;
+
   let quantity: number;
 
   if (bot.market_type === MarketType.FUTURES) {
-    if (baseOrderSize > 0) {
+    if (!isOrderPreview && baseOrderSize > 0) {
       if (!Number.isFinite(contractMultiplier) || contractMultiplier <= 0)
         return unavailable;
       // The saved base order is already a leveraged contract quantity.
@@ -38,9 +41,9 @@ export function estimateBotExitPnl(
         (bot.fiat_order_size * (bot.futures_leverage ?? futuresLeverage)) /
         entryPrice;
     }
-  } else if (bot.deal?.opening_qty > 0) {
+  } else if (!isOrderPreview && bot.deal?.opening_qty > 0) {
     quantity = bot.deal.opening_qty;
-  } else if (baseOrderSize > 0) {
+  } else if (!isOrderPreview && baseOrderSize > 0) {
     quantity = baseOrderSize / entryPrice;
   } else {
     if (bot.fiat !== bot.quote_asset) return unavailable;

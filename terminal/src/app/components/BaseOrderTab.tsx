@@ -76,14 +76,17 @@ const BaseOrderTab: FC<{
 
   const entryPriceEditedRef = useRef(false);
 
+  const fiatOrderSizeEditedRef = useRef(false);
+
   const initializedSymbolRef = useRef<string | null>(null);
 
   const {
     register,
+    getValues,
     setValue,
     watch,
     reset,
-    formState: { errors, touchedFields },
+    formState: { errors },
   } = useForm<FieldValues>({
     mode: "onTouched",
     reValidateMode: "onBlur",
@@ -114,19 +117,31 @@ const BaseOrderTab: FC<{
   };
 
   const addAvailableFiat = () => {
-    if (fiatAvailable) {
-      dispatch(setField({ name: "fiat_order_size", value: fiatAvailable }));
+    if (fiatAvailable > 0) {
+      fiatOrderSizeEditedRef.current = true;
+      setValue("fiat_order_size", fiatAvailable, {
+        shouldDirty: true,
+        shouldTouch: true,
+        shouldValidate: true,
+      });
     }
   };
 
   useEffect(() => {
-    const { unsubscribe } = watch((v, { name }) => {
-      if (v && v?.[name]) {
-        if (typeof v === "boolean") {
-          dispatch(setToggle({ name, value: v[name] }));
-        } else {
-          dispatch(setField({ name, value: v[name] }));
-        }
+    const { unsubscribe } = watch((values, { name }) => {
+      const value = name ? values[name] : undefined;
+
+      if (
+        !name ||
+        value === undefined ||
+        (typeof value === "number" && !Number.isFinite(value))
+      ) {
+        return;
+      }
+      if (typeof value === "boolean") {
+        dispatch(setToggle({ name, value }));
+      } else {
+        dispatch(setField({ name, value }));
       }
     });
 
@@ -154,10 +169,10 @@ const BaseOrderTab: FC<{
     isBusyBot,
   ]);
   useEffect(() => {
-    if (!touchedFields.fiat_order_size) {
+    if (getValues("fiat_order_size") !== bot.fiat_order_size) {
       setValue("fiat_order_size", bot.fiat_order_size);
     }
-  }, [bot.fiat_order_size, setValue, touchedFields.fiat_order_size]);
+  }, [bot.fiat_order_size, getValues, setValue]);
   useEffect(() => {
     if (!symbol || id) {
       initializedSymbolRef.current = null;
@@ -188,7 +203,7 @@ const BaseOrderTab: FC<{
       dispatch(setField({ name: "quote_asset", value: quoteAsset }));
     }
     if (
-      !touchedFields.fiat_order_size &&
+      !fiatOrderSizeEditedRef.current &&
       bot.fiat_order_size === 0 &&
       bot.status === BotStatus.INACTIVE &&
       isNewRoute
@@ -226,7 +241,6 @@ const BaseOrderTab: FC<{
     loadingSettings,
     quoteAsset,
     setSpinner,
-    touchedFields.fiat_order_size,
   ]);
   return (
     <Tabs.Panel id="base-order-tab" value={TabsKeys.MAIN} pt="md" mb={16}>
@@ -280,6 +294,19 @@ const BaseOrderTab: FC<{
                   {...register("fiat_order_size", {
                     required: "Fiat order size is required",
                     valueAsNumber: true,
+                    onChange: () => {
+                      fiatOrderSizeEditedRef.current = true;
+                    },
+                    onBlur: (event) => {
+                      const value = event.target.valueAsNumber;
+
+                      dispatch(
+                        setField({
+                          name: "fiat_order_size",
+                          value: Number.isFinite(value) ? value : 0,
+                        }),
+                      );
+                    },
                   })}
                   id="fiat_order_size"
                 />

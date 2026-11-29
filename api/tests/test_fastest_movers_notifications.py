@@ -88,6 +88,41 @@ def test_only_new_rising_and_falling_members_are_notified(delivery):
     assert f'href="{FRONTEND_DOMAIN}/bots/futures/new/D"' in falling
 
 
+@pytest.mark.parametrize("side", ["rising", "falling"])
+def test_notifications_include_new_entries_up_to_rank_five(side, delivery):
+    previous = snapshot(
+        SNAPSHOT_AT - timedelta(minutes=30), **{side: ("A", "B", "C", "D")}
+    )
+    current = snapshot(
+        **{side: ("A", "B", "C", "D", "NEW5", "NEW6", "NEW7", "NEW8", "NEW9", "NEW10")}
+    )
+
+    TopGainersLosersSeriesCrud.notify_fastest_movers(
+        previous, current, "test", FRONTEND_DOMAIN
+    )
+
+    delivery.assert_called_once()
+    assert "#NEW5" in delivery.call_args.args[0]
+    assert "Rank: 5" in delivery.call_args.args[0]
+
+
+@pytest.mark.parametrize("side", ["rising", "falling"])
+def test_entering_top_five_from_rank_six_triggers_a_notification(side, delivery):
+    previous = snapshot(
+        SNAPSHOT_AT - timedelta(minutes=30),
+        **{side: ("A", "B", "C", "D", "OLD5", "PROMOTED")},
+    )
+    current = snapshot(**{side: ("A", "B", "C", "D", "PROMOTED", "OLD5")})
+
+    TopGainersLosersSeriesCrud.notify_fastest_movers(
+        previous, current, "test", FRONTEND_DOMAIN
+    )
+
+    delivery.assert_called_once()
+    assert "#PROMOTED" in delivery.call_args.args[0]
+    assert "Rank: 5" in delivery.call_args.args[0]
+
+
 @pytest.mark.parametrize(
     "frontend_domain",
     [
