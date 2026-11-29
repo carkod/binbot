@@ -13,6 +13,8 @@ from api.databases.tables.top_gainers_losers_series_table import (
     TopGainersLosersSeriesTable,
 )
 
+FRONTEND_DOMAIN = "https://terminal.example"
+
 SNAPSHOT_AT = datetime(2026, 11, 27, 12, tzinfo=timezone.utc)
 
 
@@ -61,14 +63,18 @@ def snapshot(at=SNAPSHOT_AT, rising=(), falling=()):
 def test_unchanged_membership_is_quiet_even_when_ranks_change(delivery):
     previous = snapshot(SNAPSHOT_AT - timedelta(minutes=30), ("A", "B"), ("C",))
     current = snapshot(rising=("B", "A"), falling=("C",))
-    TopGainersLosersSeriesCrud.notify_fastest_movers(previous, current, "test")
+    TopGainersLosersSeriesCrud.notify_fastest_movers(
+        previous, current, "test", FRONTEND_DOMAIN
+    )
     delivery.assert_not_called()
 
 
 def test_only_new_rising_and_falling_members_are_notified(delivery):
     previous = snapshot(SNAPSHOT_AT - timedelta(minutes=30), ("A",), ("C",))
     current = snapshot(rising=("A", "B"), falling=("C", "D"))
-    TopGainersLosersSeriesCrud.notify_fastest_movers(previous, current, "test")
+    TopGainersLosersSeriesCrud.notify_fastest_movers(
+        previous, current, "test", FRONTEND_DOMAIN
+    )
     assert delivery.call_count == 2
     rising, falling = [call.args[0] for call in delivery.call_args_list]
     assert "#B" in rising
@@ -78,6 +84,33 @@ def test_only_new_rising_and_falling_members_are_notified(delivery):
     assert "3h price change: +10.00%" in rising
     assert "#D" in falling
     assert "Event: entered Falling" in falling
+    assert f'href="{FRONTEND_DOMAIN}/bots/futures/new/B"' in rising
+    assert f'href="{FRONTEND_DOMAIN}/bots/futures/new/D"' in falling
+
+
+@pytest.mark.parametrize(
+    "frontend_domain",
+    [
+        "https://terminal.example",
+        "https://terminal.example/",
+        "https://terminal.example/dashboard/",
+    ],
+)
+def test_notification_links_to_the_configured_futures_trade_page(
+    frontend_domain, delivery
+):
+    TopGainersLosersSeriesCrud.notify_fastest_movers(
+        snapshot(SNAPSHOT_AT - timedelta(minutes=30)),
+        snapshot(rising=("NESUSDTM",)),
+        "test",
+        frontend_domain,
+    )
+
+    delivery.assert_called_once()
+    assert (
+        f'<a href="{frontend_domain.rstrip("/")}/bots/futures/new/NESUSDTM">Dashboard trade</a>'
+        in delivery.call_args.args[0]
+    )
 
 
 @pytest.mark.parametrize("side,direction", [("rising", 1), ("falling", -1)])
@@ -103,7 +136,9 @@ def test_alert_requires_at_least_three_percent_over_three_hours_in_its_direction
         change_3h * direction if change_3h is not None else None
     )
 
-    TopGainersLosersSeriesCrud.notify_fastest_movers(previous, current, "test")
+    TopGainersLosersSeriesCrud.notify_fastest_movers(
+        previous, current, "test", FRONTEND_DOMAIN
+    )
 
     assert delivery.call_count == int(should_notify)
     if should_notify:
@@ -116,7 +151,7 @@ def test_alert_requires_at_least_three_percent_over_three_hours_in_its_direction
 def test_switching_sides_is_a_new_entry(delivery):
     previous = snapshot(SNAPSHOT_AT - timedelta(minutes=30), rising=("A",))
     TopGainersLosersSeriesCrud.notify_fastest_movers(
-        previous, snapshot(falling=("A",)), "test"
+        previous, snapshot(falling=("A",)), "test", FRONTEND_DOMAIN
     )
     delivery.assert_called_once()
     assert "entered Falling" in delivery.call_args.args[0]
@@ -125,7 +160,7 @@ def test_switching_sides_is_a_new_entry(delivery):
 def test_reentry_notifies_after_a_snapshot_outside_the_list(delivery):
     outside = snapshot(SNAPSHOT_AT - timedelta(minutes=30))
     TopGainersLosersSeriesCrud.notify_fastest_movers(
-        outside, snapshot(rising=("A",)), "test"
+        outside, snapshot(rising=("A",)), "test", FRONTEND_DOMAIN
     )
     delivery.assert_called_once()
 
@@ -136,7 +171,10 @@ def test_reentry_notifies_after_a_snapshot_outside_the_list(delivery):
 def test_only_alerts_inside_the_fifteen_minute_window_are_sent(age, clock, delivery):
     clock.now.return_value = SNAPSHOT_AT + age
     TopGainersLosersSeriesCrud.notify_fastest_movers(
-        snapshot(SNAPSHOT_AT - timedelta(minutes=30)), snapshot(rising=("A",)), "test"
+        snapshot(SNAPSHOT_AT - timedelta(minutes=30)),
+        snapshot(rising=("A",)),
+        "test",
+        FRONTEND_DOMAIN,
     )
     delivery.assert_not_called()
 
@@ -150,6 +188,7 @@ def test_expiry_is_checked_before_each_send(clock, delivery):
         snapshot(SNAPSHOT_AT - timedelta(minutes=30)),
         snapshot(rising=("A", "B")),
         "test",
+        FRONTEND_DOMAIN,
     )
     delivery.assert_called_once()
 
@@ -162,13 +201,18 @@ def test_waits_for_valid_hourly_rankings(missing_comparison, delivery):
         previous.comparison_at = None
     else:
         current.comparison_at = None
-    TopGainersLosersSeriesCrud.notify_fastest_movers(previous, current, "test")
+    TopGainersLosersSeriesCrud.notify_fastest_movers(
+        previous, current, "test", FRONTEND_DOMAIN
+    )
     delivery.assert_not_called()
 
 
 def test_missing_ingestion_slot_establishes_a_quiet_baseline(delivery):
     TopGainersLosersSeriesCrud.notify_fastest_movers(
-        snapshot(SNAPSHOT_AT - timedelta(hours=1)), snapshot(rising=("A",)), "test"
+        snapshot(SNAPSHOT_AT - timedelta(hours=1)),
+        snapshot(rising=("A",)),
+        "test",
+        FRONTEND_DOMAIN,
     )
     delivery.assert_not_called()
 

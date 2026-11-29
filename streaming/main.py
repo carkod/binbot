@@ -38,22 +38,28 @@ def run_positions(stop: Event) -> None:
     from streaming.position_manager import BaseStreaming, PositionManager
 
     bs = BaseStreaming()
-    while not stop.is_set():
-        sweep_started_at = monotonic()
-        for symbol in tuple(bs.active_bot_pairs):
+    try:
+        while not stop.is_set():
+            sweep_started_at = monotonic()
+            for symbol in tuple(bs.active_bot_pairs):
+                if stop.is_set():
+                    return
+                manager = PositionManager(bs, symbol)
+                manager.process_deal()
+                with get_db_session() as session:
+                    GridLadderLifecycle(bs, session).process_symbol(symbol)
+                touch_heartbeat()
+
             if stop.is_set():
                 return
-            manager = PositionManager(bs, symbol)
-            manager.process_deal()
-            with get_db_session() as session:
-                GridLadderLifecycle(bs, session).process_symbol(symbol)
+            bs.get_all_active_pairs()
             touch_heartbeat()
+            stop.wait(
+                max(0.0, SWEEP_INTERVAL_SECONDS - (monotonic() - sweep_started_at))
+            )
 
-        if stop.is_set():
-            return
-        bs.get_all_active_pairs()
-        touch_heartbeat()
-        stop.wait(max(0.0, SWEEP_INTERVAL_SECONDS - (monotonic() - sweep_started_at)))
+    finally:
+        bs.swing_protection_feed.close()
 
 
 async def supervise_cvd(stop: asyncio.Event) -> None:

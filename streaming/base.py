@@ -22,6 +22,7 @@ from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.utils import get_db_session
 from api.tools.config import Config
 from streaming.kucoin_rate_limiter import KucoinRateLimiter
+from streaming.swing_protection import SwingProtectionFeed
 
 
 class BaseStreaming:
@@ -46,6 +47,7 @@ class BaseStreaming:
             passphrase=self.config.kucoin_passphrase,
         )
         self.kucoin_rate_limiter = KucoinRateLimiter()
+        self.swing_protection_feed = SwingProtectionFeed(self.kucoin_futures_api)
         for api in (self.kucoin_api, self.kucoin_futures_api):
             transport_option = getattr(api, "http_transport_option", None)
             if transport_option is not None:
