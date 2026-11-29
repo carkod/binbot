@@ -131,6 +131,27 @@ class Lifecycle:
         bot_profit: float,
         now_ms: int,
     ) -> LifecycleEvaluation:
+        protection = None
+        bot = self.execution.active_bot
+        feed = getattr(self.base_streaming, "swing_protection_feed", None)
+        if (
+            feed is not None
+            and bot.name == "top_gainer_short"
+            and bot.market_type == MarketType.FUTURES
+            and bot.trailing
+            and current_price > 0
+            and bot.trailing_profit > 0.85
+        ):
+            protection = feed.resolve(
+                candles=completed_candles,
+                symbol=bot.pair,
+                position=bot.position,
+                reference_price=current_price,
+                now_ms=now_ms,
+                price_precision=self.execution.price_precision,
+                not_before_ms=bot.deal.opening_timestamp + 1,
+                max_distance_pct=min(2.5, bot.trailing_profit - 0.35),
+            )
         context = LifecycleContext(
             bot=self.execution.active_bot,
             current_price=current_price,
@@ -144,6 +165,7 @@ class Lifecycle:
             bot_profit=bot_profit,
             market_breadth=None,
             price_precision=self.execution.price_precision,
+            swing_protection=protection,
         )
         return self.context_evaluator.evaluate(context)
 

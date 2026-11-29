@@ -4,6 +4,7 @@ from typing import ClassVar, Protocol
 
 from pandas import DataFrame
 from pybinbot import BinanceKlineIntervals, BotModel, MarketBreadthSeries, Position
+from pybinbot.strategy.swing_protection import SwingProtection
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ class LifecycleContext:
     bot_profit: float
     market_breadth: MarketBreadthSeries | None = None
     price_precision: int = 8
+    swing_protection: SwingProtection | None = None
 
 
 class LifecycleStrategy(Protocol):

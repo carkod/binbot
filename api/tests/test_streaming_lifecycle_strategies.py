@@ -39,8 +39,9 @@ from streaming.strategies.liquidation_sweep_pump import (
 from streaming.strategies.mean_reversion_fade import (
     MeanReversionFadeLifecycleStrategy,
 )
+from pybinbot.strategy.swing_protection import SwingProtection
+
 from streaming.strategies.top_gainer_short import (
-    LowerHighSwing,
     TopGainerShortLifecycleStrategy,
 )
 from streaming.strategies.top_gainer_early_momentum import (
@@ -677,14 +678,8 @@ def test_top_gainer_short_lifecycle_uses_15m_candles_when_default_is_5m() -> Non
 
 
 def _confirmed_lower_high_context() -> LifecycleContext:
-    highs = [80.0 + index * 0.5 for index in range(30)]
-    highs.extend([110.0, 102.0, 95.0, 90.0, 94.0, 96.0, 97.0, 99.0, 95.0, 93.0])
-    lows = [high - 1.0 for high in highs]
-    lows[20] = 80.0
     candles = _candles(count=40, start=1_793_550_000_000)
-    for index, candle in enumerate(candles):
-        candle[2] = highs[index]
-        candle[3] = lows[index]
+    now_ms = candles[-1][6] + 1
     context = _context(
         name="top_gainer_short",
         position=Position.short,
@@ -692,130 +687,108 @@ def _confirmed_lower_high_context() -> LifecycleContext:
         completed_candles=candles,
         current_price=95.0,
         opening_timestamp=candles[32][0],
-        now_ms=candles[-1][6] + 1,
+        now_ms=now_ms,
     )
     context.bot.deal.stop_loss_price = 102.0
     context.bot.trailing_deviation = 4.5
     context.bot.trailing_profit = 4.5
-    return replace(context, price_precision=2)
+    return replace(
+        context,
+        price_precision=2,
+        swing_protection=SwingProtection(
+            interval_minutes=5,
+            swing_open_time_ms=now_ms - 15 * 60000,
+            confirmation_time_ms=now_ms - 1,
+            stop_price=97.0,
+            distance_pct=(97 / 95 - 1) * 100,
+            candle_range_pct=1.0,
+        ),
+    )
 
 
-def test_top_gainer_short_arms_native_trail_at_latest_confirmed_lower_high() -> None:
+def test_top_gainer_short_arms_native_trail_at_recent_refined_swing() -> None:
     context = _confirmed_lower_high_context()
-
     signal = TopGainerShortLifecycleStrategy().signal(context)
-
     assert signal.parameter_update is not None
-    assert signal.parameter_update.trailing_stop_price == 99.0
-    # The 37.5% swing exceeds trailing profit, so the deviation floors.
-    assert (
-        signal.parameter_update.trailing_deviation
-        == TopGainerShortLifecycleStrategy.MIN_TRAILING_DEVIATION_PCT
+    assert signal.parameter_update.trailing_stop_price == 97.0
+    assert signal.parameter_update.trailing_deviation == pytest.approx(
+        (97 / 95 - 1) * 100
     )
     assert signal.parameter_update.trailing_profit == 4.5
+    assert not signal.parameter_update.allow_stop_loss_widening
 
 
-def test_top_gainer_short_trailing_gap_equals_candle_swing_range(monkeypatch) -> None:
+@pytest.mark.parametrize("stop", [100.0, 102.0, 94.0])
+def test_refined_trail_must_be_profitable_and_on_the_protective_side(stop):
     context = _confirmed_lower_high_context()
-    monkeypatch.setattr(
-        TopGainerShortLifecycleStrategy,
-        "latest_lower_high",
-        classmethod(lambda cls, _context: LowerHighSwing(99.0, 3.0)),
-    )
-
-    signal = TopGainerShortLifecycleStrategy().signal(context)
-
-    assert signal.parameter_update is not None
-    assert signal.parameter_update.trailing_stop_price == 99.0
-    assert signal.parameter_update.trailing_deviation == 1.5
+    assert context.swing_protection is not None
+    candidate = replace(context.swing_protection, stop_price=stop)
     assert (
-        signal.parameter_update.trailing_profit
-        - signal.parameter_update.trailing_deviation
-        == 3.0
+        TopGainerShortLifecycleStrategy()
+        .signal(replace(context, swing_protection=candidate))
+        .parameter_update
+        is None
     )
 
 
-def test_top_gainer_short_rounds_low_price_pattern_stop_above_candle_high() -> None:
+def test_refined_swing_never_loosens_an_existing_trail():
     context = _confirmed_lower_high_context()
-    for candle in context.completed_candles:
-        candle[2] *= 0.00004
-        candle[3] *= 0.00004
-    context.completed_candles[37][2] = 0.0039601
-    context.bot.deal.opening_price = 0.004
-    context.bot.deal.stop_loss_price = 0.00408
-    context = replace(context, current_price=0.0038, price_precision=6)
-
-    signal = TopGainerShortLifecycleStrategy().signal(context)
-
-    assert signal.parameter_update is not None
-    assert signal.parameter_update.trailing_stop_price == 0.003961
-
-
-def test_top_gainer_short_does_not_arm_unprofitable_or_looser_pattern_stop() -> None:
-    context = _confirmed_lower_high_context()
-    context.bot.deal.opening_price = 98.0
-    assert TopGainerShortLifecycleStrategy().signal(context).parameter_update is None
-
-    context.bot.deal.opening_price = 100.0
-    context.bot.deal.trailing_stop_loss_price = 98.0
+    context.bot.deal.trailing_stop_loss_price = 96.0
     assert TopGainerShortLifecycleStrategy().signal(context).parameter_update is None
 
 
-def test_top_gainer_short_waits_for_confirmed_completed_pattern() -> None:
+@pytest.mark.parametrize("problem", ["missing", "old", "before_entry", "too_wide"])
+def test_missing_or_unsafe_refined_swing_keeps_existing_protection(problem):
     context = _confirmed_lower_high_context()
-
-    signal = TopGainerShortLifecycleStrategy().signal(
-        replace(context, completed_candles=context.completed_candles[:-1])
+    candidate = context.swing_protection
+    assert candidate is not None
+    if problem == "missing":
+        candidate = None
+    elif problem == "old":
+        candidate = replace(candidate, swing_open_time_ms=context.now_ms - 10800001)
+    elif problem == "before_entry":
+        candidate = replace(
+            candidate, swing_open_time_ms=context.bot.deal.opening_timestamp
+        )
+    else:
+        candidate = replace(candidate, distance_pct=3.1)
+    assert (
+        TopGainerShortLifecycleStrategy()
+        .signal(replace(context, swing_protection=candidate))
+        .parameter_update
+        is None
     )
 
-    assert signal.parameter_update is None
 
-
-def test_top_gainer_short_does_not_reuse_a_pattern_from_before_entry() -> None:
-    context = _confirmed_lower_high_context()
-    context.bot.deal.opening_timestamp = context.completed_candles[38][0]
-
-    assert TopGainerShortLifecycleStrategy().signal(context).parameter_update is None
-
-
-def test_top_gainer_short_keeps_existing_positions_on_their_original_stop_policy() -> (
-    None
-):
+def test_top_gainer_short_keeps_existing_positions_on_their_original_stop_policy():
     context = _confirmed_lower_high_context()
     context.bot.deal.opening_timestamp = (
         TopGainerShortLifecycleStrategy.STRUCTURAL_TRAIL_MIN_ENTRY_TIMESTAMP_MS - 1
     )
-
     assert TopGainerShortLifecycleStrategy().signal(context).parameter_update is None
 
 
-def test_top_gainer_short_places_structural_stop_through_native_exchange_path() -> None:
+def test_top_gainer_short_places_refined_stop_through_native_exchange_path():
     context = _confirmed_lower_high_context()
     signal = TopGainerShortLifecycleStrategy().signal(context)
-    place_trailing_stop_loss = Mock()
+    place = Mock()
     save = Mock()
-    update_parameters = Mock(return_value=context.bot)
+    update = Mock(return_value=context.bot)
     lifecycle = cast(Any, Lifecycle.__new__(Lifecycle))
     lifecycle.execution = types.SimpleNamespace(
         active_bot=context.bot,
-        update_parameters=update_parameters,
-        place_trailing_stop_loss=place_trailing_stop_loss,
+        update_parameters=update,
+        place_trailing_stop_loss=place,
         controller=types.SimpleNamespace(save=save),
     )
-
     lifecycle._apply_strategy_signal(
         LifecycleEvaluation(
             policy=TopGainerShortLifecycleStrategy.policy, signal=signal
         )
     )
-
-    assert context.bot.deal.trailing_stop_loss_price == 99.0
-    assert (
-        context.bot.trailing_deviation
-        == TopGainerShortLifecycleStrategy.MIN_TRAILING_DEVIATION_PCT
-    )
-    update_parameters.assert_called_once_with(allow_stop_loss_widening=False)
-    place_trailing_stop_loss.assert_called_once_with()
+    assert context.bot.deal.trailing_stop_loss_price == 97.0
+    update.assert_called_once_with(allow_stop_loss_widening=False)
+    place.assert_called_once_with()
     save.assert_called_once_with(context.bot)
 
 

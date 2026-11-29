@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
+from html import escape
 import logging
 from typing import Any, Iterable, cast
+from urllib.parse import quote
 
 from pybinbot import ExchangeId, KucoinFutures
 from pybinbot.shared.telegram_delivery import TelegramDelivery
@@ -161,7 +163,9 @@ class TopGainersLosersSeriesCrud:
                 current_movers = FastestMoversSnapshot.model_validate(
                     self.query_fastest_movers(limit=top, as_of=recorded_at)
                 )
-                self.notify_fastest_movers(previous_movers, current_movers, config.env)
+                self.notify_fastest_movers(
+                    previous_movers, current_movers, config.env, config.frontend_domain
+                )
             except Exception:
                 logging.exception(
                     "Fastest-mover notification failed; ingestion is committed"
@@ -173,6 +177,7 @@ class TopGainersLosersSeriesCrud:
         previous: FastestMoversSnapshot,
         current: FastestMoversSnapshot,
         environment: str,
+        frontend_domain: str,
     ) -> None:
         """Alert fresh ranking entries with a matching three-hour move of at least 3%."""
         if (
@@ -206,6 +211,10 @@ class TopGainersLosersSeriesCrud:
                     return
                 if delivery is None:
                     delivery = TelegramDelivery()
+                dashboard_url = (
+                    f"{frontend_domain.rstrip('/')}/bots/futures/new/"
+                    f"{quote(mover.symbol, safe='')}"
+                )
                 message = f"""
                     - [{environment}] <strong>#fastest_movers algorithm</strong> #{mover.symbol}
                     - Event: entered {side}
@@ -216,6 +225,7 @@ class TopGainersLosersSeriesCrud:
                     - Current price: {mover.last_price}
                     - Snapshot time: {current.recorded_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")}
                     - Autotrade: disabled, notification only
+                    - <a href="{escape(dashboard_url, quote=True)}">Dashboard trade</a>
                 """
                 delivery.send_once(
                     "\n".join(
