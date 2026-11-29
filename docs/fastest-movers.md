@@ -27,6 +27,3 @@ ranking list, provided the three-hour move is at least +3% for gainers or at mos
 in the same list does not trigger a later alert merely by crossing this threshold.
 The threshold filters notifications; dashboard rankings retain all qualifying
 one-hour movers.
-
-Each alert includes a Dashboard trade link to `/bots/futures/new/<symbol>`,
-using the configured `FRONTEND_DOMAIN`, matching Binquant strategy alerts.
