@@ -6,7 +6,8 @@ import {
   SimpleGrid,
   VisuallyHidden,
 } from "@mantine/core";
-import React, { useContext, useEffect, useState, type FC } from "react";
+import type { ChangeEvent, FC } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useImmer } from "use-immer";
 import {
   useDeactivateBotMutation,
@@ -187,7 +188,7 @@ export const BotsPage: FC<{}> = () => {
    * if we set all the states correctly before refetching (spinner, startDate, endDate, filterStatus)
    *
    */
-  const handleSearchBySymbol = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSearchBySymbol = (e: ChangeEvent<HTMLInputElement>) => {
     const pair = e.target.value;
 
     if (pair && pair.length > 0) {

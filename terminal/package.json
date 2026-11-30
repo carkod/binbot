@@ -20,7 +20,7 @@
     "@mantine/dates": "^9.8.1",
     "@mantine/hooks": "^9.8.1",
     "@reduxjs/toolkit": "^2.0.1",
-    "binbot-charts": "^0.17.3",
+    "binbot-charts": "^0.17.5",
     "dayjs": "^1.11.23",
     "moment": "^2.31.0",
     "motion": "^14.14.0",

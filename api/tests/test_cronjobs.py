@@ -22,7 +22,6 @@ def test_futures_snapshot_ingestion_uses_fixed_utc_half_hours(monkeypatch):
         "SymbolDataEtl",
         "SignalsCrud",
         "TopGainersLosersSeriesCrud",
-        "IngestWeb3Candidates",
     ):
         monkeypatch.setattr(cronjobs, name, Mock())
 

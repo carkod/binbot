@@ -113,10 +113,10 @@ signals, bots, grid ladders, and market samples are strings, not foreign keys to
 `symbol`. Likewise, `grid_order.exchange_order_id` is an exchange identifier,
 not a foreign key to `exchange_order`.
 
-### Table usage and cleanup
+### Table usage
 
-Across the current API, streaming service, cron jobs, terminal, brochure site,
-and shared `pybinbot` client, every application table has an active code path:
+The active tables used by the API, streaming service, cron jobs, terminal,
+brochure site, and shared `pybinbot` client are listed below:
 
 | Tables | Current use |
 | --- | --- |
@@ -126,16 +126,5 @@ and shared `pybinbot` client, every application table has an active code path:
 | `consolidated_balances`, `balances` | Scheduled balance snapshots and portfolio history. |
 | `market_breadth`, `top_gainers_losers_series`, `futures_price_sample` | Market breadth for binquant strategies; hourly ranking timestamps and full registered-futures price snapshots for the dashboard's seven-day gain/loss trend; price samples also support fastest movers. |
 | `cvd_bucket`, `cvd_minute` | See [market-wide CVD storage and coverage](market-cvd.md#universe-buckets-and-gaps). |
-| `binbot_user`, `inquirytable`, `web3_candidates` | Authentication, brochure site contact inquiries, and scheduled Web3 candidate ingestion/API. |
+| `binbot_user`, `inquirytable` | Authentication and brochure site contact inquiries. |
 | `alembic_version` | Alembic migration state; it must be retained. |
-
-No current table is a safe deletion candidate based on code usage alone. Older
-tables for paper trading (`paper_trading`, `fake_order`, `test_autotrade`), staging
-balances (`staging_balances`, `staging_consolidated_balances`), and asset indexes
-(`asset_index`, `symbol_index_link`) already have removal migrations. The former
-`top_gainers_losers` table was renamed to `top_gainers_losers_series`.
-
-This is a source-code audit, not a live database inventory: the configured
-PostgreSQL instance was unreachable during this review. Before removing a table
-from any deployment, compare its actual tables, row counts, dependencies, and
-Alembic revision with this schema.

@@ -29,6 +29,7 @@ import {
 import { SymbolContext } from "../../hooks";
 import { makeStore } from "../../store";
 import BaseOrderTab from "../BaseOrderTab";
+import PnlAnalysis from "../PnlAnalysis";
 
 const settingsResponse = vi.hoisted(() => ({
   data: { fiat: "USDT", base_order_size: 123 },
@@ -44,6 +45,11 @@ vi.mock("../../../features/autotradeApiSlice", async () => {
   };
 });
 
+vi.mock("../../../features/kucoinApiSlice", async () => ({
+  ...(await vi.importActual("../../../features/kucoinApiSlice")),
+  useFuturesContractQuery: () => ({ currentData: { multiplier: 1 } }),
+}));
+
 const symbolContextValue = {
   symbolsList: ["BTCUSDT", "ETHUSDT"],
   quoteAsset: "USDT",
@@ -53,7 +59,10 @@ const symbolContextValue = {
   isLoading: false,
 };
 
-function renderLeverage(botOverrides: Partial<Bot> = {}) {
+function renderLeverage(
+  botOverrides: Partial<Bot> = {},
+  fiatAvailable?: number,
+) {
   const store = makeStore();
 
   store.dispatch(
@@ -74,7 +83,8 @@ function renderLeverage(botOverrides: Partial<Bot> = {}) {
         <MemoryRouter initialEntries={["/bots/futures/new"]}>
           <Tabs value={TabsKeys.MAIN}>
             <Box>
-              <BaseOrderTab />
+              <BaseOrderTab fiatAvailable={fiatAvailable} />
+              <PnlAnalysis />
             </Box>
           </Tabs>
         </MemoryRouter>
@@ -85,6 +95,128 @@ function renderLeverage(botOverrides: Partial<Bot> = {}) {
 }
 
 describe("BaseOrderTab", () => {
+  it("updates preview PnLs after the margin input loses focus", async () => {
+    const user = userEvent.setup();
+
+    const store = renderLeverage({
+      pair: "ARCUSDTM",
+      futures_leverage: 5,
+      fiat_order_size: 74.15,
+      stop_loss: 3,
+      take_profit: 6,
+      deal: {
+        ...singleBot.deal,
+        current_price: 0.027665,
+        base_order_size: 13401,
+      },
+    });
+
+    const margin = testingScreen.getByRole("spinbutton", {
+      name: /Fiat order size/,
+    });
+
+    expect(testingScreen.getByText("-11.12 USDT")).toBeInTheDocument();
+    await user.clear(margin);
+    await user.type(margin, "37.075");
+    await user.tab();
+
+    expect(store.getState().bot.bot.fiat_order_size).toBe(37.075);
+    expect(margin).toHaveValue(37.075);
+    expect(testingScreen.getByText("-5.56 USDT")).toBeInTheDocument();
+    expect(testingScreen.getByText("+11.12 USDT")).toBeInTheDocument();
+  });
+
+  it("clears the preview estimates when margin is zero", async () => {
+    const user = userEvent.setup();
+
+    const store = renderLeverage({
+      fiat_order_size: 74.15,
+      deal: { ...singleBot.deal, current_price: 0.027665 },
+    });
+
+    const margin = testingScreen.getByRole("spinbutton", {
+      name: /Fiat order size/,
+    });
+
+    await user.clear(margin);
+    await user.type(margin, "0");
+    await user.tab();
+
+    expect(store.getState().bot.bot.fiat_order_size).toBe(0);
+    expect(testingScreen.getAllByText("Unavailable")).toHaveLength(2);
+  });
+
+  it("preserves zero after replacing the automatically filled margin", async () => {
+    const user = userEvent.setup();
+
+    const store = renderLeverage(
+      {
+        fiat_order_size: 0,
+        deal: { ...singleBot.deal, current_price: 0.027665 },
+      },
+      74.15,
+    );
+
+    const margin = testingScreen.getByRole("spinbutton", {
+      name: /Fiat order size/,
+    });
+
+    expect(margin).toHaveValue(74.15);
+    await user.clear(margin);
+    await user.type(margin, "0");
+    await user.tab();
+
+    expect(margin).toHaveValue(0);
+    expect(store.getState().bot.bot.fiat_order_size).toBe(0);
+    expect(testingScreen.getAllByText("Unavailable")).toHaveLength(2);
+  });
+
+  it("clears the preview on blur when the margin input is emptied", async () => {
+    const user = userEvent.setup();
+
+    const store = renderLeverage({
+      fiat_order_size: 74.15,
+      deal: { ...singleBot.deal, current_price: 0.027665 },
+    });
+
+    await user.clear(
+      testingScreen.getByRole("spinbutton", { name: /Fiat order size/ }),
+    );
+    await user.tab();
+
+    expect(store.getState().bot.bot.fiat_order_size).toBe(0);
+    expect(testingScreen.getAllByText("Unavailable")).toHaveLength(2);
+  });
+
+  it("fills Max and updates preview PnLs after the margin has been edited and blurred", async () => {
+    const user = userEvent.setup();
+
+    const store = renderLeverage(
+      {
+        futures_leverage: 5,
+        fiat_order_size: 74.15,
+        stop_loss: 3,
+        take_profit: 6,
+        deal: { ...singleBot.deal, current_price: 0.027665 },
+      },
+      100,
+    );
+
+    const margin = testingScreen.getByRole("spinbutton", {
+      name: /Fiat order size/,
+    });
+
+    await user.clear(margin);
+    await user.type(margin, "37.075");
+    await user.tab();
+    await user.click(testingScreen.getByRole("button", { name: "Max" }));
+
+    expect(margin).toHaveValue(100);
+    expect(store.getState().bot.bot.fiat_order_size).toBe(100);
+    expect(testingScreen.getByText("-15.00 USDT")).toBeInTheDocument();
+    expect(testingScreen.getByText("+30.00 USDT")).toBeInTheDocument();
+  });
+
   it("defaults to immediate with a null price and hides conditional fields", () => {
     const store = renderLeverage();
 

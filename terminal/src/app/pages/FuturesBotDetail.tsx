@@ -15,6 +15,7 @@ import BotChartTabs from "../components/BotChartTabs";
 import BotDetailTabs from "../components/BotDetailTabs";
 import BotInfo from "../components/BotInfo";
 import LogsInfo from "../components/LogsInfo";
+import PnlAnalysis from "../components/PnlAnalysis";
 import { useAppDispatch, useAppSelector } from "../hooks";
 import { SymbolProvider } from "../providers/SymbolProvider";
 import { SpinnerContext } from "../spinner-context";
@@ -143,6 +144,7 @@ export const FuturesBotDetail: FC<{}> = () => {
               </Card>
             </Grid.Col>
             <Grid.Col span={{ base: 12, md: 5 }}>
+              <PnlAnalysis />
               {accountData && <BalanceAnalysis accountData={accountData} />}
             </Grid.Col>
           </Grid>

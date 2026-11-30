@@ -23,7 +23,7 @@ from api.databases.tables.deal_table import DealTable  # noqa
 from api.databases.tables.order_table import ExchangeOrderTable  # noqa
 from api.databases.tables.user_table import UserTable  # noqa
 from api.databases.tables.bot_table import BotTable  # noqa
-from api.databases.web3_candidates import Web3CandidateTable  # noqa
+
 from api.databases.tables.account_balances import (  # noqa
     BalancesTable,
     ConsolidatedBalancesTable,

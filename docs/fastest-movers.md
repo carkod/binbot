@@ -21,12 +21,11 @@ that field. Until two compatible snapshots exist, both lists are empty and
 This is a ranking of observed moves, not a forecast or a liquidity filter.
 The dashboard shows the snapshot time so an interrupted ingest is visible.
 
-Half-hourly ingestion sends Telegram alerts for symbols newly entering either
-ranking list, provided the three-hour move is at least +3% for gainers or at most
--3% for losers. Missing three-hour data does not qualify. A symbol that stays
-in the same list does not trigger a later alert merely by crossing this threshold.
-The threshold filters notifications; dashboard rankings retain all qualifying
-one-hour movers.
-
-Each alert includes a Dashboard trade link to `/bots/futures/new/<symbol>`,
-using the configured `FRONTEND_DOMAIN`, matching Binquant strategy alerts.
+Half-hourly ingestion sends Telegram alerts for symbols newly entering the top
+five of either ranking list, provided the three-hour move is at least +3% for
+gainers or at most -3% for losers. Missing three-hour data does not qualify. A
+symbol that stays in the same top five does not trigger a later alert merely by
+crossing this threshold.
+A symbol moving from sixth place or lower into the top five counts as a new entry.
+The rank and three-hour thresholds filter notifications; dashboard rankings retain
+all qualifying one-hour movers.
