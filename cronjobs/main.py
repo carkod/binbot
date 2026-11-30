@@ -9,7 +9,6 @@ from api.charts.controllers import MarketDominationController
 from api.databases.utils import independent_session
 from pybinbot import configure_logging
 from api.tools.config import Config
-from api.web3_candidates.ingest_web3_candidates import IngestWeb3Candidates
 
 
 def main():
@@ -23,7 +22,6 @@ def main():
     top_gainers_losers_series_crud = TopGainersLosersSeriesCrud(
         session=independent_session()
     )
-    web3_candidates_ingester = IngestWeb3Candidates(session=independent_session())
 
     # Jobs should be distributed as far as possible from each other
     # to avoid overloading RAM and also avoid hitting rate limits due to high weight
@@ -62,14 +60,6 @@ def main():
         hour=1,
         minute=10,
         id="delete_old_top_gainers_losers_series",
-    )
-    scheduler.add_job(
-        func=web3_candidates_ingester.ingest_web3_candidates,
-        trigger="cron",
-        timezone=config.timezone,
-        hour=6,
-        minute=0,
-        id="ingest_web3_candidates",
     )
     scheduler.add_job(
         func=market_domination.ingest_market_breadth,

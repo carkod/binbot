@@ -1,11 +1,7 @@
 from datetime import datetime, timedelta, timezone
-from html import escape
-import logging
 from typing import Any, Iterable, cast
-from urllib.parse import quote
 
 from pybinbot import ExchangeId, KucoinFutures
-from pybinbot.shared.telegram_delivery import TelegramDelivery
 from sqlalchemy import Table, case, func, select as sa_select
 from sqlmodel import Session, col, delete, select
 
@@ -17,7 +13,6 @@ from api.databases.tables.top_gainers_losers_series_table import (
     TopGainersLosersSeriesTable,
 )
 from api.databases.utils import get_db_session
-from api.charts.models import FastestMoversSnapshot
 from api.tools.config import Config
 
 
@@ -98,8 +93,7 @@ class TopGainersLosersSeriesCrud:
             passphrase=config.kucoin_passphrase,
         )
         response = kucoin_futures_api.futures_market_api.get_all_symbols()
-        settings = AutotradeCrud(session=self._external_session).get_settings()
-        fiat = settings.fiat
+        fiat = AutotradeCrud(session=self._external_session).get_fiat()
         ranked = sorted(
             (
                 contract
@@ -110,19 +104,6 @@ class TopGainersLosersSeriesCrud:
             reverse=True,
         )
         recorded_at = datetime.now(timezone.utc)
-        previous_movers = None
-        if settings.telegram_signals:
-            with get_db_session(self._external_session) as session:
-                previous_ingestion_at = session.exec(
-                    select(func.max(TopGainersLosersSeriesTable.recorded_at)).where(
-                        TopGainersLosersSeriesTable.source == self.SOURCE
-                    )
-                ).one()
-            if previous_ingestion_at is not None:
-                previous_movers = FastestMoversSnapshot.model_validate(
-                    self.query_fastest_movers(limit=top, as_of=previous_ingestion_at)
-                )
-
         rows = [
             TopGainersLosersSeriesTable(
                 source=self.SOURCE,
@@ -156,82 +137,7 @@ class TopGainersLosersSeriesCrud:
             created = [TopGainersLosersSeriesTable(**row.model_dump()) for row in rows]
             if self._external_session is not None:
                 session.commit()
-        # The committed snapshot is also the membership checkpoint. Failed sends
-        # are not replayed when the next ingestion or a restarted worker runs.
-        if previous_movers is not None:
-            try:
-                current_movers = FastestMoversSnapshot.model_validate(
-                    self.query_fastest_movers(limit=top, as_of=recorded_at)
-                )
-                self.notify_fastest_movers(
-                    previous_movers, current_movers, config.env, config.frontend_domain
-                )
-            except Exception:
-                logging.exception(
-                    "Fastest-mover notification failed; ingestion is committed"
-                )
         return created
-
-    @staticmethod
-    def notify_fastest_movers(
-        previous: FastestMoversSnapshot,
-        current: FastestMoversSnapshot,
-        environment: str,
-        frontend_domain: str,
-    ) -> None:
-        """Alert new top-five entries with a matching three-hour move of at least 3%."""
-        if (
-            previous.recorded_at is None
-            or previous.comparison_at is None
-            or current.recorded_at is None
-            or current.comparison_at is None
-            or previous.source != current.source
-            or not timedelta(0)
-            < current.recorded_at - previous.recorded_at
-            <= timedelta(minutes=45)
-        ):
-            return
-        expires_at = current.recorded_at + timedelta(minutes=15)
-        delivery = None
-        for side, direction, movers, old_movers in (
-            ("Rising", 1, current.gainers, previous.gainers),
-            ("Falling", -1, current.losers, previous.losers),
-        ):
-            old_members = {mover.symbol for mover in old_movers[:5]}
-            for rank, mover in enumerate(movers[:5], start=1):
-                if mover.symbol in old_members:
-                    continue
-                if (
-                    mover.price_change_3h_percent is None
-                    or not mover.price_change_3h_percent * direction >= 3
-                ):
-                    continue
-                now = datetime.now(timezone.utc)
-                if not current.recorded_at <= now < expires_at:
-                    return
-                if delivery is None:
-                    delivery = TelegramDelivery()
-                dashboard_url = (
-                    f"{frontend_domain.rstrip('/')}/bots/futures/new/"
-                    f"{quote(mover.symbol, safe='')}"
-                )
-                message = f"""
-                    - [{environment}] <strong>#fastest_movers algorithm</strong> #{mover.symbol}
-                    - Event: entered {side}
-                    - Event ID: {current.recorded_at.isoformat()}
-                    - Rank: {rank}
-                    - 1h price change: {mover.price_change_1h_percent:+.2f}%
-                    - 3h price change: {mover.price_change_3h_percent:+.2f}%
-                    - Current price: {mover.last_price}
-                    - Snapshot time: {current.recorded_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")}
-                    - Autotrade: disabled, notification only
-                    - <a href="{escape(dashboard_url, quote=True)}">Dashboard trade</a>
-                """
-                delivery.send_once(
-                    "\n".join(
-                        line.strip() for line in message.splitlines() if line.strip()
-                    )
-                )
 
     def query_series(
         self, limit: int = 168, source: str = SOURCE
@@ -366,18 +272,12 @@ class TopGainersLosersSeriesCrud:
             for row in rows
         ]
 
-    def query_fastest_movers(
-        self, limit: int = 10, *, as_of: datetime | None = None
-    ) -> dict[str, Any]:
+    def query_fastest_movers(self, limit: int = 10) -> dict[str, Any]:
         """Rank actual one-hour price moves across the stored futures universe."""
         with get_db_session(self._external_session) as session:
             statement = select(FuturesPriceSampleTable.recorded_at).where(
                 FuturesPriceSampleTable.source == self.SOURCE
             )
-            if as_of is not None:
-                statement = statement.where(
-                    FuturesPriceSampleTable.recorded_at <= as_of
-                )
             timestamps = session.exec(
                 statement.distinct()
                 .order_by(col(FuturesPriceSampleTable.recorded_at).desc())

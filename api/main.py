@@ -21,7 +21,6 @@ from pybinbot import configure_logging
 from api.signals.routes import signals_blueprint
 from api.symbols.routes import symbols_blueprint
 from api.user.routes import user_blueprint
-from api.web3_candidates.routes import web3_candidates_blueprint
 
 configure_logging()
 
@@ -70,7 +69,6 @@ app.include_router(inquiries_router)
 app.include_router(portfolio_blueprint)
 app.include_router(signals_blueprint)
 app.include_router(grid_ladder_blueprint)
-app.include_router(web3_candidates_blueprint)
 
 
 @app.exception_handler(RequestValidationError)

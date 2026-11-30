@@ -3,6 +3,7 @@ import { selectBot } from "../../features/bots/botSlice";
 import { estimateBotExitPnl } from "../../features/bots/estimatedPnl";
 import { useFuturesContractQuery } from "../../features/kucoinApiSlice";
 import { MarketType } from "../../utils/enums";
+import { isPositiveFinite } from "../../utils/math";
 import { useAppSelector, useSymbolData } from "../hooks";
 
 export default function PnlAnalysis() {
@@ -41,11 +42,11 @@ export default function PnlAnalysis() {
             <Text
               fw={700}
               c={
-                value === null || value === 0
-                  ? undefined
+                isPositiveFinite(value ?? 0)
+                  ? "success.8"
                   : value < 0
                     ? "danger.8"
-                    : "success.8"
+                    : undefined
               }
             >
               {value === null

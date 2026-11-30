@@ -1,12 +1,12 @@
 import { Input, Stack, TextInput } from "@mantine/core";
-import React, { type FC } from "react";
+import type { ChangeEvent, FC, FocusEventHandler } from "react";
 
 type SettingsInputProps = {
   value?: string | number;
   name?: string;
   label: string;
-  handleChange?: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  handleBlur?: React.FocusEventHandler<HTMLInputElement>;
+  handleChange?: (e: ChangeEvent<HTMLInputElement>) => void;
+  handleBlur?: FocusEventHandler<HTMLInputElement>;
   errorMsg?: string;
   infoText?: string;
   type?: "text" | "number";
