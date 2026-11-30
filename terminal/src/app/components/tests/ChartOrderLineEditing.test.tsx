@@ -135,14 +135,35 @@ it.each([
 
     expect(store.getState().bot.focusedOrderLine).toBeNull();
     expect(editable()).toContain(lineId);
+    if (field !== "entry_price") {
+      const line = chart.props.orderLines.find((line) => line.id === lineId);
+
+      expect(line.formatText(price)).toContain(`${expected}%`);
+      expect(store.getState().bot.bot[field]).not.toBe(expected);
+    }
     act(() => chart.props.onOrderLineMove(lineId, price));
     expect(store.getState().bot.bot[field]).toBe(expected);
     expect(document.getElementById(field)).toHaveValue(expected);
     expect(
       chart.props.orderLines.find((line) => line.id === lineId)?.price,
     ).toBeCloseTo(price);
+    if (field !== "entry_price") {
+      expect(
+        chart.props.orderLines.find((line) => line.id === lineId)?.text,
+      ).toContain(`${expected}%`);
+    }
   },
 );
+it("shows rounded percentage labels during a drag without changing the bot settings", () => {
+  const store = setup(TabsKeys.STOPLOSS);
+
+  const line = chart.props.orderLines.find((line) => line.id === "stop_loss");
+
+  expect(line.formatText(97.12345)).toBe("Stop Loss 2.88%");
+  expect(line.formatText(95)).toBe("Stop Loss 5%");
+  expect(store.getState().bot.bot.stop_loss).toBe(3);
+  expect(testingScreen.getByLabelText(/Stop loss/)).toHaveValue(3);
+});
 it("updates the dropped line's field even when another input is focused", () => {
   const store = setup(TabsKeys.TAKEPROFIT);
 

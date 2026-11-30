@@ -21,6 +21,7 @@ import {
 } from "../../utils/charting/editing";
 import { updateOrderLines } from "../../utils/charting/index";
 import { BotPosition, BotStatus, MarketType } from "../../utils/enums";
+import { roundDecimals } from "../../utils/math";
 import { useAppDispatch, useAppSelector, useSymbolData } from "../hooks";
 import { type AppDispatch } from "../store";
 
@@ -100,30 +101,61 @@ const ChartContainer: FC<{
         }
       : undefined;
 
-  const currentOrderLines = useMemo(
-    () =>
-      updateOrderLines(
-        bot,
-        referencePrice,
-        previewTrailingSettings,
-        previewStopLossSettings,
-        previewTrailingDeviationSettings,
-      ).map((line) => ({
-        ...line,
-        editable:
-          bot.status !== BotStatus.COMPLETED &&
-          Object.values(fieldOrderLines).includes(line.id) &&
-          (line.id !== "base_order" || entryEditable),
-      })),
-    [
+  const currentOrderLines = useMemo(() => {
+    const lines = updateOrderLines(
       bot,
       referencePrice,
       previewTrailingSettings,
       previewStopLossSettings,
       previewTrailingDeviationSettings,
-      entryEditable,
-    ],
-  );
+    );
+
+    return lines.map((line) => {
+      const field = (
+        Object.entries(fieldOrderLines) as [OrderLineField, string][]
+      ).find(([, lineId]) => lineId === line.id)?.[0];
+
+      const editable =
+        bot.status !== BotStatus.COMPLETED &&
+        Boolean(field) &&
+        (line.id !== "base_order" || entryEditable);
+
+      const percentageReference =
+        field === "trailing_deviation"
+          ? lines.find((orderLine) => orderLine.id === "trailing_profit")?.price
+          : entryReferencePrice(bot, referencePrice);
+
+      return {
+        ...line,
+        editable,
+        formatText:
+          editable && field !== "entry_price"
+            ? (price: number) => {
+                const percentage = percentageFromOrderLine(
+                  field,
+                  price,
+                  percentageReference,
+                  bot.position,
+                );
+
+                return percentage === null
+                  ? line.text
+                  : line.text.replace(
+                      /\d+(?:\.\d+)?%/,
+                      `${roundDecimals(percentage, 2)}%`,
+                    );
+              }
+            : undefined,
+      };
+    });
+  }, [
+    bot,
+    referencePrice,
+    previewTrailingSettings,
+    previewStopLossSettings,
+    previewTrailingDeviationSettings,
+    entryEditable,
+  ]);
 
   const timescaleMarks = useMemo(
     () => updateTimescaleMarks(bot),
