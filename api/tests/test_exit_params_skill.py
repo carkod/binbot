@@ -22,6 +22,105 @@ analyze = module_from_spec(spec)
 spec.loader.exec_module(analyze)
 
 
+@pytest.fixture
+def credential_files(tmp_path, monkeypatch):
+    for key in (
+        "BINBOT_ENV_FILE",
+        "BINBOT_API_BASE",
+        "BINBOT_API_TOKEN",
+        "BINBOT_TERMINAL_API_BASE_URL",
+        "BINBOT_TERMINAL_API_TOKEN",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    binquant_env = tmp_path / "binquant.env"
+    binquant_local = tmp_path / "binquant.env.local"
+    binbot_env = tmp_path / "binbot.env"
+    monkeypatch.setattr(analyze, "BINQUANT_ENV_PATHS", (binquant_env, binquant_local))
+    monkeypatch.setattr(analyze, "DEFAULT_ENV_PATH", binbot_env)
+    return binquant_env, binquant_local, binbot_env
+
+
+def test_live_analysis_credentials_load_from_binquant_env_local(credential_files):
+    binquant_env, binquant_local, binbot_env = credential_files
+    binquant_env.write_text(
+        "BINBOT_TERMINAL_API_BASE_URL=https://old.example.com\n"
+        "BINBOT_TERMINAL_API_TOKEN=old-token\n"
+    )
+    binquant_local.write_text(
+        'BINBOT_TERMINAL_API_BASE_URL="https://live.example.com/"\n'
+        "BINBOT_TERMINAL_API_TOKEN='live-token'\n"
+    )
+    binbot_env.write_text("BACKEND_DOMAIN=http://localhost:8008\n")
+
+    assert analyze.load_credentials() == ("https://live.example.com", "live-token")
+
+
+def test_binbot_credentials_override_binquant_defaults(credential_files):
+    _, binquant_local, binbot_env = credential_files
+    binquant_local.write_text(
+        "BINBOT_TERMINAL_API_BASE_URL=https://live.example.com\n"
+        "BINBOT_TERMINAL_API_TOKEN=live-token\n"
+    )
+    binbot_env.write_text(
+        "BINBOT_API_BASE=https://binbot.example.com\nBINBOT_API_TOKEN=binbot-token\n"
+    )
+
+    assert analyze.load_credentials() == ("https://binbot.example.com", "binbot-token")
+
+
+@pytest.mark.parametrize(
+    "base_key,token_key",
+    [
+        ("BINBOT_API_BASE", "BINBOT_API_TOKEN"),
+        ("BINBOT_TERMINAL_API_BASE_URL", "BINBOT_TERMINAL_API_TOKEN"),
+    ],
+)
+def test_environment_credentials_override_file_aliases(
+    credential_files, monkeypatch, base_key, token_key
+):
+    _, _, binbot_env = credential_files
+    binbot_env.write_text(
+        "BINBOT_API_BASE=https://file.example.com\nBINBOT_API_TOKEN=file-token\n"
+    )
+    monkeypatch.setenv(base_key, "https://override.example.com/")
+    monkeypatch.setenv(token_key, "env-token")
+
+    assert analyze.load_credentials() == ("https://override.example.com", "env-token")
+
+
+def test_explicit_env_file_selects_only_that_file(credential_files, monkeypatch):
+    _, binquant_local, binbot_env = credential_files
+    binquant_local.write_text(
+        "BINBOT_TERMINAL_API_BASE_URL=https://live.example.com\n"
+        "BINBOT_TERMINAL_API_TOKEN=live-token\n"
+    )
+    binbot_env.write_text(
+        "BINBOT_API_BASE=https://selected.example.com\nBINBOT_API_TOKEN=selected-token\n"
+    )
+    monkeypatch.setenv("HOME", str(binbot_env.parent))
+    monkeypatch.setenv("BINBOT_ENV_FILE", "~/binbot.env")
+
+    assert analyze.load_credentials() == (
+        "https://selected.example.com",
+        "selected-token",
+    )
+
+
+def test_incomplete_explicit_env_file_requires_its_own_credentials(
+    credential_files, monkeypatch
+):
+    _, binquant_local, binbot_env = credential_files
+    binquant_local.write_text(
+        "BINBOT_TERMINAL_API_BASE_URL=https://live.example.com\n"
+        "BINBOT_TERMINAL_API_TOKEN=live-token\n"
+    )
+    binbot_env.write_text("BINBOT_TERMINAL_API_BASE_URL=https://selected.example.com\n")
+    monkeypatch.setenv("BINBOT_ENV_FILE", str(binbot_env))
+
+    with pytest.raises(SystemExit, match="Missing API credentials"):
+        analyze.load_credentials()
+
+
 def candle(open_time: int, high: float, low: float) -> list[float]:
     return [open_time, (high + low) / 2, high, low, (high + low) / 2]
 

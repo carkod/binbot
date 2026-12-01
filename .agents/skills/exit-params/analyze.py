@@ -7,9 +7,10 @@ Usage:
 
 Reads only. It never writes to the binbot API or to KuCoin.
 
-Credentials, in this order (never printed):
-    1. Environment variables BINBOT_API_BASE and BINBOT_API_TOKEN.
-    2. The file named by BINBOT_ENV_FILE, or ~/binquant/.env if unset.
+Credentials (never printed): BINBOT_TERMINAL_API_BASE_URL and
+BINBOT_TERMINAL_API_TOKEN, or BINBOT_API_BASE and BINBOT_API_TOKEN.
+Load ~/binquant/.env, ~/binquant/.env.local, then the binbot repository's .env.
+BINBOT_ENV_FILE selects a single file instead. Environment variables win.
 The KuCoin endpoints used here are public and need no credentials.
 
 Output: one JSON object on stdout. Exit code 0 on success.
@@ -26,7 +27,11 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-DEFAULT_ENV_PATH = Path.home() / "binquant" / ".env"
+DEFAULT_ENV_PATH = Path(__file__).resolve().parents[3] / ".env"
+BINQUANT_ENV_PATHS = (
+    Path.home() / "binquant" / ".env",
+    Path.home() / "binquant" / ".env.local",
+)
 KUCOIN = "https://api-futures.kucoin.com"
 BAR_MS = 15 * 60 * 1000
 # KuCoin returns the OLDEST bars from `from`, capped at about 200 per request.
@@ -57,21 +62,34 @@ def load_env(path: Path) -> dict[str, str]:
 
 
 def load_credentials() -> tuple[str, str]:
-    base = os.environ.get("BINBOT_API_BASE")
-    token = os.environ.get("BINBOT_API_TOKEN")
+    env_override = os.environ.get("BINBOT_ENV_FILE")
+    paths = (
+        (Path(env_override).expanduser(),)
+        if env_override
+        else (*BINQUANT_ENV_PATHS, DEFAULT_ENV_PATH)
+    )
+    sources = [load_env(path) for path in paths if path.is_file()]
+    sources.append(dict(os.environ))
+    base, token = "", ""
+    for values in sources:
+        base = (
+            values.get("BINBOT_API_BASE")
+            or values.get("BINBOT_TERMINAL_API_BASE_URL")
+            or base
+        )
+        token = (
+            values.get("BINBOT_API_TOKEN")
+            or values.get("BINBOT_TERMINAL_API_TOKEN")
+            or token
+        )
     if not base or not token:
-        env_path = Path(os.environ.get("BINBOT_ENV_FILE", DEFAULT_ENV_PATH))
-        if not env_path.is_file():
-            sys.exit(
-                "Missing credentials. Set BINBOT_API_BASE and BINBOT_API_TOKEN, "
-                "or point BINBOT_ENV_FILE at a file that defines them."
-            )
-        values = load_env(env_path)
-        base = base or values.get("BINBOT_API_BASE")
-        token = token or values.get("BINBOT_API_TOKEN")
-    if not base or not token:
-        sys.exit("BINBOT_API_BASE or BINBOT_API_TOKEN is not set.")
-    return base, token
+        sys.exit(
+            "Missing API credentials. Set BINBOT_TERMINAL_API_BASE_URL and "
+            "BINBOT_TERMINAL_API_TOKEN (or BINBOT_API_BASE and BINBOT_API_TOKEN) "
+            "in the environment, binbot .env or binquant .env.local. "
+            "BINBOT_ENV_FILE selects a different file."
+        )
+    return base.rstrip("/"), token
 
 
 def http_get(url: str, headers: dict[str, str] | None = None) -> dict:

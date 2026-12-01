@@ -23,8 +23,10 @@ The script uses only the Python standard library (Python 3.10 or later). It prin
 
 - Without `--bot-id`, the script uses the newest bot for that pair from the last 7 days. It takes position and size from that bot.
 - Without a bot, it assumes `short` and 20 USDT. Say so in the answer.
-- Credentials: set `BINBOT_API_BASE` and `BINBOT_API_TOKEN` in the environment. Or set `BINBOT_ENV_FILE` to a file that defines them. Default file: `~/binquant/.env`. Never print them.
-- KuCoin endpoints are public. Only the binbot calls (bot lookup, CVD) need the token. If the token is missing, stop and tell the user.
+- Reuse the live-analysis credentials: `BINBOT_TERMINAL_API_BASE_URL` and `BINBOT_TERMINAL_API_TOKEN`. The older names `BINBOT_API_BASE` and `BINBOT_API_TOKEN` also work and take precedence within each source.
+- Configuration loads `~/binquant/.env`, then `~/binquant/.env.local`, then the binbot repository's `.env` (`~/binbot/.env` here). Later sources override earlier credentials; shell environment variables take final precedence. Unrelated app settings such as `BACKEND_DOMAIN` do not override the terminal API URL.
+- Set `BINBOT_ENV_FILE` to select a single file instead of the default files; `~` is supported. Never print credentials or tokens, or write them to disk.
+- KuCoin endpoints are public. Only the binbot calls (bot lookup, CVD) need the token. If the URL or token is missing, stop and tell the user.
 - The script pages KuCoin klines in windows below the 200-bar cap. A single request returns the OLDEST bars, not the latest. Do not replace the paging.
 
 ## Step 2 - Read the output

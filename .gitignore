@@ -14,6 +14,9 @@ binbot-research/
 binquant/
 *.log
 binquant_telegram_user.session
+/ai_workflow/state.sqlite3*
+/ai_workflow/listener.lock
+/ai_workflow/.env
 
 # Editor directories and files
 !.vscode/extensions.json
