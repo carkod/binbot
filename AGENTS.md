@@ -14,6 +14,12 @@ This VS Code workspace spans several connected projects. When discussing or chan
 
 These projects are interconnected, and Codex conversations often refer across them. Prefer naming the project or path explicitly when a change crosses boundaries, especially when touching shared contracts between `binbot/api`, `binbot/terminal`, `binquant`, and `pybinbot`.
 
+## Agent Skills
+
+Shared skills live in `.agents/skills/<name>/` (a `SKILL.md` plus optional scripts). `.claude/skills/<name>` is a symlink to the same folder, so Claude and Codex or other GPT agents read one copy. Edit only the `.agents/skills` copy.
+
+- `exit-params`: given a KuCoin futures symbol, recommend `stop_loss`, `trailing_profit` and `trailing_deviation`, and say whether to leave a bot's values alone. It is read-only advice. Streaming remains the only component that changes orders. Run `python3 -I .agents/skills/exit-params/analyze.py SYMBOL`.
+
 ## Shared pybinbot Dependency
 
 - Consume pybinbot through published PyPI releases. Do not replace the dependency with a local path, editable checkout, or Git source override.
