@@ -345,12 +345,7 @@ def activate_bot(
             activated_bot = deal_gateway.open_deal(progress=progress)
             message = "Successfully activated bot."
             if activated_bot.status == Status.pending:
-                message = (
-                    "Conditional entry waiting for its limit price."
-                    if activated_bot.entry_mode == EntryMode.conditional_limit
-                    and activated_bot.deal.entry_client_oid is None
-                    else "Entry order submitted; bot pending exchange fill."
-                )
+                message = "Entry order submitted; bot pending exchange fill."
             elif bot_row.status == Status.active:
                 message = "Successfully updated bot."
             return BotResponse(message=message, data=activated_bot)

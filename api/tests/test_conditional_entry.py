@@ -82,34 +82,25 @@ def conditional_deal(monkeypatch):
         ),
     )
     monkeypatch.setattr("api.deals.conditional_entry.timestamp", lambda: 2000)
-    book = SimpleNamespace(
-        bids=[SimpleNamespace(price=10.1)],
-        asks=[SimpleNamespace(price=10.2)],
-        exchange_timestamp_ms=2000,
-    )
-    monkeypatch.setattr(
-        "api.deals.conditional_entry.load_futures_order_book",
-        lambda *args: book,
-    )
     balance = Mock(return_value=({}, 100, 100))
     monkeypatch.setattr(
         "api.deals.conditional_entry.KucoinFuturesBalance",
         lambda: SimpleNamespace(compute_futures_balance=balance),
     )
-    return execution, book, balance
+    return execution, balance
 
 
 @pytest.mark.parametrize(
     "position, price, expected",
     [(Position.short, 10.01, 10.1), (Position.long, 10.29, 10.2)],
 )
-def test_trigger_submits_limit_rounded_without_worsening_price(
+def test_activation_submits_limit_rounded_without_worsening_price(
     conditional_deal, position, price, expected
 ):
-    execution, _, _ = conditional_deal
+    execution, _ = conditional_deal
     execution.active_bot.position = position
     execution.active_bot.entry_price = price
-    result = execution.open_deal(trigger_entry=True)
+    result = execution.open_deal()
     args = execution.kucoin_futures_api.place_futures_order.call_args.kwargs
     assert args["price"] == expected
     assert args["post_only"] is False
@@ -118,28 +109,62 @@ def test_trigger_submits_limit_rounded_without_worsening_price(
     assert result.status == Status.pending
 
 
-def test_price_not_reached_does_not_spend_or_check_funds(conditional_deal):
-    execution, _, balance = conditional_deal
+def test_limit_is_placed_right_away_even_when_the_market_has_not_reached_it(
+    conditional_deal,
+):
+    execution, balance = conditional_deal
+    execution.active_bot.position = Position.short
     execution.active_bot.entry_price = 11
-    execution.open_deal(trigger_entry=True)
-    execution.kucoin_futures_api.place_futures_order.assert_not_called()
-    balance.assert_not_called()
+    result = execution.open_deal()
+    args = execution.kucoin_futures_api.place_futures_order.call_args.kwargs
+    assert args["price"] == pytest.approx(11)
+    assert result.status == Status.pending
+    assert result.deal.entry_client_oid == args["client_oid"]
+    balance.assert_called_once()
 
 
-def test_manual_activation_arms_without_submitting(conditional_deal):
-    execution, _, balance = conditional_deal
+def test_manual_activation_submits_the_limit_order_immediately(conditional_deal):
+    execution, _ = conditional_deal
     execution.active_bot.status = Status.inactive
     result = execution.open_deal()
+    execution.kucoin_futures_api.place_futures_order.assert_called_once()
     assert result.status == Status.pending
+    assert result.deal.entry_client_oid is not None
+    assert len(result.orders) == 1
+
+
+def test_activation_without_a_free_slot_waits_and_streaming_submits_later(
+    conditional_deal, monkeypatch
+):
+    execution, _ = conditional_deal
+    execution.active_bot.status = Status.inactive
+
+    def slots(limit):
+        monkeypatch.setattr(
+            "api.deals.conditional_entry.AutotradeCrud",
+            lambda _session: SimpleNamespace(
+                get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=limit)
+            ),
+        )
+
+    slots(0)
+    with pytest.raises(BinbotErrors, match="Waiting for an available bot slot"):
+        execution.open_deal()
+    assert execution.active_bot.status == Status.pending
     execution.kucoin_futures_api.place_futures_order.assert_not_called()
-    balance.assert_not_called()
+
+    slots(10)
+    lifecycle = Lifecycle.__new__(Lifecycle)
+    lifecycle.execution = execution
+    result = lifecycle.process_tick()
+    execution.kucoin_futures_api.place_futures_order.assert_called_once()
+    assert result.deal.entry_client_oid is not None
 
 
-@pytest.mark.parametrize("trigger_entry", [False, True])
-def test_closed_candidate_cannot_be_reactivated(conditional_deal, trigger_entry):
-    execution, _, balance = conditional_deal
+def test_closed_candidate_cannot_be_reactivated(conditional_deal):
+    execution, balance = conditional_deal
     execution.active_bot.status = Status.closed
-    result = execution.open_deal(trigger_entry=trigger_entry)
+    result = execution.open_deal()
     assert result.status == Status.closed
     execution.controller.save.assert_not_called()
     execution.kucoin_futures_api.place_futures_order.assert_not_called()
@@ -147,7 +172,7 @@ def test_closed_candidate_cannot_be_reactivated(conditional_deal, trigger_entry)
 
 
 def test_closed_candidate_is_not_processed_by_streaming(conditional_deal):
-    execution, _, balance = conditional_deal
+    execution, balance = conditional_deal
     execution.active_bot.status = Status.closed
     lifecycle = Lifecycle.__new__(Lifecycle)
     lifecycle.execution = execution
@@ -157,10 +182,10 @@ def test_closed_candidate_is_not_processed_by_streaming(conditional_deal):
 
 
 def test_insufficient_funds_archives_unsubmitted_candidate(conditional_deal):
-    execution, _, balance = conditional_deal
+    execution, balance = conditional_deal
     balance.return_value = ({}, 0, 0)
     with pytest.raises(ConditionalEntryClosed):
-        execution.open_deal(trigger_entry=True)
+        execution.open_deal()
     execution.controller.delete.assert_not_called()
     execution.controller.save.assert_called_once_with(execution.active_bot)
     assert execution.active_bot.status == Status.closed
@@ -168,14 +193,15 @@ def test_insufficient_funds_archives_unsubmitted_candidate(conditional_deal):
     execution.kucoin_futures_api.place_futures_order.assert_not_called()
 
 
-@pytest.mark.parametrize("trigger_entry", [False, True])
+@pytest.mark.parametrize("initial_status", [Status.inactive, Status.pending])
 def test_expired_candidate_is_closed_without_submission(
-    conditional_deal, trigger_entry
+    conditional_deal, initial_status
 ):
-    execution, _, balance = conditional_deal
+    execution, balance = conditional_deal
+    execution.active_bot.status = initial_status
     execution.active_bot.entry_expires_at = 2000
     with pytest.raises(ConditionalEntryClosed, match="expired before"):
-        execution.open_deal(trigger_entry=trigger_entry)
+        execution.open_deal()
     execution.controller.delete.assert_not_called()
     execution.controller.save.assert_called_once_with(execution.active_bot)
     assert execution.active_bot.status == Status.closed
@@ -186,11 +212,11 @@ def test_expired_candidate_is_closed_without_submission(
 def test_candidate_expiring_during_sizing_is_closed_before_submission(
     conditional_deal, monkeypatch
 ):
-    execution, _, balance = conditional_deal
-    times = iter([2000, 2000, 2000, 100_000])
+    execution, balance = conditional_deal
+    times = iter([2000, 2000, 100_000])
     monkeypatch.setattr("api.deals.conditional_entry.timestamp", lambda: next(times))
     with pytest.raises(ConditionalEntryClosed, match="expired before submission"):
-        execution.open_deal(trigger_entry=True)
+        execution.open_deal()
     balance.assert_called_once()
     execution.controller.delete.assert_not_called()
     execution.controller.save.assert_called_once_with(execution.active_bot)
@@ -199,7 +225,7 @@ def test_candidate_expiring_during_sizing_is_closed_before_submission(
 
 
 def test_lifecycle_returns_persisted_closed_candidate(conditional_deal):
-    execution, _, _ = conditional_deal
+    execution, _ = conditional_deal
     execution.active_bot.entry_expires_at = 2000
     lifecycle = Lifecycle.__new__(Lifecycle)
     lifecycle.execution = execution
@@ -207,14 +233,6 @@ def test_lifecycle_returns_persisted_closed_candidate(conditional_deal):
     assert result.status == Status.closed
     execution.controller.delete.assert_not_called()
     execution.controller.save.assert_called_once_with(result)
-
-
-def test_stale_quote_does_not_trigger(conditional_deal):
-    execution, book, balance = conditional_deal
-    book.exchange_timestamp_ms = -4000
-    with pytest.raises(Exception, match="fresh order book"):
-        execution.open_deal(trigger_entry=True)
-    balance.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -227,7 +245,7 @@ def test_stale_quote_does_not_trigger(conditional_deal):
 def test_mode_changed_after_dispatch_never_submits_using_the_stale_workflow(
     conditional_deal, monkeypatch, original_mode, persisted_mode
 ):
-    execution, _, balance = conditional_deal
+    execution, balance = conditional_deal
     execution.active_bot.entry_mode = original_mode
     persisted = execution.active_bot.model_copy(deep=True)
     persisted.entry_mode = persisted_mode
@@ -248,7 +266,7 @@ def test_mode_changed_after_dispatch_never_submits_using_the_stale_workflow(
 
 
 def test_conditional_pending_never_uses_immediate_exit_activation(conditional_deal):
-    execution, _, _ = conditional_deal
+    execution, _ = conditional_deal
     execution.awaiting_close_confirmation = lambda: False
     execution.open_deal = Mock()
     lifecycle = Lifecycle.__new__(Lifecycle)
@@ -258,8 +276,8 @@ def test_conditional_pending_never_uses_immediate_exit_activation(conditional_de
 
 
 def test_expiry_uses_absolute_deadline_after_submission(conditional_deal):
-    execution, _, _ = conditional_deal
-    execution.open_deal(trigger_entry=True)
+    execution, _ = conditional_deal
+    execution.open_deal()
     position = FuturesPosition.__new__(FuturesPosition)
     position.execution = execution
     order = execution.active_bot.orders[0]
@@ -272,8 +290,8 @@ def test_expiry_uses_absolute_deadline_after_submission(conditional_deal):
 def test_expiry_retains_bot_when_cancellation_finds_exposure(
     conditional_deal, monkeypatch
 ):
-    execution, _, _ = conditional_deal
-    execution.open_deal(trigger_entry=True)
+    execution, _ = conditional_deal
+    execution.open_deal()
     position = FuturesPosition.__new__(FuturesPosition)
     position.execution = execution
     monkeypatch.setattr(
@@ -308,8 +326,8 @@ def test_submitted_expiry_closes_only_after_confirming_no_fills_or_position(
     actual_fill,
     closed,
 ):
-    execution, _, _ = conditional_deal
-    execution.open_deal(trigger_entry=True)
+    execution, _ = conditional_deal
+    execution.open_deal()
     execution.controller.save.reset_mock()
     execution.controller.update_order = Mock()
     execution._actual_fill = Mock(return_value=actual_fill)
@@ -379,8 +397,8 @@ def test_submitted_expiry_closes_only_after_confirming_no_fills_or_position(
 def test_unresolved_entry_fill_is_saved_in_bot_logs(
     conditional_deal, monkeypatch, caplog
 ):
-    execution, _, _ = conditional_deal
-    execution.open_deal(trigger_entry=True)
+    execution, _ = conditional_deal
+    execution.open_deal()
     execution.controller.save.reset_mock()
     execution._actual_fill = Mock(return_value=(2, 0))
     position = FuturesPosition.__new__(FuturesPosition)
@@ -489,17 +507,25 @@ def test_waiting_candidates_do_not_take_slots_but_submitted_entries_do(
 def test_repeated_trigger_adopts_submitted_order_without_spending_twice(
     conditional_deal,
 ):
-    execution, _, balance = conditional_deal
-    execution.open_deal(trigger_entry=True)
+    execution, balance = conditional_deal
+    execution.open_deal()
     execution.base_order()
     execution.kucoin_futures_api.place_futures_order.assert_called_once()
     balance.assert_called_once()
 
 
-def test_stale_worker_does_not_activate_a_disarmed_candidate(conditional_deal):
-    execution, _, balance = conditional_deal
-    execution.active_bot.status = Status.inactive
-    result = execution.open_deal(trigger_entry=True)
+def test_stale_worker_does_not_revive_a_candidate_deactivated_meanwhile(
+    conditional_deal, monkeypatch
+):
+    execution, balance = conditional_deal
+    # Streaming still holds the bot as pending, but the database says inactive.
+    deactivated = execution.active_bot.model_copy(deep=True)
+    deactivated.status = Status.inactive
+    monkeypatch.setattr(
+        "api.deals.conditional_entry.submission_guard",
+        lambda _bot_id: nullcontext((deactivated, Mock())),
+    )
+    result = execution.open_deal()
     assert result.status == Status.inactive
     balance.assert_not_called()
     execution.kucoin_futures_api.place_futures_order.assert_not_called()
@@ -509,7 +535,7 @@ def test_stale_worker_does_not_activate_a_disarmed_candidate(conditional_deal):
 def test_deactivation_uses_fresh_entry_state_before_reporting_success(
     conditional_deal, monkeypatch, entry_started
 ):
-    execution, _, balance = conditional_deal
+    execution, balance = conditional_deal
     fresh = execution.active_bot.model_copy(deep=True)
     if entry_started:
         fresh.deal.entry_client_oid = "submission-in-progress"
@@ -536,7 +562,7 @@ def test_deactivation_uses_fresh_entry_state_before_reporting_success(
 def test_deactivation_and_submission_serialize_before_claiming_a_candidate_stopped(
     conditional_deal, monkeypatch, tmp_path, stop_first
 ):
-    execution, _, _ = conditional_deal
+    execution, _ = conditional_deal
     engine = create_engine(f"sqlite:///{tmp_path / 'stop-race.db'}")
     SQLModel.metadata.create_all(engine)
     with Session(engine) as session:
@@ -619,7 +645,6 @@ def test_deactivation_and_submission_serialize_before_claiming_a_candidate_stopp
     "failure, expected",
     [
         ("price", "Conditional entry requires an entry price"),
-        ("book", "Conditional entry requires a fresh order book"),
         ("size", "Fiat order size must be set."),
         ("capacity", "Waiting for an available bot slot"),
         ("margin", "Insufficient margin including fees"),
@@ -628,11 +653,9 @@ def test_deactivation_and_submission_serialize_before_claiming_a_candidate_stopp
 def test_submission_failures_are_timestamped_persisted_and_still_abort(
     conditional_deal, monkeypatch, failure, expected
 ):
-    execution, book, _ = conditional_deal
+    execution, _ = conditional_deal
     if failure == "price":
         execution.active_bot.entry_price = None
-    elif failure == "book":
-        book.exchange_timestamp_ms = -4000
     elif failure == "size":
         execution.active_bot.fiat_order_size = 0
     elif failure == "capacity":
@@ -646,7 +669,7 @@ def test_submission_failures_are_timestamped_persisted_and_still_abort(
         execution.validate_entry_margin = Mock(side_effect=BinbotErrors(expected))
 
     with pytest.raises(BinbotErrors, match=expected):
-        execution.open_deal(trigger_entry=True)
+        execution.open_deal()
 
     bot = execution.active_bot
     message = f"Conditional entry deferred: {expected}"
@@ -662,10 +685,10 @@ def test_submission_failures_are_timestamped_persisted_and_still_abort(
 def test_repeated_streaming_failure_returns_refreshed_bot_without_repeating_log(
     conditional_deal,
 ):
-    execution, book, _ = conditional_deal
+    execution, _ = conditional_deal
     persisted_bot = execution.active_bot
     execution.active_bot = persisted_bot.model_copy(deep=True)
-    book.exchange_timestamp_ms = -4000
+    persisted_bot.fiat_order_size = 0
     lifecycle = Lifecycle.__new__(Lifecycle)
     lifecycle.execution = execution
 
@@ -680,14 +703,15 @@ def test_repeated_streaming_failure_returns_refreshed_bot_without_repeating_log(
     execution.kucoin_futures_api.place_futures_order.assert_not_called()
 
 
-@pytest.mark.parametrize("trigger_entry", [False, True])
+@pytest.mark.parametrize("initial_status", [Status.inactive, Status.pending])
 def test_closed_candidate_persists_timestamped_reason_once(
-    conditional_deal, trigger_entry
+    conditional_deal, initial_status
 ):
-    execution, _, _ = conditional_deal
+    execution, _ = conditional_deal
+    execution.active_bot.status = initial_status
     execution.active_bot.entry_expires_at = 2000
     with pytest.raises(ConditionalEntryClosed):
-        execution.open_deal(trigger_entry=trigger_entry)
+        execution.open_deal()
     assert execution.active_bot.logs[-1].startswith("[")
     assert "Conditional entry closed: expired before" in execution.active_bot.logs[-1]
     execution.controller.update_logs.assert_not_called()
@@ -695,20 +719,20 @@ def test_closed_candidate_persists_timestamped_reason_once(
 
 
 def test_log_persistence_failure_does_not_hide_submission_failure(conditional_deal):
-    execution, book, _ = conditional_deal
-    book.exchange_timestamp_ms = -4000
+    execution, _ = conditional_deal
+    execution.active_bot.fiat_order_size = 0
     execution.controller.update_logs.side_effect = RuntimeError("Database unavailable")
-    with pytest.raises(BinbotErrors, match="fresh order book"):
-        execution.open_deal(trigger_entry=True)
-    assert "fresh order book" in execution.active_bot.logs[-1]
+    with pytest.raises(BinbotErrors, match="Fiat order size"):
+        execution.open_deal()
+    assert "Fiat order size" in execution.active_bot.logs[-1]
 
 
 def test_failure_log_survives_exception_without_overwriting_bot_state(
     conditional_deal, monkeypatch
 ):
-    execution, book, _ = conditional_deal
+    execution, _ = conditional_deal
     bot = execution.active_bot
-    book.exchange_timestamp_ms = -4000
+    bot.fiat_order_size = 0
     engine = create_engine("sqlite://")
     SQLModel.metadata.create_all(engine)
     with Session(engine) as session:
@@ -730,8 +754,8 @@ def test_failure_log_survives_exception_without_overwriting_bot_state(
     )
     execution.controller = BotTableCrud()
 
-    with pytest.raises(BinbotErrors, match="fresh order book"):
-        execution.open_deal(trigger_entry=True)
+    with pytest.raises(BinbotErrors, match="Fiat order size"):
+        execution.open_deal()
 
     with Session(engine) as session:
         row = session.get(BotTable, bot.id)
@@ -741,7 +765,7 @@ def test_failure_log_survives_exception_without_overwriting_bot_state(
         assert len(row.logs) == 2
         assert row.logs[0] == "Existing message"
         assert row.logs[1].partition("] ")[2] == (
-            "Conditional entry deferred: Conditional entry requires a fresh order book"
+            "Conditional entry deferred: Fiat order size must be set."
         )
     engine.dispose()
 
@@ -749,8 +773,8 @@ def test_failure_log_survives_exception_without_overwriting_bot_state(
 def test_activation_returns_current_conditional_failure_logs_without_double_logging(
     conditional_deal, monkeypatch
 ):
-    execution, book, _ = conditional_deal
-    book.exchange_timestamp_ms = -4000
+    execution, _ = conditional_deal
+    execution.active_bot.fiat_order_size = 0
     loaded_bot = execution.active_bot.model_copy(deep=True)
     monkeypatch.setattr(
         "api.bots.routes.BotTableCrud",
@@ -759,7 +783,7 @@ def test_activation_returns_current_conditional_failure_logs_without_double_logg
     monkeypatch.setattr(BotModel, "dump_from_table", staticmethod(lambda row: row))
     gateway = SimpleNamespace(
         deal=execution,
-        open_deal=lambda **kwargs: execution.open_deal(trigger_entry=True),
+        open_deal=lambda **kwargs: execution.open_deal(),
         update_logs=Mock(),
     )
     monkeypatch.setattr("api.bots.routes.DealGateway", lambda *args, **kwargs: gateway)
@@ -773,6 +797,6 @@ def test_activation_returns_current_conditional_failure_logs_without_double_logg
 
     assert response.error == 1
     assert response.data is execution.active_bot
-    assert "fresh order book" in response.data.logs[-1]
+    assert "Fiat order size" in response.data.logs[-1]
     execution.controller.update_logs.assert_called_once()
     gateway.update_logs.assert_not_called()

@@ -862,7 +862,7 @@ class Lifecycle:
             and bot.deal.opening_qty == 0
         ):
             try:
-                return self.execution.open_deal(trigger_entry=True)
+                return self.execution.open_deal()
             except ConditionalEntryClosed as error:
                 logging.info("Conditional entry %s: %s", bot.id, error)
                 return self.execution.active_bot

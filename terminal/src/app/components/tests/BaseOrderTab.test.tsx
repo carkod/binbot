@@ -248,13 +248,13 @@ describe("BaseOrderTab", () => {
     });
     expect(testingScreen.getByLabelText("Entry limit price")).toHaveValue(95);
     expect(store.getState().bot.bot.entry_expires_at).toBe(
-      now + 6 * 60 * 60 * 1000,
+      now + 15 * 60 * 1000,
     );
 
     const expiry = testingScreen.getByLabelText("Entry expires at");
 
     expect(expiry).toHaveTextContent(
-      moment(now + 6 * 60 * 60 * 1000).format("DD/MM/YYYY HH:mm:ss"),
+      moment(now + 15 * 60 * 1000).format("DD/MM/YYYY HH:mm:ss"),
     );
     clock.mockRestore();
 

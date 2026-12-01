@@ -5,7 +5,7 @@ The bot `status` enum has six stored values. `all` is a query filter.
 | Status | Meaning |
 | --- | --- |
 | `inactive` | Saved configuration that is not trading. |
-| `pending` | Waiting for a conditional entry price or an exchange entry fill. |
+| `pending` | Waiting for an exchange entry fill, or for a free execution slot before a conditional entry order is submitted. |
 | `active` | Managing a confirmed position and its exit orders. |
 | `completed` | A trading position was closed successfully. |
 | `error` | An execution or reconciliation failure requires attention. |

@@ -154,15 +154,20 @@ Bots accept `entry_mode`: `immediate` (default) or `conditional_limit`. The shar
 Pydantic model validates these values; the database stores a string. A conditional
 entry requires a positive `entry_price`, which otherwise defaults to `null`.
 The dashboard prefills it from the chart's current price and shows an editable
-expiry six hours from selection, displayed in local time. `entry_expires_at` is an absolute Unix
-millisecond timestamp, defaulting to `created_at + 21600000` (six hours). Omitted
+expiry 15 minutes from selection, displayed in local time. `entry_expires_at` is an absolute Unix
+millisecond timestamp, defaulting to `created_at + 900000` (15 minutes). Omitted
 or null mode/expiry values use those defaults.
 
-Manual activation arms the bot as `pending` without submitting an order. Binquant
-can create the same pending candidate directly. Streaming checks a fresh order
-book: a long needs ask <= limit, a short needs bid >= limit. The limit is rounded
-to the exchange tick without worsening the requested price. Conditional entries
-never use strategy repricing or market fallback.
+Manual activation places a KuCoin limit order at `entry_price` right away. The
+order rests on the exchange until it fills, is cancelled, or `entry_expires_at`
+passes. If the market already trades through the limit (a short with the bid
+above it, a long with the ask below it), the order fills immediately at the
+better market price, so the entry can be better than `entry_price` but never
+worse. The limit is rounded to the exchange tick without worsening the requested
+price. Streaming's `order_updates` reconciles the fill and then calls `open_deal`
+to activate the bot. Binquant can create a `pending` candidate directly;
+streaming submits its order on the next tick. Conditional entries never use
+strategy repricing or market fallback.
 
 Conditional-entry failures are timestamped on the bot and appended to its stored
 logs before the exception stops the attempt. Repeated identical failure messages
@@ -174,8 +179,9 @@ Candidates compete for available futures funds and `max_active_autotrade_bots`.
 Waiting conditional candidates do not occupy execution slots; active bots,
 immediate pending entries, and submitted conditional entries do. The entry check
 and submission are serialized across API/streaming processes using PostgreSQL.
-A full bot limit leaves the candidate waiting until capacity becomes available or
-it expires. Insufficient funds for the minimum contract sets the unsubmitted
+A full bot limit leaves the candidate `pending` without an order, and activation
+returns the "Waiting for an available bot slot" error. Streaming submits the
+order once capacity becomes available, or closes the candidate if it expires. Insufficient funds for the minimum contract sets the unsubmitted
 candidate to `closed`, retaining its configuration and closure reason. Sizing
 retains the existing affordable-contract clamp and fee-aware
 margin check, so a candidate may open a smaller position than requested.

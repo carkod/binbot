@@ -449,8 +449,6 @@ class KucoinPositionDeal(EntryPricing):
     def open_deal(
         self,
         progress: Callable[[int, str], None] | None = None,
-        *,
-        trigger_entry: bool = False,
     ) -> BotModel:
         if self.active_bot.status == Status.closed:
             return self.active_bot
@@ -476,9 +474,12 @@ class KucoinPositionDeal(EntryPricing):
             if (
                 self.active_bot.entry_mode == EntryMode.conditional_limit
                 and self.active_bot.deal.entry_client_oid is None
-                and not trigger_entry
+                and self.active_bot.status != Status.pending
             ):
-                return ConditionalEntry(self).arm()
+                # Manual activation arms the candidate, then submits its limit
+                # order below. A pending bot is already armed (streaming retry
+                # while waiting for a slot) and must not be re-armed here.
+                ConditionalEntry(self).arm()
             if progress:
                 progress(45, "Submitting the entry order")
             self.active_bot.add_log(
