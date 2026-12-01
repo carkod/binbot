@@ -57,9 +57,10 @@ run whether or not sizing is enabled.
 before submission. New intents start in `prepared`; `submitting` is committed
 before the API call. A restart discards a `prepared` intent and restores normal
 protection because no submission could have occurred. Legacy intents default
-to `submitting`; old partial reduction intents can still be reconciled, but are
-never resubmitted. `position_size_reference_price` remains for compatibility
-and no longer defines independent sizing thresholds.
+to `submitting`. Sizing never reduces a position, and the code ignores the
+`reducing` field of `PositionSizeOrder`; it is kept only because the published
+pybinbot model still requires it. `position_size_reference_price` remains for
+compatibility and no longer defines independent sizing thresholds.
 
 Uncertain submissions are looked up by their original client ID. After at least
 three explicit missing-order responses over 60 seconds, recovery retries the

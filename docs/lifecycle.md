@@ -159,9 +159,11 @@ sizing remains enabled; `take_profit` does not define a separate sizing trigger.
 `deal.position_size_order` persists an intent before submission. Recovery looks
 up the original client ID, retains active orders until their terminal fills,
 and retries missing increases with that same ID only after three missing-order
-responses over 60 seconds. Pending lookups do not suppress normal exits. Old
-reduction intents remain reconcilable but cannot be resubmitted. The legacy
-`position_size_reference_price` no longer controls sizing thresholds.
+responses over 60 seconds. Pending lookups do not suppress normal exits. Sizing
+only increases a position: every intent is a market order with `reduce_only`
+false. The `reducing` field on `PositionSizeOrder` is a leftover that the code
+ignores, so it must stay `false`. The legacy `position_size_reference_price` no
+longer controls sizing thresholds.
 
 The existing shared models and Alembic revision `a7b4e9c261f0` provide these
 fields. No additional migration is needed. See

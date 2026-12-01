@@ -243,14 +243,14 @@ def test_pre_submission_crash_restores_normal_exits_without_an_exchange_order():
     engine.kucoin_futures_api.futures_order_api.get_order_by_client_oid.assert_not_called()
 
 
-def pending_order(*, reducing=False):
+def pending_order():
     return PositionSizeOrder(
         client_oid="persisted-before-crash",
-        reducing=reducing,
+        reducing=False,  # Still required by the published pybinbot model.
         quantity_before=100,
         entry_price_before=100,
         requested_qty=25,
-        signal_price=95 if reducing else 110,
+        signal_price=110,
     )
 
 
@@ -336,7 +336,7 @@ def test_missing_increase_rechecks_margin_and_keeps_normal_exits_after_fallback(
     monkeypatch,
 ):
     engine = execution()
-    engine.active_bot.deal.position_size_order = pending_order(reducing=False)
+    engine.active_bot.deal.position_size_order = pending_order()
     engine.active_bot.deal.position_size_order.not_found_since_ms = 100_000
     engine.active_bot.deal.position_size_order.not_found_count = 2
     monkeypatch.setattr(
@@ -765,21 +765,20 @@ def test_explicit_missing_order_message_counts_towards_recovery(message):
 
 
 @pytest.mark.parametrize(
-    "reducing,stop,trail,price",
+    "stop,trail,price",
     [
-        (True, 0, 0, 110),  # Retire legacy partial reduction recovery.
-        (False, 95, 0, 94),  # Full stop loss takes precedence.
-        (False, 95, 105, 104),  # An armed trailing stop takes precedence.
+        (95, 0, 94),  # Full stop loss takes precedence.
+        (95, 105, 104),  # An armed trailing stop takes precedence.
     ],
 )
-def test_missing_order_recovery_never_replays_a_reduction_or_breached_exit(
-    monkeypatch, reducing, stop, trail, price
+def test_missing_order_recovery_never_replays_into_a_breached_exit(
+    monkeypatch, stop, trail, price
 ):
     engine = execution()
     bot = engine.active_bot
     bot.deal.stop_loss_price = stop
     bot.deal.trailing_stop_loss_price = trail
-    bot.deal.position_size_order = pending_order(reducing=reducing)
+    bot.deal.position_size_order = pending_order()
     bot.deal.position_size_order.not_found_since_ms = 100_000
     bot.deal.position_size_order.not_found_count = 2
     monkeypatch.setattr(
