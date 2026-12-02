@@ -1,12 +1,11 @@
-"""Fresh public futures data served by production to the local AI worker."""
+"""Fresh public futures data served by production to the local exit-params agent."""
 
 from concurrent.futures import ThreadPoolExecutor
 from time import time
 from typing import Any
 
+from pybinbot import FuturesMarketSnapshot, MarketObservation
 from requests import get
-
-from api.charts.models import FuturesMarketSnapshot, MarketObservation
 
 
 KUCOIN_FUTURES_URL = "https://api-futures.kucoin.com"

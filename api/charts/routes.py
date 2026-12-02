@@ -17,8 +17,7 @@ from api.charts.models import (
     GainersLosersAggregateResponse,
     GainersLosersSeriesResponse,
 )
-from pybinbot import MarketBreadthSeriesResponse
-from api.charts.models import FuturesMarketSnapshot
+from pybinbot import FuturesMarketSnapshot, MarketBreadthSeriesResponse
 from api.exchange_apis.kucoin.futures.market_context import futures_market_snapshot
 from api.user.models.user import UserTokenData
 from api.user.services.auth import get_current_user
