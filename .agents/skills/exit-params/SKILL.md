@@ -43,7 +43,17 @@ silently fetch substitute local data or launch a worker that cannot assess.
 
 The model can choose ATR, Bollinger bands, structure, CVD or combinations. Its
 policy is [prompt.md](../../../ai_workflow/prompt.md); fixed range multiples are
-only baseline evidence. Missing or stale core data keeps existing parameters.
+only baseline evidence. Prefer relevant confirmed swing structure for stop
+placement: above a prior swing high for shorts, below a prior swing low for
+longs, with an asset-appropriate volatility buffer so normal countertrend
+bounces have room. Assess those swings against the broader trend rather than
+automatically tightening to the latest micro swing. The prompt defines price-to-
+percentage conversion, required evidence and existing-protection constraints.
+After substantial gains (for example a 6-8% favorable price move), consider
+tightening trailing profit and deviation together to preserve profit. Prefer
+more aggressive tightening in high/rising volatility and moderate tightening
+in low volatility, bounded by actual candle swings and existing armed protection.
+Missing or stale core data keeps existing parameters.
 
 Only an authorized Telegram Approve callback permits an update, for the exact
 persisted proposal. Do not directly apply a recommendation from this chat. Deny,

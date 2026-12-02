@@ -55,7 +55,10 @@ class DynamicPositionSizing:
             f"Dynamic position sizing disabled: {reason}. Using normal trailing profit."
         )
         self.execution.recompute_derived_prices()
-        self.execution.controller.save(bot)
+        self.execution.controller.save(
+            bot,
+            configuration_fields={"dynamic_position_sizing", "trailing", "take_profit"},
+        )
         self.execution.reconcile_exchange_sl()
 
     def reconcile(self) -> None:

@@ -41,11 +41,20 @@ class BotTableCrud:
     - If session is injected → it will be reused.
     - If not → a fresh session is created per operation.
     - Always returns ORM objects.
+    - runtime_only restricts scalar saves to status/logs unless the caller
+      explicitly names configuration_fields. Deal and order state still save.
     """
 
-    def __init__(self, session: Session | None = None, *, commit: bool = True):
+    def __init__(
+        self,
+        session: Session | None = None,
+        *,
+        commit: bool = True,
+        runtime_only: bool = False,
+    ):
         self._external_session = session
         self._commit = commit
+        self._runtime_only = runtime_only
 
     @staticmethod
     def _order_field_names() -> list[str]:
@@ -275,6 +284,7 @@ class BotTableCrud:
         self,
         data: BotModel | BotTable,
         *,
+        configuration_fields: set[str] | None = None,
         recovery_params_submitted: bool = False,
         recovery_params: RecoveryParams | None = None,
     ) -> BotTable:
@@ -300,6 +310,14 @@ class BotTableCrud:
                     "recovery_mode_id",
                     "recovery_params",
                 }:
+                    continue
+                # Streaming snapshots can predate a terminal edit. Only an
+                # intentional configuration change may write those fields.
+                if (
+                    self._runtime_only
+                    and field_name not in {"status", "logs"}
+                    and field_name not in (configuration_fields or ())
+                ):
                     continue
                 if hasattr(data_table, field_name):
                     setattr(bot_row, field_name, getattr(data_table, field_name))
@@ -391,7 +409,9 @@ class BotTableCrud:
                     "Recovery requires a confirmed flat source with an execution price"
                 )
             source.status = Status.completed
-            transaction = BotTableCrud(session, commit=False)
+            transaction = BotTableCrud(
+                session, commit=False, runtime_only=self._runtime_only
+            )
             transaction.save(source)
             child = transaction.create(recovery)
             if self._commit:

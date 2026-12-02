@@ -52,7 +52,7 @@ class BaseStreaming:
             transport_option = getattr(api, "http_transport_option", None)
             if transport_option is not None:
                 transport_option.interceptors.append(self.kucoin_rate_limiter)
-        self.bot_controller = BotTableCrud()
+        self.bot_controller = BotTableCrud(runtime_only=True)
         self.symbols_crud = SymbolsCrud()
         with get_db_session() as session:
             self.active_grid_ladder_pairs = GridLadderCrud(session).get_active_symbols()

@@ -181,11 +181,12 @@ class Lifecycle:
             return
 
         bot = self.execution.active_bot
-        parameters_changed = (
-            bot.stop_loss != update.stop_loss
-            or bot.trailing_profit != update.trailing_profit
-            or bot.trailing_deviation != update.trailing_deviation
-        )
+        configuration_fields = {
+            field
+            for field in ("stop_loss", "trailing_profit", "trailing_deviation")
+            if getattr(bot, field) != getattr(update, field)
+        }
+        parameters_changed = bool(configuration_fields)
         stop_price_changed = (
             update.trailing_stop_price is not None
             and update.trailing_stop_price != bot.deal.trailing_stop_loss_price
@@ -208,6 +209,8 @@ class Lifecycle:
         bot.trailing_deviation = update.trailing_deviation
         if update.enable_dynamic_trailing:
             bot.dynamic_trailing = True
+        if dynamic_trailing_changed:
+            configuration_fields.add("dynamic_trailing")
         if (
             parameters_changed
             or dynamic_trailing_changed
@@ -221,7 +224,10 @@ class Lifecycle:
                 update.trailing_stop_price
             )
             self.execution.place_trailing_stop_loss()
-        self.execution.controller.save(self.execution.active_bot)
+        self.execution.controller.save(
+            self.execution.active_bot,
+            configuration_fields=configuration_fields,
+        )
 
     def _recovery_atr_pct(self, reference_price: float) -> float | None:
         if reference_price <= 0 or self.klines is None:
@@ -680,7 +686,11 @@ class Lifecycle:
             and recovery_params.stop_loss_pct > 0
         ):
             sl_pct = recovery_params.stop_loss_pct
-            self.execution.active_bot.stop_loss = sl_pct
+            if self.execution.active_bot.stop_loss != sl_pct:
+                self.execution.active_bot.stop_loss = sl_pct
+                self.execution.controller.save(
+                    self.execution.active_bot, configuration_fields={"stop_loss"}
+                )
 
         if self.execution.active_bot.deal.stop_loss_price == 0:
             entry_price = self.execution.active_bot.deal.opening_price
@@ -699,6 +709,9 @@ class Lifecycle:
                 )
                 sl_pct = low_price_stop_floor_pct
                 self.execution.active_bot.stop_loss = sl_pct
+                self.execution.controller.save(
+                    self.execution.active_bot, configuration_fields={"stop_loss"}
+                )
             delta = entry_price * (sl_pct / 100)
             self.execution.active_bot.deal.stop_loss_price = round_numbers(
                 entry_price - (delta * direction),
