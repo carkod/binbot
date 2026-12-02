@@ -69,7 +69,7 @@ class BotTable(SQLModel, table=True):
     entry_mode: str = Field(default="immediate", nullable=False)
     entry_price: float | None = Field(default=None, nullable=True)
     entry_expires_at: float = Field(
-        default_factory=lambda: timestamp() + 6 * 60 * 60 * 1000, nullable=False
+        default_factory=lambda: timestamp() + 15 * 60 * 1000, nullable=False
     )
     dynamic_trailing: bool = Field(default=False)
     dynamic_position_sizing: bool = Field(default=False)

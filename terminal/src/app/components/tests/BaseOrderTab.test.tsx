@@ -248,13 +248,13 @@ describe("BaseOrderTab", () => {
     });
     expect(testingScreen.getByLabelText("Entry limit price")).toHaveValue(95);
     expect(store.getState().bot.bot.entry_expires_at).toBe(
-      now + 6 * 60 * 60 * 1000,
+      now + 15 * 60 * 1000,
     );
 
     const expiry = testingScreen.getByLabelText("Entry expires at");
 
     expect(expiry).toHaveTextContent(
-      moment(now + 6 * 60 * 60 * 1000).format("DD/MM/YYYY HH:mm:ss"),
+      moment(now + 15 * 60 * 1000).format("DD/MM/YYYY HH:mm:ss"),
     );
     clock.mockRestore();
 
@@ -371,6 +371,52 @@ describe("BaseOrderTab", () => {
     expect(recoveryToggle).toBeDisabled();
     fireEvent.click(recoveryToggle);
     expect(store.getState().bot.bot.recovery_params).toBeNull();
+  });
+
+  it("turns on dynamic position sizing together with trailing", () => {
+    const store = renderLeverage({
+      dynamic_position_sizing: false,
+      trailing: false,
+    });
+
+    const sizingToggle = testingScreen.getByRole("switch", {
+      name: /^Dynamic position sizing /,
+    });
+
+    expect(sizingToggle).not.toBeChecked();
+    fireEvent.click(sizingToggle);
+
+    expect(sizingToggle).toBeChecked();
+    expect(store.getState().bot.bot.dynamic_position_sizing).toBe(true);
+    expect(store.getState().bot.bot.trailing).toBe(true);
+
+    fireEvent.click(sizingToggle);
+
+    expect(store.getState().bot.bot.dynamic_position_sizing).toBe(false);
+  });
+
+  it("keeps dynamic position sizing unavailable while recovery mode is enabled", () => {
+    const store = renderLeverage({
+      recovery_params: { ...defaultRecoveryParams },
+    });
+
+    const sizingToggle = testingScreen.getByRole("switch", {
+      name: /^Dynamic position sizing /,
+    });
+
+    expect(sizingToggle).toBeDisabled();
+    fireEvent.click(sizingToggle);
+    expect(store.getState().bot.bot.dynamic_position_sizing).toBe(false);
+  });
+
+  it("offers dynamic position sizing for futures bots only", () => {
+    renderLeverage({ market_type: MarketType.SPOT });
+
+    expect(
+      testingScreen.queryByRole("switch", {
+        name: /^Dynamic position sizing /,
+      }),
+    ).toBeNull();
   });
 
   it("preserves the recovery role and parent link when displaying an existing child", () => {

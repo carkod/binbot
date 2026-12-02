@@ -413,7 +413,7 @@ const BaseOrderTab: FC<{
                               dispatch(
                                 setField({
                                   name: "entry_expires_at",
-                                  value: Date.now() + 6 * 60 * 60 * 1000,
+                                  value: Date.now() + 15 * 60 * 1000,
                                 }),
                               );
                             }
@@ -562,7 +562,7 @@ const BaseOrderTab: FC<{
                   id="entry_expires_at"
                 />
                 <Input.Description>
-                  Local time. Defaults to six hours from now. Focus this field
+                  Local time. Defaults to 15 minutes from now. Focus this field
                   to drag the expiry line on the chart.
                 </Input.Description>
               </Stack>
@@ -598,6 +598,46 @@ const BaseOrderTab: FC<{
               </Input.Description>
             )}
           </Stack>
+          {bot.market_type === MarketType.FUTURES && (
+            <Stack gap={4} mb="sm">
+              <Input.Label htmlFor="dynamic_position_sizing">
+                Dynamic position sizing
+              </Input.Label>
+              <br />
+              <Group gap="xs">
+                <Switch
+                  id="dynamic_position_sizing"
+                  name="dynamic_position_sizing"
+                  checked={bot.dynamic_position_sizing}
+                  disabled={
+                    recoveryEnabled ||
+                    isBusyBot ||
+                    bot.status === BotStatus.PENDING
+                  }
+                  onChange={() => {
+                    const enabled = !bot.dynamic_position_sizing;
+
+                    dispatch(
+                      setToggle({
+                        name: "dynamic_position_sizing",
+                        value: enabled,
+                      }),
+                    );
+                    // Scale-ins only run inside the trailing logic.
+                    if (enabled) {
+                      dispatch(setToggle({ name: "trailing", value: true }));
+                    }
+                  }}
+                  label={bot.dynamic_position_sizing ? "On" : "Off"}
+                />
+              </Group>
+              <Input.Description display="block">
+                {recoveryEnabled
+                  ? "Unavailable while recovery mode is enabled."
+                  : "Adds contracts (25% by default) each time price moves trailing profit in your favour. Turns trailing on."}
+              </Input.Description>
+            </Stack>
+          )}
         </SimpleGrid>
       </Box>
     </Tabs.Panel>

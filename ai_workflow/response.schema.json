@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "ExitParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "stop_loss": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Stop Loss",
+          "type": "number"
+        },
+        "trailing_profit": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Trailing Profit",
+          "type": "number"
+        },
+        "trailing_deviation": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Trailing Deviation",
+          "type": "number"
+        }
+      },
+      "required": [
+        "stop_loss",
+        "trailing_profit",
+        "trailing_deviation"
+      ],
+      "title": "ExitParameters",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "enum": [
+        "HOLD",
+        "UPDATE"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "parameters": {
+      "$ref": "#/$defs/ExitParameters"
+    },
+    "methods": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "title": "Methods",
+      "type": "array"
+    },
+    "timeframes": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 4,
+      "minItems": 1,
+      "title": "Timeframes",
+      "type": "array"
+    },
+    "reason": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "action",
+    "parameters",
+    "methods",
+    "timeframes",
+    "reason"
+  ],
+  "title": "AdvisorDecision",
+  "type": "object"
+}

@@ -1656,11 +1656,14 @@ def test_trailing_exit_cancels_pending_increase_and_closes_all_live_contracts(sh
     deal._close_with_market_fallback = Mock(return_value=[(order, 37, order.price)])
     deal._cleanup_native_protection_after_close = Mock()
     deal.controller = types.SimpleNamespace(
-        save=lambda bot: events.append("save"),
+        save=Mock(side_effect=lambda bot, **kwargs: events.append("save")),
         update_logs=lambda **kwargs: None,
     )
     result = deal.close_all(deal_type=DealType.trailing_profit)
     assert events[:3] == ["save", "cancel", "position"]
+    assert deal.controller.save.call_args_list[0].kwargs == {
+        "configuration_fields": {"dynamic_position_sizing"}
+    }
     deal._close_with_market_fallback.assert_called_once_with(
         close_side, 37, market_only=False
     )

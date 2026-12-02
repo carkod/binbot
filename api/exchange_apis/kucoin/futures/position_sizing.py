@@ -55,7 +55,10 @@ class DynamicPositionSizing:
             f"Dynamic position sizing disabled: {reason}. Using normal trailing profit."
         )
         self.execution.recompute_derived_prices()
-        self.execution.controller.save(bot)
+        self.execution.controller.save(
+            bot,
+            configuration_fields={"dynamic_position_sizing", "trailing", "take_profit"},
+        )
         self.execution.reconcile_exchange_sl()
 
     def reconcile(self) -> None:
@@ -94,7 +97,6 @@ class DynamicPositionSizing:
             if (
                 bot.dynamic_position_sizing
                 and bot.status == Status.active
-                and not pending.reducing
                 and (
                     deal.stop_loss_price == 0
                     or (deal.current_price - deal.stop_loss_price) * direction > 0
@@ -125,9 +127,8 @@ class DynamicPositionSizing:
             # KuCoin reports cumulative fills. Always derive from the persisted
             # pre-order snapshot, including after a restart; never add the same
             # partial fill to an already updated position a second time.
-            signed_quantity = -quantity if pending.reducing else quantity
-            remaining = max(0, pending.quantity_before + signed_quantity)
-            if not pending.reducing and price > 0:
+            remaining = pending.quantity_before + quantity
+            if price > 0:
                 deal.opening_price = (
                     pending.entry_price_before * pending.quantity_before
                     + price * quantity
@@ -138,11 +139,7 @@ class DynamicPositionSizing:
             # Keep lifecycle triggers and protective prices intact.
             if fill_complete:
                 timestamp = int(order.end_at or order.updated_at or order.created_at)
-                side = (
-                    "sell"
-                    if (bot.position == Position.long) == pending.reducing
-                    else "buy"
-                )
+                side = "buy" if bot.position == Position.long else "sell"
                 bot.orders.append(
                     OrderModel(
                         order_id=order.id,
@@ -154,19 +151,12 @@ class DynamicPositionSizing:
                         qty=quantity,
                         price=price,
                         status=OrderStatus.FILLED,
-                        deal_type=DealType.stop_loss
-                        if pending.reducing
-                        else DealType.base_order,
+                        deal_type=DealType.base_order,
                     )
                 )
-                if remaining == 0:
-                    bot.status = Status.completed
-                    deal.closing_qty = quantity
-                    deal.closing_price = price
-                    deal.closing_timestamp = timestamp
                 bot.add_log(
-                    f"Dynamic position {'reduced' if pending.reducing else 'increased'} "
-                    f"by {quantity} contracts at {price}; remaining {remaining}."
+                    f"Dynamic position increased by {quantity} contracts at "
+                    f"{price}; remaining {remaining}."
                 )
         elif fill_complete:
             bot.add_log(
@@ -177,7 +167,7 @@ class DynamicPositionSizing:
         if fill_complete:
             deal.position_size_order = None
         self.execution.controller.save(bot)
-        if quantity > 0 and remaining > 0 and bot.status == Status.active:
+        if quantity > 0 and bot.status == Status.active:
             # The position endpoint can lag these confirmed fills. Pass the
             # observed quantity through to protection instead of shrinking it
             # back to a stale position response.
@@ -282,7 +272,7 @@ class DynamicPositionSizing:
         """Submit or replay one persisted intent using its original client ID."""
         bot = self.execution.active_bot
         retrying = pending.submission_phase == "submitting"
-        if retrying and not pending.reducing:
+        if retrying:
             # A retry must not rely on the wallet snapshot before the crash.
             request = GetFuturesAccountReqBuilder().set_currency(bot.fiat).build()
             account = self.execution.kucoin_futures_api.futures_account_api.get_futures_account(
@@ -304,9 +294,9 @@ class DynamicPositionSizing:
         # A crash on either side of add_order now leaves a recoverable intent.
         self.execution.controller.save(bot)
         side = (
-            AddOrderReq.SideEnum.SELL
-            if (bot.position == Position.long) == pending.reducing
-            else AddOrderReq.SideEnum.BUY
+            AddOrderReq.SideEnum.BUY
+            if bot.position == Position.long
+            else AddOrderReq.SideEnum.SELL
         )
         request = (
             AddOrderReqBuilder()
@@ -316,7 +306,7 @@ class DynamicPositionSizing:
             .set_type(AddOrderReq.TypeEnum.MARKET)
             .set_size(int(pending.requested_qty))
             .set_leverage(str(self.execution.active_bot.futures_leverage))
-            .set_reduce_only(pending.reducing)
+            .set_reduce_only(False)
             .build()
         )
         try:
@@ -328,9 +318,8 @@ class DynamicPositionSizing:
                 # An accepted order can lag the lookup endpoint. Never replace
                 # its ID or infer that this duplicate response is a fill.
                 return True
-            if not pending.reducing and (
-                code == "300003"
-                or (code == "400100" and "account.available.amount" in message)
+            if code == "300003" or (
+                code == "400100" and "account.available.amount" in message
             ):
                 if not retrying:
                     bot.deal.position_size_order = None

@@ -27,7 +27,6 @@ from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
 from api.tools.utils import submission_guard
 from api.exchange_apis.kucoin.futures.balance import KucoinFuturesBalance
-from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
 
 if TYPE_CHECKING:
     from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
@@ -120,7 +119,12 @@ class ConditionalEntry:
                 raise
 
     def arm(self) -> BotModel:
-        """Manual activation waits for streaming rather than submitting an order."""
+        """Mark a manually activated candidate pending before its first submission.
+
+        Persisting `pending` first lets streaming retry the submission when no
+        execution slot is free yet. Streaming itself never calls this: a stale
+        worker must not revive a candidate that was deactivated meanwhile.
+        """
         with self.entry_submission(check_capacity=False) as bot:
             self.execution.active_bot = bot
             if (
@@ -132,12 +136,18 @@ class ConditionalEntry:
                 if timestamp() >= bot.entry_expires_at:
                     self.close(bot, "expired before activation")
                 bot.status = Status.pending
-                bot.add_log("Conditional entry waiting for its limit price")
+                bot.add_log("Conditional entry armed; submitting its limit order")
                 self.execution.controller.save(bot)
             return bot
 
     def submit(self) -> BotModel:
-        """Trigger at the explicit limit, retaining identity and expiry on retries."""
+        """Place the limit order at the explicit entry price right away.
+
+        The order rests on KuCoin until it fills, is cancelled or expires.
+        Streaming reconciles the fill through order_updates, which then calls
+        open_deal to activate the bot. A retry reuses the persisted identity
+        and expiry instead of sending a second order.
+        """
         execution = self.execution
         with self.entry_submission() as bot:
             execution.active_bot = bot
@@ -165,19 +175,6 @@ class ConditionalEntry:
                     if bot.position == Position.short
                     else floor_price_to_tick(bot.entry_price, tick_size)
                 )
-                book = load_futures_order_book(
-                    execution.kucoin_futures_api, execution.kucoin_symbol
-                )
-                if not 0 <= timestamp() - book.exchange_timestamp_ms <= 5000:
-                    raise BinbotErrors("Conditional entry requires a fresh order book")
-                eligible = (
-                    book.bids[0].price >= limit_price
-                    if bot.position == Position.short
-                    else book.asks[0].price <= limit_price
-                )
-                if not eligible:
-                    return bot
-
                 if bot.fiat_order_size <= 0:
                     raise BinbotErrors("Fiat order size must be set.")
                 _, _, available_balance = (

@@ -21,11 +21,12 @@ that field. Until two compatible snapshots exist, both lists are empty and
 This is a ranking of observed moves, not a forecast or a liquidity filter.
 The dashboard shows the snapshot time so an interrupted ingest is visible.
 
-Half-hourly ingestion sends Telegram alerts for symbols newly entering the top
-five of either ranking list, provided the three-hour move is at least +3% for
-gainers or at most -3% for losers. Missing three-hour data does not qualify. A
-symbol that stays in the same top five does not trigger a later alert merely by
-crossing this threshold.
-A symbol moving from sixth place or lower into the top five counts as a new entry.
-The rank and three-hour thresholds filter notifications; dashboard rankings retain
-all qualifying one-hour movers.
+Binquant uses these rankings for the `moonshot` and `skyfall` Telegram alerts.
+Both require a new top-five entry, an aligned three-hour move greater than 3%,
+and exclusion from the corresponding 24-hour gainers or losers list. `moonshot`
+also requires a confirmed higher low; `skyfall` requires a lower high. Both send
+observations with autotrade disabled. The dashboard retains all qualifying
+one-hour movers.
+
+The standalone `fastest_movers` Telegram notification has been removed from
+binbot's ingestion path.

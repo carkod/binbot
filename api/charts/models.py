@@ -1,4 +1,5 @@
 import datetime
+from typing import Any
 from pydantic import BaseModel
 from pybinbot import StandardResponse
 
@@ -96,3 +97,15 @@ class CvdAggregateResponse(BaseModel):
 
 class CvdSymbolResponse(CvdAggregateResponse):
     symbol: str
+
+
+class MarketObservation(BaseModel):
+    observed_at: float
+    data: Any = None
+    error: str | None = None
+
+
+class FuturesMarketSnapshot(BaseModel):
+    symbol: str
+    captured_at: float
+    sources: dict[str, MarketObservation]

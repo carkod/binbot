@@ -439,7 +439,7 @@ def test_lifecycle_applies_strong_uptrend_dynamic_profile(monkeypatch) -> None:
     execution = types.SimpleNamespace(
         active_bot=context.bot,
         update_parameters=update_parameters,
-        controller=types.SimpleNamespace(save=lambda bot: None),
+        controller=types.SimpleNamespace(save=Mock()),
     )
     lifecycle = cast(Any, Lifecycle.__new__(Lifecycle))
     lifecycle.execution = execution
@@ -789,7 +789,9 @@ def test_top_gainer_short_places_refined_stop_through_native_exchange_path():
     assert context.bot.deal.trailing_stop_loss_price == 97.0
     update.assert_called_once_with(allow_stop_loss_widening=False)
     place.assert_called_once_with()
-    save.assert_called_once_with(context.bot)
+    save.assert_called_once_with(
+        context.bot, configuration_fields={"trailing_deviation"}
+    )
 
 
 def test_position_market_generic_helpers_remain_strategy_agnostic() -> None:

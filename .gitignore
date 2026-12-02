@@ -1,5 +1,8 @@
 .DS_Store
-.claude/
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/exit-params
 .env.local
 .env.prod
 .env.development.local
@@ -11,6 +14,11 @@ binbot-research/
 binquant/
 *.log
 binquant_telegram_user.session
+/ai_workflow/state.sqlite3*
+/ai_workflow/listener.lock
+/ai_workflow/.env
+/ai_workflow/worker.plist
+/ai_workflow/runtime/
 
 # Editor directories and files
 !.vscode/extensions.json
