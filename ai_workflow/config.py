@@ -20,9 +20,12 @@ class WorkflowConfig:
     telegram_token: str = field(repr=False)
     chat_id: int
     approver_id: int
+    codex_model: str | None = None
+    codex_timeout: int = 120
+    interval_seconds: int = 900
 
 
-def load_config() -> WorkflowConfig:
+def load_config(*, include_environment: bool = True) -> WorkflowConfig:
     values: dict[str, str] = {}
     for path in (
         Path.home() / "binquant/.env",
@@ -38,7 +41,8 @@ def load_config() -> WorkflowConfig:
                 if value is not None
             }
         )
-    values.update(environ)
+    if include_environment:
+        values.update(environ)
     required = (
         "BINBOT_TERMINAL_API_BASE_URL",
         "BINBOT_TERMINAL_API_TOKEN",
@@ -63,6 +67,9 @@ def load_config() -> WorkflowConfig:
     approver_id = int(approver) if approver else chat_id
     if approver_id <= 0:
         raise ValueError("The Telegram approver must be a positive user ID")
+    codex_timeout = int(values.get("AI_WORKFLOW_CODEX_TIMEOUT", "120"))
+    if not 1 <= codex_timeout <= 600:
+        raise ValueError("AI_WORKFLOW_CODEX_TIMEOUT must be between 1 and 600 seconds")
     return WorkflowConfig(
         api_base_url=api_url,
         api_token=values["BINBOT_TERMINAL_API_TOKEN"],
@@ -70,4 +77,7 @@ def load_config() -> WorkflowConfig:
         telegram_token=values["TELEGRAM_BOT_KEY"],
         chat_id=chat_id,
         approver_id=approver_id,
+        codex_model=values.get("AI_WORKFLOW_CODEX_MODEL") or None,
+        codex_timeout=codex_timeout,
+        interval_seconds=900,
     )

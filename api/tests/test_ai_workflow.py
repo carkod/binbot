@@ -17,7 +17,7 @@ from ai_workflow.proposals import (
     ProposalStore,
     exit_parameters,
 )
-from ai_workflow.telegram import ApprovalHandler, send_proposal
+from ai_workflow.telegram import ApprovalHandler, send_proposal, expire_due_proposals
 
 
 @pytest.fixture
@@ -131,11 +131,12 @@ async def test_telegram_proposal_contains_only_changes_link_and_approval_buttons
     await send_proposal(telegram_bot, config, store, proposal)
     kwargs = telegram_bot.send_message.await_args.kwargs
     assert kwargs["text"] == (
-        "stop_loss: 3 → 2.5\ntrailing_deviation: 2 → 1\n\n"
-        '<a href="https://production.example/bots/futures/new/XBTUSDTM">XBTUSDTM</a>'
+        '<b>🔔 <a href="https://production.example/bots/futures/new/XBTUSDTM">XBTUSDTM</a></b>\n\n'
+        "<b>stop_loss</b>: 3 → <b>2.5</b>\n<b>trailing_deviation</b>: 2 → <b>1</b>"
     )
     buttons = kwargs["reply_markup"].inline_keyboard[0]
-    assert [button.text for button in buttons] == ["Approve", "Deny"]
+    assert [button.text for button in buttons] == ["✅ Approve", "❌ Deny"]
+    assert [button.style for button in buttons] == ["success", "danger"]
     assert buttons[0].callback_data == f"exit:{proposal.id}:approve"
     assert kwargs["link_preview_options"].is_disabled is True
 
@@ -342,3 +343,114 @@ def test_proposals_require_finite_parameters_and_a_valid_trailing_gap(proposal, 
     payload["after"] = values
     with pytest.raises(ValueError):
         ExitProposal.model_validate(payload)
+
+
+@pytest.mark.asyncio
+async def test_proposal_gets_fifteen_minutes_from_successful_message_delivery(
+    config, proposal, store, monkeypatch
+):
+    sent_at = time() + 45
+    monkeypatch.setattr("ai_workflow.telegram.time", lambda: sent_at)
+    transport = Mock(
+        send_message=AsyncMock(return_value=SimpleNamespace(message_id=42))
+    )
+    delivered = await send_proposal(transport, config, store, proposal)
+    assert delivered.expires_at == sent_at + 900
+    assert store.awaiting_response(proposal.bot_id, sent_at + 899)
+    assert not store.awaiting_response(proposal.bot_id, sent_at + 900)
+    assert store.recent_status()[0]["expires_at"] == sent_at + 900
+
+
+@pytest.mark.asyncio
+async def test_unanswered_proposal_is_cancelled_and_its_buttons_removed_at_deadline(
+    config, proposal, store
+):
+    store.create(proposal, config.chat_id)
+    store.attach_message(proposal, 42)
+    transport = Mock(edit_message_reply_markup=AsyncMock())
+    await expire_due_proposals(transport, store, proposal.expires_at - 1)
+    transport.edit_message_reply_markup.assert_not_awaited()
+    await expire_due_proposals(transport, store, proposal.expires_at)
+    transport.edit_message_reply_markup.assert_awaited_once_with(
+        chat_id=123, message_id=42, reply_markup=None
+    )
+    assert store.recent_status()[0]["status"] == "expired"
+    await expire_due_proposals(transport, store, proposal.expires_at + 1)
+    transport.edit_message_reply_markup.assert_awaited_once()
+    api = Mock()
+    handler = ApprovalHandler(config, store, api)
+    await handler.handle(callback(proposal), Mock())
+    api.apply.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_failed_button_cleanup_keeps_expired_update_cancelled_and_retries_cleanup(
+    config, proposal, store
+):
+    store.create(proposal, config.chat_id)
+    store.attach_message(proposal, 42)
+    transport = Mock(
+        edit_message_reply_markup=AsyncMock(side_effect=[TimedOut(), None])
+    )
+    await expire_due_proposals(transport, store, proposal.expires_at)
+    assert store.recent_status()[0]["status"] == "expired"
+    await expire_due_proposals(transport, store, proposal.expires_at + 1)
+    assert transport.edit_message_reply_markup.await_count == 2
+    assert store.expired_messages(proposal.expires_at + 2) == []
+
+
+def test_pending_response_window_is_not_replaced_by_a_different_proposal(
+    config, proposal, store
+):
+    store.create(proposal, config.chat_id)
+    store.attach_message(proposal, 42)
+    new = proposal.model_copy(
+        update={
+            "id": uuid4().hex,
+            "after": ExitParameters(
+                stop_loss=2, trailing_profit=4, trailing_deviation=1
+            ),
+        }
+    )
+    assert not store.should_notify(new, proposal.expires_at - 1)
+    assert store.should_notify(new, proposal.expires_at)
+
+
+def test_expiry_cleanup_schema_upgrade_is_replayable_for_existing_local_database(
+    tmp_path, config, proposal
+):
+    from sqlite3 import connect
+    from contextlib import closing
+
+    path = tmp_path / "state.sqlite3"
+    with closing(connect(path)) as db, db:
+        db.execute("""CREATE TABLE proposals (
+            id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, payload TEXT NOT NULL,
+            status TEXT NOT NULL, expires_at REAL NOT NULL, chat_id INTEGER NOT NULL,
+            message_id INTEGER, decided_by INTEGER, decided_at REAL, error TEXT
+        )""")
+    store = ProposalStore(path)
+    store.create(proposal, config.chat_id)
+    store.attach_message(proposal, 42)
+    replayed = ProposalStore(path)
+    expired = replayed.expired_messages(proposal.expires_at)
+    assert len(expired) == 1
+    assert expired[0].message_id == 42
+
+
+def test_replacement_preserves_button_cleanup_when_it_arrives_before_expiry_sweep(
+    config, proposal, store
+):
+    overdue = proposal.model_copy(
+        update={
+            "id": uuid4().hex,
+            "created_at": time() - 1000,
+            "expires_at": time() - 1,
+        }
+    )
+    store.create(overdue, config.chat_id)
+    store.attach_message(overdue, 41)
+    store.create(proposal, config.chat_id)
+    store.attach_message(proposal, 42)
+    assert [message.message_id for message in store.expired_messages(time())] == [41]
+    assert store.awaiting_response(proposal.bot_id, time())

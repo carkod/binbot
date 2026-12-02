@@ -1,7 +1,7 @@
 from time import time
 from api.charts.models import CvdAggregateResponse, CvdSymbolResponse
 from api.databases.crud.cvd_crud import query_cvd_aggregate, query_cvd_symbol
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlmodel import Session
 from api.databases.crud.top_gainers_losers_series_crud import (
     TopGainersLosersSeriesCrud,
@@ -18,8 +18,24 @@ from api.charts.models import (
     GainersLosersSeriesResponse,
 )
 from pybinbot import MarketBreadthSeriesResponse
+from api.charts.models import FuturesMarketSnapshot
+from api.exchange_apis.kucoin.futures.market_context import futures_market_snapshot
+from api.user.models.user import UserTokenData
+from api.user.services.auth import get_current_user
 
 charts_blueprint = APIRouter()
+
+
+@charts_blueprint.get(
+    "/futures-market", response_model=FuturesMarketSnapshot, tags=["charts"]
+)
+def get_futures_market(
+    response: Response,
+    symbol: str = Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9]+$"),
+    _: UserTokenData = Depends(get_current_user),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return futures_market_snapshot(symbol.upper())
 
 
 @charts_blueprint.get(

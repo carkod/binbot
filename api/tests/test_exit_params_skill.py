@@ -1,25 +1,11 @@
 """Regression tests for the exit-params agent skill rules.
 
-The skill lives in .agents/skills/exit-params and is shared by Claude, Codex
-and other agents. These tests protect its sizing and hold/update rules.
+The baseline analysis lives in ai_workflow. These tests protect its reference
+values and historical hold/update rules, independently of the AI advisor.
 """
 
-from importlib.util import module_from_spec, spec_from_file_location
-from pathlib import Path
-
 import pytest
-
-SCRIPT = (
-    Path(__file__).resolve().parents[2]
-    / ".agents"
-    / "skills"
-    / "exit-params"
-    / "analyze.py"
-)
-spec = spec_from_file_location("exit_params_analyze", SCRIPT)
-assert spec is not None and spec.loader is not None
-analyze = module_from_spec(spec)
-spec.loader.exec_module(analyze)
+from ai_workflow import analysis as analyze
 
 
 @pytest.fixture

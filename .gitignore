@@ -17,6 +17,8 @@ binquant_telegram_user.session
 /ai_workflow/state.sqlite3*
 /ai_workflow/listener.lock
 /ai_workflow/.env
+/ai_workflow/worker.plist
+/ai_workflow/runtime/
 
 # Editor directories and files
 !.vscode/extensions.json

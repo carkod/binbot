@@ -1,6 +1,8 @@
 """Persist the exact parameter proposal approved by a Telegram user."""
 
 from contextlib import closing
+from dataclasses import dataclass
+import json
 from pathlib import Path
 from sqlite3 import connect
 from time import time
@@ -11,6 +13,16 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pybinbot import BotModel
 
 from ai_workflow.config import DATABASE_PATH
+
+
+APPROVAL_TIMEOUT_SECONDS = 15 * 60
+
+
+@dataclass(frozen=True)
+class ExpiredMessage:
+    proposal_id: str
+    chat_id: int
+    message_id: int
 
 
 class ExitParameters(BaseModel):
@@ -76,11 +88,117 @@ class ProposalStore:
                     expires_at REAL NOT NULL,
                     chat_id INTEGER NOT NULL,
                     message_id INTEGER,
+                    buttons_removed INTEGER NOT NULL DEFAULT 0,
                     decided_by INTEGER,
                     decided_at REAL,
                     error TEXT
                 )
             """)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(proposals)")}
+            if "buttons_removed" not in columns:
+                db.execute(
+                    "ALTER TABLE proposals ADD COLUMN buttons_removed INTEGER NOT NULL DEFAULT 0"
+                )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS ix_proposals_status_expiry ON proposals(status, expires_at)"
+            )
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS assessments (
+                    id INTEGER PRIMARY KEY,
+                    bot_id TEXT NOT NULL,
+                    recorded_at REAL NOT NULL,
+                    evidence TEXT NOT NULL,
+                    decision TEXT NOT NULL
+                )
+            """)
+
+    def record_assessment(self, bot_id: UUID, evidence: dict, decision: dict) -> None:
+        now = time()
+        with closing(connect(self.path)) as db, db:
+            db.execute(
+                "INSERT INTO assessments (bot_id, recorded_at, evidence, decision) VALUES (?, ?, ?, ?)",
+                (
+                    str(bot_id),
+                    now,
+                    json.dumps(evidence, allow_nan=False),
+                    json.dumps(decision, allow_nan=False),
+                ),
+            )
+            db.execute(
+                "DELETE FROM assessments WHERE recorded_at < ?", (now - 7 * 86400,)
+            )
+
+    def previous_decision(self, bot_id: UUID) -> dict | None:
+        with closing(connect(self.path)) as db:
+            row = db.execute(
+                "SELECT decision FROM assessments WHERE bot_id = ? ORDER BY id DESC LIMIT 1",
+                (str(bot_id),),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def supersede_pending(self, bot_id: UUID) -> None:
+        with closing(connect(self.path)) as db, db:
+            db.execute(
+                "UPDATE proposals SET status = 'superseded' WHERE bot_id = ? AND status = 'pending'",
+                (str(bot_id),),
+            )
+
+    def should_notify(self, proposal: ExitProposal, now: float) -> bool:
+        with closing(connect(self.path)) as db:
+            rows = db.execute(
+                "SELECT payload, status, expires_at, decided_at FROM proposals WHERE bot_id = ?",
+                (str(proposal.bot_id),),
+            ).fetchall()
+        for payload, status, expiry, decided_at in rows:
+            if status == "applying" or status == "pending" and expiry > now:
+                return (
+                    False  # Wait for a decision/expiry or resolve an uncertain write.
+                )
+            prior = ExitProposal.model_validate_json(payload)
+            same = prior.before == proposal.before and prior.after == proposal.after
+            if same and (
+                status == "denied"
+                and decided_at is not None
+                and now - decided_at < 3600
+            ):
+                return False
+        return True
+
+    def awaiting_response(self, bot_id: UUID, now: float) -> bool:
+        with closing(connect(self.path)) as db:
+            row = db.execute(
+                "SELECT 1 FROM proposals WHERE bot_id = ? AND "
+                "(status = 'applying' OR (status = 'pending' AND expires_at > ?)) LIMIT 1",
+                (str(bot_id), now),
+            ).fetchone()
+        return row is not None
+
+    def expired_messages(self, now: float) -> list[ExpiredMessage]:
+        with closing(connect(self.path)) as db, db:
+            db.execute(
+                "UPDATE proposals SET status = 'expired' WHERE status = 'pending' AND expires_at <= ?",
+                (now,),
+            )
+            rows = db.execute(
+                "SELECT id, chat_id, message_id FROM proposals "
+                "WHERE status = 'expired' AND buttons_removed = 0 AND message_id IS NOT NULL"
+            ).fetchall()
+        return [ExpiredMessage(*row) for row in rows]
+
+    def mark_buttons_removed(self, proposal_id: str) -> None:
+        with closing(connect(self.path)) as db, db:
+            db.execute(
+                "UPDATE proposals SET buttons_removed = 1 WHERE id = ?", (proposal_id,)
+            )
+
+    def recent_status(self) -> list[dict]:
+        with closing(connect(self.path)) as db:
+            rows = db.execute(
+                "SELECT id, bot_id, status, expires_at FROM proposals ORDER BY rowid DESC LIMIT 10"
+            ).fetchall()
+        return [
+            dict(zip(("id", "bot_id", "status", "expires_at"), row)) for row in rows
+        ]
 
     def create(self, proposal: ExitProposal, chat_id: int) -> None:
         with closing(connect(self.path)) as db, db:
@@ -99,14 +217,24 @@ class ProposalStore:
     def attach_message(self, proposal: ExitProposal, message_id: int) -> None:
         with closing(connect(self.path)) as db, db:
             db.execute(
+                "UPDATE proposals SET status = 'expired' "
+                "WHERE bot_id = ? AND id != ? AND status = 'pending' AND expires_at <= ?",
+                (str(proposal.bot_id), proposal.id, time()),
+            )
+            db.execute(
                 "UPDATE proposals SET status = 'superseded' "
                 "WHERE bot_id = ? AND id != ? AND status = 'pending'",
                 (str(proposal.bot_id), proposal.id),
             )
             db.execute(
-                "UPDATE proposals SET status = 'pending', message_id = ? "
+                "UPDATE proposals SET status = 'pending', message_id = ?, payload = ?, expires_at = ? "
                 "WHERE id = ? AND status = 'sending'",
-                (message_id, proposal.id),
+                (
+                    message_id,
+                    proposal.model_dump_json(),
+                    proposal.expires_at,
+                    proposal.id,
+                ),
             )
 
     def decide(

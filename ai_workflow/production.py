@@ -9,6 +9,7 @@ from requests import RequestException, request
 
 from ai_workflow.config import WorkflowConfig
 from ai_workflow.proposals import ExitProposal, exit_parameters
+from api.charts.models import FuturesMarketSnapshot
 
 
 class ProductionApiError(RuntimeError):
@@ -40,7 +41,7 @@ class ProductionApi:
                     "Accept": "application/json",
                     "Origin": self.config.terminal_url,
                 },
-                timeout=(5, 30),
+                timeout=kwargs.pop("timeout", (5, 30)),
                 **kwargs,
             )
             response.raise_for_status()
@@ -59,6 +60,48 @@ class ProductionApi:
         if bot.id != bot_id:
             raise ProductionApiError("Production returned a different bot")
         return bot
+
+    def active_futures_bots(self) -> list[BotModel]:
+        bots: dict[UUID, BotModel] = {}
+        offset = 0
+        while True:
+            payload = self.request(
+                "GET",
+                "/bot",
+                params={"status": "active", "limit": 200, "offset": offset},
+            )
+            rows = payload["data"]
+            for row in rows:
+                bot = BotModel.model_validate(row)
+                if (
+                    bot.status == Status.active
+                    and bot.market_type == MarketType.FUTURES
+                    and bot.pair.endswith("USDTM")
+                ):
+                    bots[bot.id] = bot
+            if len(rows) < 200:
+                return list(bots.values())
+            offset += len(rows)
+
+    def market_snapshot(self, symbol: str) -> FuturesMarketSnapshot:
+        snapshot = FuturesMarketSnapshot.model_validate(
+            self.request(
+                "GET",
+                "/charts/futures-market",
+                params={"symbol": symbol},
+                timeout=(5, 90),
+            )
+        )
+        if snapshot.symbol != symbol:
+            raise ProductionApiError("Production returned a different market symbol")
+        return snapshot
+
+    def check_market_endpoint(self) -> None:
+        schema = self.request("GET", "/openapi.json")
+        if "/charts/futures-market" not in schema.get("paths", {}):
+            raise ProductionApiError(
+                "Deploy the /charts/futures-market API endpoint before starting this worker"
+            )
 
     def apply(self, proposal: ExitProposal) -> None:
         bot = self.get_bot(proposal.bot_id)

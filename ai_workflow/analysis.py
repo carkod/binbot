@@ -2,7 +2,7 @@
 """Read-only exit-parameter analysis for one KuCoin futures symbol.
 
 Usage:
-    python3 -I analyze.py SYMBOL [--position short|long] [--bot-id UUID]
+    uv run python -m ai_workflow.analysis SYMBOL [--position short|long] [--bot-id UUID]
                           [--notional USDT] [--json]
 
 Reads only. It never writes to the binbot API or to KuCoin.
@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-DEFAULT_ENV_PATH = Path(__file__).resolve().parents[3] / ".env"
+DEFAULT_ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 BINQUANT_ENV_PATHS = (
     Path.home() / "binquant" / ".env",
     Path.home() / "binquant" / ".env.local",

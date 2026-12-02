@@ -1,6 +1,6 @@
 """Telegram parameter proposals, with approval tied to a persisted message."""
 
-from asyncio import to_thread
+from asyncio import sleep, to_thread
 from html import escape
 import logging
 import re
@@ -14,12 +14,12 @@ from telegram import (
     Update,
 )
 from telegram.constants import ParseMode
-from telegram.error import TelegramError
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import ContextTypes
 
 from ai_workflow.config import WorkflowConfig
 from ai_workflow.production import ProductionApi
-from ai_workflow.proposals import ExitProposal, ProposalStore
+from ai_workflow.proposals import APPROVAL_TIMEOUT_SECONDS, ExitProposal, ProposalStore
 
 
 CALLBACK_PATTERN = r"^exit:([a-f0-9]{32}):(approve|deny)$"
@@ -38,25 +38,32 @@ async def send_proposal(
     config: WorkflowConfig,
     store: ProposalStore,
     proposal: ExitProposal,
-) -> None:
+) -> ExitProposal:
     if proposal.expires_at <= time():
         raise ValueError("The proposal has expired")
+    if store.awaiting_response(proposal.bot_id, time()):
+        raise ValueError("This bot already has an update awaiting a response")
     link = f"{config.terminal_url}/bots/futures/new/{proposal.symbol}"
     lines = [
-        f"{key}: {str(getattr(proposal.before, key)).removesuffix('.0')} → "
-        f"{str(value).removesuffix('.0')}"
-        for key, value in proposal.changes.items()
+        f'<b>🔔 <a href="{escape(link, quote=True)}">{escape(proposal.symbol)}</a></b>',
+        "",
     ]
     lines.extend(
-        ("", f'<a href="{escape(link, quote=True)}">{escape(proposal.symbol)}</a>')
+        f"<b>{key}</b>: {str(getattr(proposal.before, key)).removesuffix('.0')} → "
+        f"<b>{str(value).removesuffix('.0')}</b>"
+        for key, value in proposal.changes.items()
     )
     buttons = InlineKeyboardMarkup(
         [
             [
                 InlineKeyboardButton(
-                    "Approve", callback_data=f"exit:{proposal.id}:approve"
+                    "✅ Approve",
+                    callback_data=f"exit:{proposal.id}:approve",
+                    style="success",
                 ),
-                InlineKeyboardButton("Deny", callback_data=f"exit:{proposal.id}:deny"),
+                InlineKeyboardButton(
+                    "❌ Deny", callback_data=f"exit:{proposal.id}:deny", style="danger"
+                ),
             ]
         ]
     )
@@ -74,7 +81,51 @@ async def send_proposal(
         raise RuntimeError(
             f"Telegram delivery failed ({type(error).__name__})"
         ) from None
-    store.attach_message(proposal, message.message_id)
+    delivered = proposal.model_copy(
+        update={"expires_at": time() + APPROVAL_TIMEOUT_SECONDS}
+    )
+    store.attach_message(delivered, message.message_id)
+    return delivered
+
+
+async def expire_due_proposals(bot: Bot, store: ProposalStore, now: float) -> None:
+    # Expire atomically before touching Telegram so late clicks cannot race cleanup.
+    for message in store.expired_messages(now):
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=message.chat_id,
+                message_id=message.message_id,
+                reply_markup=None,
+            )
+        except BadRequest as error:
+            if (
+                "message is not modified" in str(error).lower()
+                or "message to edit not found" in str(error).lower()
+            ):
+                store.mark_buttons_removed(message.proposal_id)
+            else:
+                logger.warning(
+                    "Expired proposal button cleanup rejected: %s", message.proposal_id
+                )
+        except TelegramError as error:
+            logger.warning(
+                "Expired proposal button cleanup failed: %s (%s)",
+                message.proposal_id,
+                type(error).__name__,
+            )
+        else:
+            store.mark_buttons_removed(message.proposal_id)
+
+
+async def maintain_proposals(bot: Bot, store: ProposalStore) -> None:
+    while True:
+        try:
+            await expire_due_proposals(bot, store, time())
+        except Exception as error:
+            logger.error(
+                "Proposal expiry maintenance failed (%s)", type(error).__name__
+            )
+        await sleep(1)
 
 
 class ApprovalHandler:
