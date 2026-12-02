@@ -574,12 +574,13 @@ const BaseOrderTab: FC<{
           my={16}
         >
           <Stack gap={4} mb="sm">
-            <Input.Label htmlFor="recovery_mode">Recovery mode</Input.Label>
+            <Input.Label labelElement="div">Recovery mode</Input.Label>
             <br />
             <Group gap="xs">
               <Switch
                 id="recovery_mode"
                 name="recovery_mode"
+                aria-label={`Recovery mode ${recoveryEnabled ? "On" : "Off"}`}
                 checked={recoveryEnabled}
                 disabled={bot.dynamic_position_sizing}
                 onChange={() =>
@@ -600,7 +601,7 @@ const BaseOrderTab: FC<{
           </Stack>
           {bot.market_type === MarketType.FUTURES && (
             <Stack gap={4} mb="sm">
-              <Input.Label htmlFor="dynamic_position_sizing">
+              <Input.Label labelElement="div">
                 Dynamic position sizing
               </Input.Label>
               <br />
@@ -608,6 +609,7 @@ const BaseOrderTab: FC<{
                 <Switch
                   id="dynamic_position_sizing"
                   name="dynamic_position_sizing"
+                  aria-label={`Dynamic position sizing ${bot.dynamic_position_sizing ? "On" : "Off"}`}
                   checked={bot.dynamic_position_sizing}
                   disabled={
                     recoveryEnabled ||

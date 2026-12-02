@@ -18,8 +18,7 @@ dependencies = [
     "numpy==2.5.4",
     "pandas==3.1.1",
     "websockets>=17.4",
-    "pybinbot>=2.1.14",
-    "python-telegram-bot>=22.8",
+    "pybinbot>=2.1.19",
 ]
 
 [project.urls]

@@ -17,8 +17,7 @@ from api.charts.models import (
     GainersLosersAggregateResponse,
     GainersLosersSeriesResponse,
 )
-from pybinbot import MarketBreadthSeriesResponse
-from api.charts.models import FuturesMarketSnapshot
+from pybinbot import FuturesMarketSnapshot, MarketBreadthSeriesResponse
 from api.exchange_apis.kucoin.futures.market_context import futures_market_snapshot
 from api.user.models.user import UserTokenData
 from api.user.services.auth import get_current_user
@@ -27,7 +26,10 @@ charts_blueprint = APIRouter()
 
 
 @charts_blueprint.get(
-    "/futures-market", response_model=FuturesMarketSnapshot, tags=["charts"]
+    "/futures-market",
+    response_model=FuturesMarketSnapshot,
+    tags=["charts"],
+    description="Aggregate reusable KuCoin market sources. Books/tape are reused for two seconds, contract metadata for fifteen seconds, and completed candle windows until the next candle boundary. Concurrent reads share the same fetch per API process. Each source retains its original observation timestamp; failures are not cached.",
 )
 def get_futures_market(
     response: Response,
