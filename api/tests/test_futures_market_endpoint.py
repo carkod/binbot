@@ -2,7 +2,7 @@
 
 from time import time
 from unittest.mock import Mock
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Event
 
 import pytest
@@ -87,28 +87,100 @@ def test_market_source_failures_are_retried_on_the_next_read(monkeypatch):
     assert load.call_count == 2
 
 
-def test_concurrent_requests_share_one_exchange_source_fetch(monkeypatch):
-    started, release = Event(), Event()
+@pytest.mark.parametrize("fails", [False, True])
+def test_overlapping_slow_reads_share_one_result_including_failures(monkeypatch, fails):
+    started, joined, release = Event(), Event(), Event()
+    clock = [1000.0]
+    failure = [fails]
+
+    class JoinedFuture(Future[MarketObservation]):
+        def result(self, timeout: float | None = None) -> MarketObservation:
+            joined.set()
+            return super().result(timeout=timeout if timeout is not None else 5)
 
     def load(*_args):
         started.set()
         assert release.wait(5)
-        return MarketObservation(observed_at=time(), data={"price": 100})
+        clock[0] = max(clock[0], 1003.0)
+        return MarketObservation(
+            observed_at=clock[0],
+            error="Timeout" if failure[0] else None,
+            data={"price": 100},
+        )
 
     fetch = Mock(side_effect=load)
+    monkeypatch.setattr(production_market, "Future", JoinedFuture)
+    monkeypatch.setattr(production_market, "time", lambda: clock[0])
     monkeypatch.setattr(production_market, "observe_market_source", fetch)
-    now_ms = int(time() * 1000)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(
-            production_market.cached_market_source, "XBTUSDTM", "book", now_ms
+            production_market.cached_market_source, "XBTUSDTM", "book", 1_000_000
         )
         assert started.wait(5)
         second = pool.submit(
-            production_market.cached_market_source, "XBTUSDTM", "book", now_ms
+            production_market.cached_market_source, "XBTUSDTM", "book", 1_000_000
         )
-        release.set()
-        assert first.result().observed_at == second.result().observed_at
+        try:
+            assert joined.wait(5)
+        finally:
+            release.set()
+        first_result, second_result = first.result(), second.result()
+    assert first_result == second_result
+    assert first_result.error == ("Timeout" if fails else None)
     assert fetch.call_count == 1
+
+    failure[0] = False
+    clock[0] = 1004
+    assert (
+        production_market.cached_market_source("XBTUSDTM", "book", 1_004_000).error
+        is None
+    )
+    assert fetch.call_count == (2 if fails else 1)
+    if not fails:
+        clock[0] = 1005
+        assert (
+            production_market.cached_market_source(
+                "XBTUSDTM", "book", 1_005_000
+            ).observed_at
+            == 1005
+        )
+        assert fetch.call_count == 2
+
+
+def test_new_candle_window_does_not_join_an_old_window_fetch(monkeypatch):
+    old_started, new_started, release_old = Event(), Event(), Event()
+    clock = [1799.0]
+
+    def load(_symbol, _source, now_ms):
+        if now_ms < 1_800_000:
+            old_started.set()
+            assert release_old.wait(5)
+        else:
+            new_started.set()
+        return MarketObservation(observed_at=clock[0], data=[now_ms])
+
+    fetch = Mock(side_effect=load)
+    monkeypatch.setattr(production_market, "time", lambda: clock[0])
+    monkeypatch.setattr(production_market, "observe_market_source", fetch)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        old = pool.submit(
+            production_market.cached_market_source, "XBTUSDTM", "candles_15", 1_799_000
+        )
+        assert old_started.wait(5)
+        clock[0] = 1800
+        new = pool.submit(
+            production_market.cached_market_source, "XBTUSDTM", "candles_15", 1_800_000
+        )
+        try:
+            assert new_started.wait(5)
+            assert new.result().data == [1_800_000]
+        finally:
+            release_old.set()
+        assert old.result().data == [1_799_000]
+    assert production_market.cached_market_source(
+        "XBTUSDTM", "candles_15", 1_800_000
+    ).data == [1_800_000]
+    assert fetch.call_count == 2
 
 
 def market_snapshot(now: float) -> FuturesMarketSnapshot:

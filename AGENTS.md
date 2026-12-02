@@ -16,6 +16,7 @@ These projects are interconnected, and Codex conversations often refer across th
 
 ## Shared pybinbot Dependency
 
+- Before adding utilities, models, exchange helpers, or API calls, inspect pybinbot's existing `shared/`, `models/`, and API clients, including `BinbotApi`. Reuse the existing implementation and typed methods before writing equivalent local code or raw HTTP requests. Check the installed published release as well as the pybinbot source; if the required functionality is only in unpublished source, publish that release first and then upgrade the consumer's dependency and lockfile.
 - Consume pybinbot through published PyPI releases. Do not replace the dependency with a local path, editable checkout, or Git source override.
 - When a fix requires changes to pybinbot, remind the user to publish an updated pybinbot PyPI release first, then upgrade the consuming project's dependency and lockfile to that release.
 - Keep the declared minimum version aligned with the release containing the required shared functionality; do not hide missing enum members or model fields with type ignores or runtime patches.
