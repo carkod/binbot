@@ -26,7 +26,10 @@ charts_blueprint = APIRouter()
 
 
 @charts_blueprint.get(
-    "/futures-market", response_model=FuturesMarketSnapshot, tags=["charts"]
+    "/futures-market",
+    response_model=FuturesMarketSnapshot,
+    tags=["charts"],
+    description="Aggregate reusable KuCoin market sources. Books/tape are reused for two seconds, contract metadata for fifteen seconds, and completed candle windows until the next candle boundary. Concurrent reads share the same fetch per API process. Each source retains its original observation timestamp; failures are not cached.",
 )
 def get_futures_market(
     response: Response,
