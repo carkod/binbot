@@ -44,25 +44,29 @@ def test_market_sources_reuse_data_without_refreshing_its_observation_time(monke
     assert load.call_count == 2
 
 
-def test_completed_candle_windows_refresh_at_the_next_boundary(monkeypatch):
-    clock = [1000.0]
+@pytest.mark.parametrize("minutes", [3, 5, 15])
+def test_completed_candle_windows_refresh_at_the_next_boundary(monkeypatch, minutes):
+    interval = minutes * 60
+    clock = [float(interval * 2 + 1)]
+    initial = clock[0]
+    source = f"candles_{minutes}"
     monkeypatch.setattr(production_market, "time", lambda: clock[0])
     load = Mock(side_effect=lambda *_: MarketObservation(observed_at=clock[0], data=[]))
     monkeypatch.setattr(production_market, "observe_market_source", load)
-    production_market.cached_market_source("XBTUSDTM", "candles_15", 1_000_000)
-    clock[0] = 1799
+    production_market.cached_market_source("XBTUSDTM", source, int(clock[0] * 1000))
+    clock[0] = interval * 3 - 1
     assert (
         production_market.cached_market_source(
-            "XBTUSDTM", "candles_15", 1_799_000
+            "XBTUSDTM", source, int(clock[0] * 1000)
         ).observed_at
-        == 1000
+        == initial
     )
-    clock[0] = 1800
+    clock[0] = interval * 3
     assert (
         production_market.cached_market_source(
-            "XBTUSDTM", "candles_15", 1_800_000
+            "XBTUSDTM", source, int(clock[0] * 1000)
         ).observed_at
-        == 1800
+        == clock[0]
     )
     assert load.call_count == 2
 
@@ -197,11 +201,14 @@ def market_snapshot(now: float) -> FuturesMarketSnapshot:
     )
 
 
+@pytest.mark.parametrize("minutes,count", [(3, 120), (5, 120), (15, 672)])
 def test_production_candle_paging_keeps_latest_history_and_excludes_open_bars(
     monkeypatch,
+    minutes,
+    count,
 ):
-    interval = 900_000
-    now = 1000 * interval + 300_000
+    interval = minutes * 60_000
+    now = 1000 * interval + interval // 3
     requests = []
 
     def get(path, params):
@@ -212,12 +219,35 @@ def test_production_candle_paging_keeps_latest_history_and_excludes_open_bars(
         ]
 
     monkeypatch.setattr(production_market, "public_market_data", get)
-    result = production_market.completed_candles("XBTUSDTM", 15, 672, now)
-    assert len(requests) == 4
+    result = production_market.completed_candles("XBTUSDTM", minutes, count, now)
+    assert len(requests) == (count + 189) // 190
+    assert all(row["granularity"] == minutes for row in requests)
     assert all(row["to"] - row["from"] <= 190 * interval for row in requests)
-    assert len(result) == 672
+    assert len(result) == count
     assert result[-1][0] == 999 * interval
-    assert result[0][0] == (1000 - 672) * interval
+    assert result[0][0] == (1000 - count) * interval
+
+
+def test_market_snapshot_includes_all_exit_candle_timeframes(monkeypatch):
+    now = 1796262540.0
+    monkeypatch.setattr(production_market, "time", lambda: now)
+
+    def market_data(_path, params):
+        if "granularity" not in params:
+            return {}
+        interval = params["granularity"] * 60_000
+        return [
+            [stamp, 100, 101, 99, 100, 1]
+            for stamp in range(params["from"], params["to"] + 1, interval)
+        ]
+
+    monkeypatch.setattr(production_market, "public_market_data", market_data)
+    snapshot = production_market.futures_market_snapshot("XBTUSDTM")
+    for minutes, count in ((3, 120), (5, 120), (15, 672), (60, 168), (1440, 100)):
+        source = snapshot.sources[f"candles_{minutes}"]
+        assert source.error is None
+        assert len(source.data) == count
+        assert source.observed_at == now
 
 
 def test_production_endpoint_requires_authentication():
