@@ -3,7 +3,7 @@ import { getApiErrorMessage } from "../../utils/api";
 import { useMicrostructureData } from "../hooks/useMicrostructureData";
 import SpreadAndDepthCard from "./SpreadAndDepthCard";
 import SymbolCvdCard from "./SymbolCvdCard";
-import SymbolTradesCard from "./SymbolTradesCard";
+import SymbolRecentTapeCard from "./SymbolRecentTapeCard";
 
 const OrderBookAnalysis = ({
   enabled,
@@ -38,7 +38,7 @@ const OrderBookAnalysis = ({
       </SimpleGrid>
       <Grid mt="md">
         <Grid.Col span={{ base: 12, md: 6 }}>
-          <SymbolTradesCard symbol={symbol} enabled={enabled} />
+          <SymbolRecentTapeCard symbol={symbol} enabled={enabled} />
         </Grid.Col>
       </Grid>
     </>

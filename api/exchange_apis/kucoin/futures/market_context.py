@@ -12,7 +12,7 @@ from requests import get
 
 KUCOIN_FUTURES_URL = "https://api-futures.kucoin.com"
 PAGE_BARS = 190  # KuCoin returns the oldest bars, capped at 200 per request.
-CANDLE_WINDOWS = {5: 120, 15: 672, 60: 168, 1440: 100}
+CANDLE_WINDOWS = {3: 120, 5: 120, 15: 672, 60: 168, 1440: 100}
 SOURCE_TTL_SECONDS = {"contract": 15, "book": 2, "trades": 2}
 MAX_CACHED_SOURCES = 512
 _sources: OrderedDict[tuple[str, str, int], tuple[float, MarketObservation]] = (

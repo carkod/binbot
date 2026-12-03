@@ -25,8 +25,8 @@ vi.mock("../ChartContainer", () => ({
 vi.mock("../SpreadAndDepthCard", () => ({
   default: () => <div>Shared order book charts</div>,
 }));
-vi.mock("../SymbolTradesCard", () => ({
-  default: () => <div>Market trades card</div>,
+vi.mock("../SymbolRecentTapeCard", () => ({
+  default: () => <div>Recent tape card</div>,
 }));
 vi.mock("../LivePlotlyChart", () => ({
   default: () => <div>Stored CVD chart</div>,
