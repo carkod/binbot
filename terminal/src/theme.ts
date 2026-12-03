@@ -1,4 +1,12 @@
-import { Badge, Button, Card, createTheme, Text, Title } from "@mantine/core";
+import {
+  Badge,
+  Button,
+  Card,
+  createTheme,
+  Switch,
+  Text,
+  Title,
+} from "@mantine/core";
 
 // Form columns respond to the card width, including when the sidebar is open.
 export const formGridBreakpoints = {
@@ -138,6 +146,10 @@ export const theme = createTheme({
       defaultProps: { variant: "light", tt: "none", component: "span" },
     }),
     Button: Button.extend({ defaultProps: { fw: 600 } }),
+    // The On/Off label is a status readout; only the switch track toggles.
+    Switch: Switch.extend({
+      styles: { label: { pointerEvents: "none", cursor: "default" } },
+    }),
     Text: Text.extend({ defaultProps: { size: "sm" } }),
     Title: Title.extend({ defaultProps: { textWrap: "wrap" } }),
   },
