@@ -6,7 +6,7 @@ import {
   useFuturesTradesQuery,
 } from "../../../features/kucoinApiSlice";
 import { render, screen as testingScreen } from "../../../utils/render";
-import SymbolTradesCard from "../SymbolTradesCard";
+import SymbolRecentTapeCard from "../SymbolRecentTapeCard";
 
 vi.mock("../../../features/kucoinApiSlice", () => ({
   useFuturesTradesQuery: vi.fn(),
@@ -44,7 +44,7 @@ const respond = (
   return { refetchTrades, refetchContract };
 };
 
-describe("symbol market trades", () => {
+describe("SymbolRecentTapeCard", () => {
   it("summarizes taker buy and sell notional from the last 5 minutes only", () => {
     const now = Date.now();
 
@@ -66,7 +66,7 @@ describe("symbol market trades", () => {
       },
     ]);
 
-    render(<SymbolTradesCard symbol="SOLUSDTM" enabled />);
+    render(<SymbolRecentTapeCard symbol="SOLUSDTM" enabled />);
 
     expect(testingScreen.getByText("2 trades")).toBeInTheDocument();
     expect(testingScreen.getByTestId("chart")).toBeInTheDocument();
@@ -83,7 +83,7 @@ describe("symbol market trades", () => {
       },
     ]);
 
-    render(<SymbolTradesCard symbol="SOLUSDTM" enabled />);
+    render(<SymbolRecentTapeCard symbol="SOLUSDTM" enabled />);
 
     expect(
       testingScreen.getByText("No trades for SOLUSDTM in the last 5 minutes."),
@@ -95,7 +95,7 @@ describe("symbol market trades", () => {
       isError: true,
     });
 
-    render(<SymbolTradesCard symbol="SOLUSDTM" enabled />);
+    render(<SymbolRecentTapeCard symbol="SOLUSDTM" enabled />);
 
     expect(testingScreen.getByRole("alert")).toHaveTextContent(
       "SOLUSDTM trades could not be refreshed.",
@@ -108,7 +108,7 @@ describe("symbol market trades", () => {
   it("shows loading while contract details are being fetched", () => {
     respond([], {}, { currentData: undefined, isFetching: true });
 
-    render(<SymbolTradesCard symbol="SOLUSDTM" enabled />);
+    render(<SymbolRecentTapeCard symbol="SOLUSDTM" enabled />);
 
     expect(testingScreen.getByRole("status")).toHaveTextContent(
       "Loading SOLUSDTM trades…",
@@ -126,7 +126,9 @@ describe("symbol market trades", () => {
       { currentData: undefined, isError: true },
     );
 
-    const { rerender } = render(<SymbolTradesCard symbol="SOLUSDTM" enabled />);
+    const { rerender } = render(
+      <SymbolRecentTapeCard symbol="SOLUSDTM" enabled />,
+    );
 
     expect(testingScreen.getByRole("alert")).toHaveTextContent(
       "SOLUSDTM contract details could not be loaded.",
@@ -136,7 +138,7 @@ describe("symbol market trades", () => {
     expect(refetchTrades).not.toHaveBeenCalled();
 
     respond(trades);
-    rerender(<SymbolTradesCard symbol="SOLUSDTM" enabled />);
+    rerender(<SymbolRecentTapeCard symbol="SOLUSDTM" enabled />);
 
     expect(testingScreen.getByText("1 trades")).toBeInTheDocument();
     expect(testingScreen.getByTestId("chart")).toBeInTheDocument();
@@ -149,7 +151,7 @@ describe("symbol market trades", () => {
       { currentData: undefined, isError: true },
     );
 
-    render(<SymbolTradesCard symbol="SOLUSDTM" enabled />);
+    render(<SymbolRecentTapeCard symbol="SOLUSDTM" enabled />);
     fireEvent.click(testingScreen.getByRole("button", { name: "Retry" }));
 
     expect(refetchTrades).toHaveBeenCalledOnce();
@@ -163,7 +165,7 @@ describe("symbol market trades", () => {
       { currentData: undefined, isError: true },
     );
 
-    render(<SymbolTradesCard symbol="SOLUSDTM" enabled />);
+    render(<SymbolRecentTapeCard symbol="SOLUSDTM" enabled />);
 
     expect(testingScreen.getByRole("button", { name: "Retry" })).toBeDisabled();
   });

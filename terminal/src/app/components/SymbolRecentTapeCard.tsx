@@ -11,7 +11,7 @@ import {
 } from "../../features/kucoinTrades";
 import LivePlotlyChart from "./LivePlotlyChart";
 
-type SymbolTradesCardProps = {
+type SymbolRecentTapeCardProps = {
   symbol: string;
   enabled: boolean;
 };
@@ -25,7 +25,10 @@ const CHART_HEIGHT = 300;
 const formatUsdt = (value: number) =>
   value.toLocaleString(undefined, { maximumFractionDigits: 0 });
 
-const SymbolTradesCard = ({ symbol, enabled }: SymbolTradesCardProps) => {
+const SymbolRecentTapeCard = ({
+  symbol,
+  enabled,
+}: SymbolRecentTapeCardProps) => {
   const skip = !enabled || !symbol;
 
   const {
@@ -128,7 +131,7 @@ const SymbolTradesCard = ({ symbol, enabled }: SymbolTradesCardProps) => {
   return (
     <Box>
       <Box mb="sm">
-        <Title order={5}>Market trades</Title>
+        <Title order={5}>Recent tape</Title>
         <Text c="dimmed" mb={0}>
           Executed taker trades on the contract in the last 5 minutes. Marker
           size is USDT notional.
@@ -199,4 +202,4 @@ const SymbolTradesCard = ({ symbol, enabled }: SymbolTradesCardProps) => {
   );
 };
 
-export default SymbolTradesCard;
+export default SymbolRecentTapeCard;
