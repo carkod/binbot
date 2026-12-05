@@ -3,7 +3,6 @@ import types
 from time import time
 from typing import Any, cast
 from unittest.mock import Mock
-from uuid import uuid4
 
 import pytest
 from pandas import DataFrame
@@ -16,64 +15,17 @@ from pybinbot import (
     MarketBreadthSeries,
     MarketType,
     Position,
-    RecoveryBotModel,
 )
-
-from streaming.context_evaluator import LifecycleContextEvaluator, LifecycleEvaluation
-from streaming.base import BaseStreaming
-from streaming.lifecycle import Lifecycle, calculate_trailing_stop_price
-from streaming.position_market import PositionMarket
-from streaming.strategies.base import (
-    LifecycleContext,
-    LifecycleExitKind,
-    LifecyclePolicy,
-)
-from streaming.strategies.coinrule.bb_extreme_reversion import (
-    BBExtremeReversionLifecycleStrategy,
-)
-from streaming.strategies.coinrule.price_tracker import PriceTrackerLifecycleStrategy
-from streaming.strategies.default import DefaultLifecycleStrategy
-from streaming.strategies.liquidation_sweep_pump import (
-    LiquidationSweepPumpLifecycleStrategy,
-)
-from streaming.strategies.mean_reversion_fade import (
-    MeanReversionFadeLifecycleStrategy,
-)
+from pybinbot.models.deal import PositionSizeOrder
 from pybinbot.strategy.swing_protection import SwingProtection
 
-from streaming.strategies.top_gainer_short import (
-    TopGainerShortLifecycleStrategy,
-)
-from streaming.strategies.top_gainer_early_momentum import (
-    TopGainerEarlyMomentumLifecycleStrategy,
-)
+from streaming.base import BaseStreaming
+from streaming.context_evaluator import LifecycleContextEvaluator, LifecycleEvaluation
+from streaming.lifecycle import Lifecycle
+from streaming.strategies.base import LifecycleContext, LifecycleExitKind
+from streaming.strategies.top_gainer_short import TopGainerShortLifecycleStrategy
 
 INTERVAL_MS = 15 * 60 * 1000
-
-
-def _btc_df(*, uptrend: bool = True, rows: int = 20) -> DataFrame:
-    closes = (
-        [100.0 + i for i in range(rows)]
-        if uptrend
-        else [100.0 - i for i in range(rows)]
-    )
-    return DataFrame({"close": closes})
-
-
-class FakeApexFlowClose:
-    def __init__(self, df: DataFrame, _: DataFrame) -> None:
-        self.df = df if not df.empty else DataFrame([{"high": 102.0, "low": 98.0}])
-
-    def get_detectors(self) -> dict[str, bool]:
-        return {"vce": False, "mcd": False, "lcrs": False}
-
-    def get_trend_ema(self) -> tuple[float, float]:
-        return 101.0, 100.0
-
-
-class FakeApexFlowCloseDowntrend(FakeApexFlowClose):
-    def get_trend_ema(self) -> tuple[float, float]:
-        return 100.0, 101.0
 
 
 def _candles(count: int = 220, *, start: int = 1_800_000_000_000) -> list:
@@ -96,7 +48,6 @@ def _context(
     name: str = "another_strategy",
     position: Position = Position.long,
     stop_loss: float = 2.0,
-    dynamic_trailing: bool = False,
     klines: list | None = None,
     completed_candles: list | None = None,
     opening_timestamp: int = 0,
@@ -114,7 +65,6 @@ def _context(
         position=position,
         stop_loss=stop_loss,
         trailing=True,
-        dynamic_trailing=dynamic_trailing,
         trailing_profit=2.0,
         trailing_deviation=1.0,
         deal=DealModel(
@@ -139,480 +89,21 @@ def _context(
     )
 
 
-@pytest.mark.parametrize(
-    ("algorithm_name", "strategy_type"),
-    [
-        ("mean_reversion_fade", MeanReversionFadeLifecycleStrategy),
-        ("liquidation_sweep_pump", LiquidationSweepPumpLifecycleStrategy),
-        ("top_gainer_early_momentum", TopGainerEarlyMomentumLifecycleStrategy),
-        ("top_loser_early_momentum", TopGainerEarlyMomentumLifecycleStrategy),
-        ("top_gainer_short", TopGainerShortLifecycleStrategy),
-        ("coinrule_price_tracker", PriceTrackerLifecycleStrategy),
-        ("coinrule_buy_the_dip", DefaultLifecycleStrategy),
-        ("bb_extreme_reversion", BBExtremeReversionLifecycleStrategy),
-        ("legacy aggressive momo bot", DefaultLifecycleStrategy),
-        ("unknown", DefaultLifecycleStrategy),
-    ],
-)
-def test_context_evaluator_resolves_lifecycle_strategy(
-    algorithm_name: str,
-    strategy_type: type,
-) -> None:
-    assert isinstance(LifecycleContextEvaluator.resolve(algorithm_name), strategy_type)
-
-
-def test_strategy_policies_replace_lifecycle_name_branches() -> None:
-    evaluator = LifecycleContextEvaluator()
-
-    mean_reversion = evaluator.evaluate(_context(name="mean_reversion_fade"))
-    liquidation_sweep = evaluator.evaluate(_context(name="liquidation_sweep_pump"))
-
-    assert mean_reversion.policy.low_price_stop_floor_pct is None
-    assert liquidation_sweep.policy.emergency_stop_bounds.minimum_pct == 0.35
-    assert liquidation_sweep.policy.emergency_stop_bounds.maximum_pct == 0.75
-    assert evaluator.evaluate(_context()).policy.low_price_stop_floor_pct == 4.0
-
-
-@pytest.mark.parametrize(
-    "algorithm_name",
-    ["coinrule_price_tracker", "bb_extreme_reversion"],
-)
-def test_chop_prone_strategies_block_reversal_after_loss(
-    algorithm_name: str,
-) -> None:
-    evaluation = LifecycleContextEvaluator().evaluate(_context(name=algorithm_name))
-
-    assert evaluation.policy.block_reversal_after_loss is True
-
-
-@pytest.mark.parametrize(
-    ("algorithm_name", "position", "expects_exit"),
-    [
-        ("mean_reversion_fade", Position.short, True),
-        ("liquidation_sweep_pump", Position.long, True),
-        ("liquidation_sweep_pump", Position.short, False),
-        ("coinrule_price_tracker", Position.long, True),
-        ("coinrule_price_tracker", Position.short, False),
-        ("another_strategy", Position.long, False),
-    ],
-)
-def test_strategy_max_holding_signal_is_direction_scoped(
-    algorithm_name: str,
-    position: Position,
-    expects_exit: bool,
-) -> None:
-    entry_open = 1_800_000_000_000
-    completed = _candles(9, start=entry_open)
-    context = _context(
-        name=algorithm_name,
-        position=position,
-        opening_timestamp=entry_open + 1_000,
-        klines=completed,
-        completed_candles=completed,
-    )
-
-    exit_intent = LifecycleContextEvaluator().evaluate(context).signal.exit_intent
-
-    assert (exit_intent is not None) is expects_exit
-    if exit_intent is not None:
-        assert exit_intent.kind == LifecycleExitKind.algorithmic_close
-        assert exit_intent.max_holding_bars == 8
-
-
-def test_default_dynamic_signal_runs_for_long_and_short(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose",
-        FakeApexFlowClose,
-    )
-
-    long_signal = DefaultLifecycleStrategy().signal(
-        _context(dynamic_trailing=True, position=Position.long)
-    )
-    short_signal = DefaultLifecycleStrategy().signal(
-        _context(dynamic_trailing=True, position=Position.short)
-    )
-
-    assert long_signal.parameter_update is not None
-    assert short_signal.parameter_update is not None
-    assert long_signal.parameter_update.stop_loss == 1.5
-    assert short_signal.parameter_update.stop_loss == 2.0
-
-
-def test_default_dynamic_signal_widens_stop_loss_when_trend_favorable(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose",
-        FakeApexFlowClose,
-    )
-
-    signal = DefaultLifecycleStrategy().signal(
-        _context(
-            dynamic_trailing=True,
-            position=Position.long,
-            stop_loss=1.0,
-            bb_metrics=(3.0, 2.5),
-        )
-    )
-
-    assert signal.parameter_update is not None
-    # Trend favors the long (ema_fast > ema_slow): the band distance (2.5)
-    # widens the emergency stop past its prior value (1.0).
-    assert signal.parameter_update.stop_loss == 2.5
-    assert signal.parameter_update.allow_stop_loss_widening is True
-
-
-def test_default_dynamic_signal_does_not_widen_against_unfavorable_trend(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose",
-        FakeApexFlowCloseDowntrend,
-    )
-
-    signal = DefaultLifecycleStrategy().signal(
-        _context(
-            dynamic_trailing=True,
-            position=Position.long,
-            stop_loss=1.0,
-            bb_metrics=(3.0, 2.5),
-        )
-    )
-
-    assert signal.parameter_update is not None
-    # Trend is against the long (ema_fast < ema_slow): stop_loss stays on
-    # the tighten-only ratchet and is unaffected by the wider band.
-    assert signal.parameter_update.stop_loss == 1.0
-
-
-def test_default_dynamic_signal_preserves_recovery_parameters(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose",
-        FakeApexFlowClose,
-    )
-    context = _context(dynamic_trailing=True)
-    context.bot.recovery_params = RecoveryBotModel(
-        id=uuid4(),
-        reversal_path="recovery",
-        created_at=1,
-        updated_at=1,
-    )
-
-    assert DefaultLifecycleStrategy().signal(context).parameter_update is None
-
-
-def test_default_runtime_strategy_preserves_pullback_adjustment(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose",
-        FakeApexFlowClose,
-    )
-    candles = _candles()
-    context = _context(
-        name="legacy aggressive momo bot",
-        dynamic_trailing=True,
-        opening_timestamp=int(candles[0][0]),
-        current_price=101.8,
-        klines=candles,
-    )
-
-    update = DefaultLifecycleStrategy().signal(context).parameter_update
-
-    assert update is not None
-    assert update.trailing_profit == 2.25
-    assert update.trailing_deviation == 1.55
-
-
-def test_default_dynamic_signal_uses_short_pullback_direction(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose",
-        FakeApexFlowCloseDowntrend,
-    )
-    entry_timestamp = 1_800_000_000_000
-    context = _context(
-        position=Position.short,
-        dynamic_trailing=True,
-        opening_timestamp=entry_timestamp,
-        current_price=95.0,
-        klines=[[entry_timestamp, 100.0, 105.0, 94.0, 95.0, 1.0, entry_timestamp + 1]],
-    )
-
-    update = DefaultLifecycleStrategy().signal(context).parameter_update
-
-    assert update is not None
-    assert update.trailing_profit == 1.5
-
-
-@pytest.mark.parametrize(
-    "algorithm_name",
-    ["top_gainer_early_momentum", "top_loser_early_momentum"],
-)
-def test_top_mover_lifecycle_delays_and_widens_trailing(
-    monkeypatch, algorithm_name: str
-) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose",
-        FakeApexFlowClose,
-    )
-    context = _context(
-        name=algorithm_name,
-        stop_loss=2.0,
-        dynamic_trailing=True,
-    )
-
-    update = TopGainerEarlyMomentumLifecycleStrategy().signal(context).parameter_update
-
-    assert update is not None
-    assert update.stop_loss == 2.0
-    assert update.trailing_profit == 6.0
-    assert update.trailing_deviation == 2.5
-
-
-def test_top_gainer_strong_uptrend_enables_loose_dynamic_profile(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose",
-        FakeApexFlowClose,
-    )
-    monkeypatch.setattr(
-        "streaming.strategies.top_gainer_early_momentum.ApexFlowClose",
-        FakeApexFlowClose,
-    )
-    candles = _candles()
-    for index, candle in enumerate(candles[-6:]):
-        candle[2] = 102.0 + index
-        candle[3] = 99.0 + index
-        candle[4] = 101.0 + index
-
-    context = _context(
-        name="top_gainer_early_momentum",
-        stop_loss=2.0,
-        dynamic_trailing=False,
-        klines=candles,
-        completed_candles=candles,
-        current_price=109.0,
-        bot_profit=9.0,
-    )
-
-    signal = TopGainerEarlyMomentumLifecycleStrategy().signal(context)
-
-    assert signal.parameter_update is not None
-    assert signal.parameter_update.enable_dynamic_trailing is True
-    assert signal.parameter_update.allow_stop_loss_widening is True
-    assert signal.parameter_update.trailing_stop_floor_at_entry is True
-    assert signal.parameter_update.stop_loss == 10.0
-    assert signal.parameter_update.trailing_profit == 9.0
-    assert signal.parameter_update.trailing_deviation == 9.0
-    assert "Strong uptrend confirmed" in signal.log_messages[0]
-
-
-def test_lifecycle_applies_strong_uptrend_dynamic_profile(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose",
-        FakeApexFlowClose,
-    )
-    monkeypatch.setattr(
-        "streaming.strategies.top_gainer_early_momentum.ApexFlowClose",
-        FakeApexFlowClose,
-    )
-    candles = _candles()
-    for index, candle in enumerate(candles[-6:]):
-        candle[2] = 102.0 + index
-        candle[3] = 99.0 + index
-        candle[4] = 101.0 + index
-    context = _context(
-        name="top_gainer_early_momentum",
-        stop_loss=2.0,
-        dynamic_trailing=False,
-        klines=candles,
-        completed_candles=candles,
-        current_price=109.0,
-        bot_profit=9.0,
-    )
-    signal = TopGainerEarlyMomentumLifecycleStrategy().signal(context)
-    update_calls: list[dict[str, bool]] = []
-
-    def update_parameters(**kwargs) -> BotModel:
-        update_calls.append(kwargs)
-        return context.bot
-
-    execution = types.SimpleNamespace(
-        active_bot=context.bot,
-        update_parameters=update_parameters,
-        controller=types.SimpleNamespace(save=Mock()),
-    )
-    lifecycle = cast(Any, Lifecycle.__new__(Lifecycle))
-    lifecycle.execution = execution
-
-    lifecycle._apply_strategy_signal(
-        LifecycleEvaluation(policy=LifecyclePolicy(), signal=signal)
-    )
-
-    assert context.bot.dynamic_trailing is True
-    assert context.bot.stop_loss == 10.0
-    assert context.bot.trailing_profit == 9.0
-    assert context.bot.trailing_deviation == 9.0
-    assert update_calls == [{"allow_stop_loss_widening": True}]
-
-
-def test_strong_uptrend_trailing_profile_can_arm_at_entry() -> None:
-    assert (
-        calculate_trailing_stop_price(
-            current_price=109.0,
-            opening_price=100.0,
-            trailing_deviation=9.0,
-            direction=1,
-            price_precision=2,
-            floor_at_entry=True,
-        )
-        == 100.0
-    )
-
-    assert (
-        calculate_trailing_stop_price(
-            current_price=109.0,
-            opening_price=100.0,
-            trailing_deviation=9.0,
-            direction=1,
-            price_precision=2,
-            floor_at_entry=False,
-        )
-        == 99.19
-    )
-
-    marscoin_stop = calculate_trailing_stop_price(
-        current_price=0.12472,
-        opening_price=0.11365,
-        trailing_deviation=9.0,
-        direction=1,
-        price_precision=5,
-        floor_at_entry=True,
-    )
-    assert marscoin_stop == 0.11365
-    assert marscoin_stop < 0.11440
-
-
-def test_bb_extreme_reversion_uses_atr_stop_and_bb_trailing() -> None:
-    context = _context(
-        name="bb_extreme_reversion",
-        stop_loss=0.0,
-        dynamic_trailing=True,
-    )
-
-    update = BBExtremeReversionLifecycleStrategy().signal(context).parameter_update
-
-    assert update is not None
-    assert update.stop_loss == 4.0
-    assert update.trailing_profit == 2.0
-    assert update.trailing_deviation == 1.5
-
-
-def test_bb_extreme_reversion_pins_existing_stop_for_short() -> None:
-    context = _context(
-        name="bb_extreme_reversion",
-        position=Position.short,
-        stop_loss=1.25,
-        dynamic_trailing=True,
-    )
-
-    update = BBExtremeReversionLifecycleStrategy().signal(context).parameter_update
-
-    assert update is not None
-    assert update.stop_loss == 1.25
-
-
-def test_mean_reversion_uses_conservative_atr_cap() -> None:
-    context = _context(
-        name="mean_reversion_fade",
-        position=Position.short,
-        stop_loss=0.0,
-        dynamic_trailing=True,
-    )
-
-    update = MeanReversionFadeLifecycleStrategy().signal(context).parameter_update
-
-    assert update is not None
-    assert update.stop_loss == 3.0
-    assert update.trailing_profit == 2.0
-    assert update.trailing_deviation == 1.5
-
-
-def test_mean_reversion_thesis_invalidation_tightens_stop(monkeypatch) -> None:
-    strategy = MeanReversionFadeLifecycleStrategy()
-    monkeypatch.setattr(strategy, "_thesis_invalidated", lambda context: True)
-    context = _context(
-        name="mean_reversion_fade",
-        position=Position.long,
-        stop_loss=3.0,
-        dynamic_trailing=True,
-        current_price=99.0,
-    )
-
-    signal = strategy.signal(context)
-
-    assert signal.parameter_update is not None
-    assert signal.parameter_update.stop_loss == 1.0
-    assert any("thesis invalidation" in message for message in signal.log_messages)
-
-
-def test_mean_reversion_rsi_is_100_for_window_without_losses() -> None:
-    now_ms = int(time() * 1000)
-    start = now_ms - 30 * INTERVAL_MS
-    candles = [
-        [
-            start + index * INTERVAL_MS,
-            100.0 + index,
-            101.5 + index,
-            99.5 + index,
-            101.0 + index,
-            1.0,
-        ]
-        for index in range(20)
-    ]
-    context = _context(
-        name="mean_reversion_fade",
-        klines=candles,
-        completed_candles=candles,
-    )
-    context = LifecycleContext(
-        **{
-            **context.__dict__,
-            "now_ms": now_ms,
-        }
-    )
-
-    rsi = MeanReversionFadeLifecycleStrategy()._rsi_series(context)
-
-    assert rsi is not None
-    assert float(rsi.iloc[-1]) == 100.0
-
-
-def test_top_gainer_short_only_applies_default_protection(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose",
-        FakeApexFlowClose,
-    )
+def test_top_gainer_short_uses_shared_protection_without_parameter_changes() -> None:
     context = _context(
         name="top_gainer_short",
         position=Position.short,
-        dynamic_trailing=True,
-    )
-    context.bot.recovery_params = RecoveryBotModel(
-        id=uuid4(),
-        reversal_path="source",
-        created_at=1,
-        updated_at=1,
     )
 
     signal = TopGainerShortLifecycleStrategy().signal(context)
 
     assert signal.exit_intent is None
-    assert signal.parameter_update is not None
-    assert signal.parameter_update.stop_loss <= 2.5
-    assert signal.parameter_update.trailing_profit <= 3.5
-    assert signal.parameter_update.trailing_deviation <= 2.5
+    assert signal.parameter_update is None
     assert TopGainerShortLifecycleStrategy.policy.low_price_stop_floor_pct is None
     assert TopGainerShortLifecycleStrategy.policy.recovery_enabled is False
+
+
+pytest.mark.parametrize("stop_loss", [2.6, 4.0])
 
 
 @pytest.mark.parametrize("stop_loss", [2.6, 4.0])
@@ -630,6 +121,9 @@ def test_top_gainer_short_tightens_existing_stop_to_maximum(stop_loss) -> None:
     assert signal.parameter_update.allow_stop_loss_widening is False
 
 
+pytest.mark.parametrize("stop_loss", [0.0, 2.0, 2.5])
+
+
 @pytest.mark.parametrize("stop_loss", [0.0, 2.0, 2.5])
 def test_top_gainer_short_preserves_stops_within_maximum(stop_loss) -> None:
     context = _context(
@@ -637,27 +131,6 @@ def test_top_gainer_short_preserves_stops_within_maximum(stop_loss) -> None:
     )
 
     assert TopGainerShortLifecycleStrategy().signal(context).parameter_update is None
-
-
-@pytest.mark.parametrize("stop_loss", [0.0, 4.0])
-def test_top_gainer_short_dynamic_stop_never_exceeds_maximum(
-    monkeypatch, stop_loss
-) -> None:
-    monkeypatch.setattr(
-        "streaming.strategies.default.ApexFlowClose", FakeApexFlowCloseDowntrend
-    )
-    context = _context(
-        name="top_gainer_short",
-        position=Position.short,
-        stop_loss=stop_loss,
-        dynamic_trailing=True,
-        bb_metrics=(5.0, 6.0),
-    )
-
-    signal = TopGainerShortLifecycleStrategy().signal(context)
-
-    assert signal.parameter_update is not None
-    assert signal.parameter_update.stop_loss == 2.5
 
 
 def test_top_gainer_short_lifecycle_uses_15m_candles_when_default_is_5m() -> None:
@@ -718,6 +191,9 @@ def test_top_gainer_short_arms_native_trail_at_recent_refined_swing() -> None:
     assert not signal.parameter_update.allow_stop_loss_widening
 
 
+pytest.mark.parametrize("stop", [100.0, 102.0, 94.0])
+
+
 @pytest.mark.parametrize("stop", [100.0, 102.0, 94.0])
 def test_refined_trail_must_be_profitable_and_on_the_protective_side(stop):
     context = _confirmed_lower_high_context()
@@ -735,6 +211,9 @@ def test_refined_swing_never_loosens_an_existing_trail():
     context = _confirmed_lower_high_context()
     context.bot.deal.trailing_stop_loss_price = 96.0
     assert TopGainerShortLifecycleStrategy().signal(context).parameter_update is None
+
+
+pytest.mark.parametrize("problem", ["missing", "old", "before_entry", "too_wide"])
 
 
 @pytest.mark.parametrize("problem", ["missing", "old", "before_entry", "too_wide"])
@@ -794,41 +273,6 @@ def test_top_gainer_short_places_refined_stop_through_native_exchange_path():
     )
 
 
-def test_position_market_generic_helpers_remain_strategy_agnostic() -> None:
-    market = cast(Any, PositionMarket.__new__(PositionMarket))
-    market.execution = types.SimpleNamespace(
-        active_bot=BotModel(
-            pair="BEATUSDTM",
-            stop_loss=2.0,
-            deal=DealModel(opening_price=100.0, opening_timestamp=1),
-        )
-    )
-    market.klines = _candles()
-    market.build_pullback_metrics = lambda current_price: None
-
-    long_params = market.derive_dynamic_trailing_params(
-        top_spread=2.0,
-        bottom_spread=1.5,
-        bot_profit=0.0,
-        expansion_multiplier=1.0,
-        trail_tighten_mult=1.0,
-        current_price=100.0,
-        direction=1,
-    )
-    short_params = market.derive_dynamic_trailing_params(
-        top_spread=2.0,
-        bottom_spread=1.5,
-        bot_profit=0.0,
-        expansion_multiplier=1.0,
-        trail_tighten_mult=1.0,
-        current_price=100.0,
-        direction=-1,
-    )
-
-    assert long_params == (1.5, 2.0, 1.5)
-    assert short_params == (2.0, 1.5, 1.14)
-
-
 def _crossing_context(crossings: int) -> LifecycleContext:
     now_ms = 1_800_000_000_000 // INTERVAL_MS * INTERVAL_MS + 30_000
     start = now_ms // INTERVAL_MS * INTERVAL_MS - 24 * INTERVAL_MS
@@ -854,6 +298,9 @@ def _crossing_context(crossings: int) -> LifecycleContext:
     return replace(context, df=frame)
 
 
+pytest.mark.parametrize("elapsed_ms", [None, 60_000, 6 * 60 * 60 * 1000 - 1])
+
+
 @pytest.mark.parametrize("elapsed_ms", [None, 60_000, 6 * 60 * 60 * 1000 - 1])
 def test_top_gainer_short_crossing_exit_waits_six_elapsed_hours(elapsed_ms):
     context = _crossing_context(3)
@@ -864,6 +311,9 @@ def test_top_gainer_short_crossing_exit_waits_six_elapsed_hours(elapsed_ms):
     signal = TopGainerShortLifecycleStrategy().signal(context)
 
     assert signal.exit_intent is None
+
+
+pytest.mark.parametrize("crossings", [0, 1, 2, 3, 4, 23])
 
 
 @pytest.mark.parametrize("crossings", [0, 1, 2, 3, 4, 23])
@@ -880,6 +330,9 @@ def test_top_gainer_short_market_exits_at_three_crossings_in_rolling_six_hours(
         assert signal.exit_intent.market_only
         assert f"{crossings} current-price crossings" in signal.exit_intent.log_message
         assert signal.parameter_update is None
+
+
+pytest.mark.parametrize("wick_count", [2, 3])
 
 
 @pytest.mark.parametrize("wick_count", [2, 3])
@@ -900,6 +353,9 @@ def test_top_gainer_short_chop_exit_counts_wicks_with_all_closes_on_one_side(
         assert signal.exit_intent.market_only
 
 
+pytest.mark.parametrize("case", ["gap", "stale", "nan", "missing_columns"])
+
+
 @pytest.mark.parametrize("case", ["gap", "stale", "nan", "missing_columns"])
 def test_top_gainer_short_does_not_invent_crossings_from_invalid_history(case):
     context = _crossing_context(3)
@@ -918,13 +374,15 @@ def test_top_gainer_short_does_not_invent_crossings_from_invalid_history(case):
     )
 
 
+pytest.mark.parametrize("dynamic_sizing", [False, True])
+
+
 @pytest.mark.parametrize("dynamic_sizing", [False, True])
 def test_chop_market_exit_precedes_pending_sizing_and_trailing_increases(
     monkeypatch, dynamic_sizing
 ):
     from unittest.mock import Mock
     from pybinbot import Status
-    from pybinbot.models.deal import PositionSizeOrder
 
     context = _crossing_context(3)
     bot = context.bot

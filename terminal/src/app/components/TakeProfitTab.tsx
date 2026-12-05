@@ -161,29 +161,6 @@ const TakeProfit: FC = () => {
               </Group>
             </Box>
           </Grid.Col>
-          <Grid.Col span={{ base: 12, md: 3 }}>
-            <Box>
-              <Input.Label htmlFor="dynamic_trailing">
-                Dynamic trailing
-              </Input.Label>
-              <Group gap="xs" mih={36}>
-                <Switch
-                  id="dynamic_trailing"
-                  name="dynamic_trailing"
-                  checked={bot.dynamic_trailing}
-                  onChange={() => {
-                    dispatch(
-                      setToggle({
-                        name: "dynamic_trailing",
-                        value: !bot.dynamic_trailing,
-                      }),
-                    );
-                  }}
-                  label={bot.dynamic_trailing ? "On" : "Off"}
-                />
-              </Group>
-            </Box>
-          </Grid.Col>
         </Grid>
         <SimpleGrid
           cols={{ base: 1, [formGridBreakpoints.md]: 2 }}

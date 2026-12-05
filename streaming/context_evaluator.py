@@ -2,26 +2,13 @@ import logging
 from dataclasses import dataclass
 
 from streaming.strategies.base import (
+    BaseLifecycleStrategy,
     LifecycleContext,
     LifecyclePolicy,
     LifecycleSignal,
     LifecycleStrategy,
 )
-from streaming.strategies.coinrule.bb_extreme_reversion import (
-    BBExtremeReversionLifecycleStrategy,
-)
-from streaming.strategies.coinrule.price_tracker import PriceTrackerLifecycleStrategy
-from streaming.strategies.default import DefaultLifecycleStrategy
-from streaming.strategies.liquidation_sweep_pump import (
-    LiquidationSweepPumpLifecycleStrategy,
-)
-from streaming.strategies.mean_reversion_fade import (
-    MeanReversionFadeLifecycleStrategy,
-)
 from streaming.strategies.top_gainer_short import TopGainerShortLifecycleStrategy
-from streaming.strategies.top_gainer_early_momentum import (
-    TopGainerEarlyMomentumLifecycleStrategy,
-)
 
 
 @dataclass(frozen=True)
@@ -31,14 +18,7 @@ class LifecycleEvaluation:
 
 
 class LifecycleContextEvaluator:
-    STRATEGY_TYPES = (
-        MeanReversionFadeLifecycleStrategy,
-        LiquidationSweepPumpLifecycleStrategy,
-        TopGainerEarlyMomentumLifecycleStrategy,
-        TopGainerShortLifecycleStrategy,
-        PriceTrackerLifecycleStrategy,
-        BBExtremeReversionLifecycleStrategy,
-    )
+    STRATEGY_TYPES = (TopGainerShortLifecycleStrategy,)
     STRATEGY_REGISTRY = {
         algorithm_name: strategy_type
         for strategy_type in STRATEGY_TYPES
@@ -50,7 +30,7 @@ class LifecycleContextEvaluator:
         strategy_type = cls.STRATEGY_REGISTRY.get(algorithm_name)
         if strategy_type is not None:
             return strategy_type()
-        return DefaultLifecycleStrategy()
+        return BaseLifecycleStrategy()
 
     def evaluate(self, context: LifecycleContext) -> LifecycleEvaluation:
         strategy = self.resolve(context.bot.name)

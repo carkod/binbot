@@ -42,7 +42,6 @@ class LifecycleParameterUpdate:
     stop_loss: float
     trailing_profit: float
     trailing_deviation: float
-    enable_dynamic_trailing: bool = False
     allow_stop_loss_widening: bool = False
     trailing_stop_floor_at_entry: bool = False
     trailing_stop_price: float | None = None
@@ -84,6 +83,9 @@ class BaseLifecycleStrategy:
     algorithm_names: ClassVar[frozenset[str]] = frozenset()
     candlestick_interval: ClassVar[BinanceKlineIntervals | None] = None
     policy: ClassVar[LifecyclePolicy] = LifecyclePolicy()
+
+    def signal(self, context: LifecycleContext) -> LifecycleSignal:
+        return LifecycleSignal()
 
     @staticmethod
     def direction(bot: BotModel) -> int:

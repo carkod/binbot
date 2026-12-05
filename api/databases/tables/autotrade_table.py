@@ -64,7 +64,7 @@ class AutotradeTable(SettingsDocument, table=True):
         unique=True,
     )
     close_condition: CloseConditions = Field(
-        default=CloseConditions.dynamic_trailing,
+        default=CloseConditions.timestamp,
         sa_column=Column(Enum(CloseConditions)),
     )
 
@@ -86,7 +86,7 @@ class AutotradeTable(SettingsDocument, table=True):
                     "max_request": 950,
                     "telegram_signals": True,
                     "max_active_autotrade_bots": 1,
-                    "close_condition": "dynamic_trailing",
+                    "close_condition": "timestamp",
                     "exchange_id": "binance",
                 }
             ],

@@ -43,7 +43,6 @@ export enum TabsKeys {
 }
 
 export enum CloseConditions {
-  DYNAMIC_TRAILING = "dynamic_trailing",
   TIMESTAMP = "timestamp",
   MARKET_REVERSAL = "market_reversal",
 }
