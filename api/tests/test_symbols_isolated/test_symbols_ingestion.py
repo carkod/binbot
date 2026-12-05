@@ -226,9 +226,13 @@ def test_upsert_exchange_link_without_multiplier_keeps_stored_value(
         assert link.multiplier == 0.1
 
 
-def _contract(symbol: str, tick_size: float = 0.0001, lot_size: int = 1):
-    from types import SimpleNamespace
-
+def _contract(
+    symbol: str,
+    tick_size: float = 0.0001,
+    lot_size: int = 1,
+    expire_date: int | None = None,
+    market_stage: str = "NORMAL",
+):
     return SimpleNamespace(
         symbol=symbol,
         quote_currency="USDT",
@@ -236,6 +240,20 @@ def _contract(symbol: str, tick_size: float = 0.0001, lot_size: int = 1):
         tick_size=tick_size,
         lot_size=lot_size,
         multiplier=1.0,
+        expire_date=expire_date,
+        market_stage=market_stage,
+    )
+
+
+def _listing(contracts):
+    """Shape of the SDK response: models plus the raw payload with marketStage."""
+    return SimpleNamespace(
+        data=contracts,
+        common_response=SimpleNamespace(
+            data=[
+                {"symbol": c.symbol, "marketStage": c.market_stage} for c in contracts
+            ]
+        ),
     )
 
 
@@ -303,7 +321,7 @@ def test_reingest_refreshes_a_narrowed_tick_size(
     _store_contract(create_symbol_test_tables, "ACEUSDTM", price_precision=4)
 
     futures_etl.ingest_futures_data(
-        SimpleNamespace(data=[_contract("ACEUSDTM", tick_size=0.00001)])
+        _listing([_contract("ACEUSDTM", tick_size=0.00001)])
     )
 
     assert _link(create_symbol_test_tables, "ACEUSDTM").price_precision == 5
@@ -323,7 +341,7 @@ def test_futures_reingest_keeps_the_spot_margin_flag(
         session.add(link)
         session.commit()
 
-    futures_etl.ingest_futures_data(SimpleNamespace(data=[_contract("ZILUSDTM")]))
+    futures_etl.ingest_futures_data(_listing([_contract("ZILUSDTM")]))
 
     assert (
         _link(create_symbol_test_tables, "ZILUSDTM").is_margin_trading_allowed is True
@@ -342,9 +360,7 @@ def test_delisted_contracts_are_deactivated_and_relisted_ones_return(
     _store_contract(engine, "MANUALUSDTM", active=False, reason="Manual blacklist")
 
     futures_etl.ingest_futures_data(
-        SimpleNamespace(
-            data=[_contract(s) for s in ("LIVEUSDTM", "BACKUSDTM", "MANUALUSDTM")]
-        )
+        _listing([_contract(s) for s in ("LIVEUSDTM", "BACKUSDTM", "MANUALUSDTM")])
     )
 
     assert _row(engine, "LIVEUSDTM").active is True
@@ -366,9 +382,7 @@ def test_an_empty_or_shrunken_listing_deactivates_nothing(
     for symbol in ("ONEUSDTM", "TWOUSDTM", "THREEUSDTM"):
         _store_contract(engine, symbol)
 
-    futures_etl.ingest_futures_data(
-        SimpleNamespace(data=[_contract(s) for s in listing])
-    )
+    futures_etl.ingest_futures_data(_listing([_contract(s) for s in listing]))
 
     assert all(_row(engine, s).active for s in ("ONEUSDTM", "TWOUSDTM", "THREEUSDTM"))
 
@@ -381,3 +395,106 @@ def test_listing_sync_only_runs_for_usdt(create_symbol_test_tables, futures_etl)
     futures_etl.sync_futures_listing({"OTHERUSDTM"})
 
     assert _row(create_symbol_test_tables, "KEEPUSDTM").active is True
+
+
+SNXX_EXPIRY_MS = 1796626800000  # 2026-12-07 07:00 UTC
+
+
+def test_scheduled_delisting_deactivates_now_whatever_the_date(
+    create_symbol_test_tables, futures_etl
+):
+    """New trades stop as soon as KuCoin schedules the delisting."""
+    engine = create_symbol_test_tables
+    _store_contract(engine, "SNXXUSDTM")
+    _store_contract(engine, "LIVEUSDTM")
+
+    futures_etl.ingest_futures_data(
+        _listing(
+            [_contract("SNXXUSDTM", expire_date=SNXX_EXPIRY_MS), _contract("LIVEUSDTM")]
+        )
+    )
+
+    snxx = _row(engine, "SNXXUSDTM")
+    assert snxx.active is False
+    assert snxx.blacklist_reason == (
+        "KuCoin futures delisting scheduled for 2026-12-07 07:00 UTC"
+    )
+    assert _row(engine, "LIVEUSDTM").active is True
+
+
+def test_scheduled_delisting_becomes_delisted_and_cancellation_reactivates(
+    create_symbol_test_tables, futures_etl
+):
+    engine = create_symbol_test_tables
+    _store_contract(engine, "SNXXUSDTM")
+    _store_contract(engine, "LIVEUSDTM")
+    scheduled = [
+        _contract("SNXXUSDTM", expire_date=SNXX_EXPIRY_MS),
+        _contract("LIVEUSDTM"),
+    ]
+    futures_etl.ingest_futures_data(_listing(scheduled))
+
+    # The schedule is withdrawn: the contract can take new trades again.
+    futures_etl.ingest_futures_data(
+        _listing([_contract("SNXXUSDTM"), _contract("LIVEUSDTM")])
+    )
+    assert _row(engine, "SNXXUSDTM").active is True
+
+    # Scheduled again, then removed from the listing: the reason follows.
+    futures_etl.ingest_futures_data(_listing(scheduled))
+    futures_etl.ingest_futures_data(_listing([_contract("LIVEUSDTM")]))
+    gone = _row(engine, "SNXXUSDTM")
+    assert gone.active is False
+    assert gone.blacklist_reason == "Delisted from KuCoin futures"
+
+
+def test_pre_market_contracts_are_skipped_until_they_trade_normally(
+    create_symbol_test_tables, futures_etl
+):
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    _store_contract(engine, "OURAUSDTM")
+
+    futures_etl.ingest_futures_data(
+        _listing(
+            [
+                _contract("LIVEUSDTM"),
+                _contract("OURAUSDTM", market_stage="PRE_MARKET"),
+                _contract("OPENAIUSDTM", market_stage="PRE_MARKET"),
+            ]
+        )
+    )
+
+    # Not ingested while pre-market; an already stored one stops taking trades.
+    with Session(engine) as session:
+        assert session.get(SymbolTable, "OPENAIUSDTM") is None
+    oura = _row(engine, "OURAUSDTM")
+    assert oura.active is False and oura.blacklist_reason == "KuCoin futures pre-market"
+
+    futures_etl.ingest_futures_data(
+        _listing(
+            [
+                _contract("LIVEUSDTM"),
+                _contract("OURAUSDTM"),
+                _contract("OPENAIUSDTM"),
+            ]
+        )
+    )
+
+    assert _row(engine, "OURAUSDTM").active is True
+    assert _row(engine, "OPENAIUSDTM").active is True
+
+
+def test_intentionally_inactive_symbols_are_never_reactivated(
+    create_symbol_test_tables, futures_etl
+):
+    """BTC and ETH futures are stored inactive on purpose, with no reason."""
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    _store_contract(engine, "XBTUSDTM", active=False)
+
+    futures_etl.ingest_futures_data(
+        _listing([_contract("LIVEUSDTM"), _contract("XBTUSDTM")])
+    )
+
+    assert _row(engine, "XBTUSDTM").active is False
