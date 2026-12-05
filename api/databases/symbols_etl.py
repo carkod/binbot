@@ -8,7 +8,7 @@ from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.symbol_table import SymbolTable
 from api.databases.utils import get_db_session
-from pybinbot import QuoteAssets, ExchangeId
+from pybinbot import QuoteAssets, ExchangeId, decimal_places
 from kucoin_universal_sdk.generate.spot.market.model_get_all_symbols_resp import (
     GetAllSymbolsResp,
 )
@@ -133,12 +133,14 @@ class SymbolDataEtl(SymbolsCrud):
                 active = False
 
             if item.quote_currency in list(QuoteAssets):
-                price_precision = self._convert_to_int(item.tick_size)
-                qty_precision = self._convert_to_int(item.lot_size)
+                price_precision = decimal_places(item.tick_size)
+                qty_precision = decimal_places(item.lot_size)
+                tick_size = float(item.tick_size)
+                lot_size = float(item.lot_size)
                 multiplier = float(item.multiplier)
-                min_notional = self._convert_to_int(
-                    float(item.tick_size) * float(item.lot_size) * multiplier
-                )
+                # KuCoin futures have no minimum notional: the smallest order is
+                # one lot, which sizing already enforces through lot_size.
+                min_notional = 0.0
 
                 with get_db_session() as s:
                     result = s.exec(
@@ -155,6 +157,8 @@ class SymbolDataEtl(SymbolsCrud):
                             # Futures report no margin flag; keep the spot value.
                             is_margin_trading_allowed=None,
                             multiplier=multiplier,
+                            tick_size=tick_size,
+                            lot_size=lot_size,
                         )
                     else:
                         self.add_symbol(
@@ -179,6 +183,8 @@ class SymbolDataEtl(SymbolsCrud):
                             # Futures report no margin flag; keep the spot value.
                             is_margin_trading_allowed=None,
                             multiplier=multiplier,
+                            tick_size=tick_size,
+                            lot_size=lot_size,
                         )
 
         self.sync_futures_listing(listed, scheduled, pre_market)
@@ -254,8 +260,10 @@ class SymbolDataEtl(SymbolsCrud):
     def ingest_spot_data(self, all_raw_symbols: GetAllSymbolsResp):
         for item in all_raw_symbols.data:
             symbol = item.symbol.replace("-", "")
-            price_precision = self._convert_to_int(item.price_increment)
-            qty_precision = self._convert_to_int(item.base_increment)
+            price_precision = decimal_places(item.price_increment)
+            qty_precision = decimal_places(item.base_increment)
+            tick_size = float(item.price_increment)
+            lot_size = float(item.base_increment)
             min_notional = float(item.min_funds or item.quote_min_size or 0)
 
             if not symbol.endswith(self.fiat):
@@ -287,6 +295,8 @@ class SymbolDataEtl(SymbolsCrud):
                                 price_precision=price_precision,
                                 qty_precision=qty_precision,
                                 is_margin_trading_allowed=item.is_margin_enabled,
+                                tick_size=tick_size,
+                                lot_size=lot_size,
                             )
                     continue
                 except Exception as e:
@@ -311,6 +321,8 @@ class SymbolDataEtl(SymbolsCrud):
                             price_precision=price_precision,
                             qty_precision=qty_precision,
                             is_margin_trading_allowed=item.is_margin_enabled,
+                            tick_size=tick_size,
+                            lot_size=lot_size,
                         )
                     else:
                         self.add_symbol(
@@ -332,6 +344,8 @@ class SymbolDataEtl(SymbolsCrud):
                             price_precision=price_precision,
                             qty_precision=qty_precision,
                             is_margin_trading_allowed=item.is_margin_enabled,
+                            tick_size=tick_size,
+                            lot_size=lot_size,
                         )
 
     def kucoin_symbols_ingestion(self):

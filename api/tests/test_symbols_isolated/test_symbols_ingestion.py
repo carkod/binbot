@@ -180,8 +180,7 @@ def test_upsert_exchange_link_refreshes_stale_multiplier(create_symbol_test_tabl
         assert links[0].price_precision == 8
         assert links[0].qty_precision == 8
         assert links[0].is_margin_trading_allowed is True
-        # The futures pass does not compute a real minimum notional yet.
-        assert links[0].min_notional == 5
+        assert links[0].min_notional == 99
 
 
 def test_upsert_exchange_link_without_multiplier_keeps_stored_value(
@@ -498,3 +497,111 @@ def test_intentionally_inactive_symbols_are_never_reactivated(
     )
 
     assert _row(engine, "XBTUSDTM").active is False
+
+
+def test_futures_reingest_replaces_the_old_min_notional_with_none(
+    create_symbol_test_tables, futures_etl
+):
+    """The old value was a decimal count (e.g. 20) that grid sizing read as USDT."""
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    with Session(engine) as session:
+        link = session.exec(
+            select(SymbolExchangeTable).where(
+                SymbolExchangeTable.symbol_id == "LIVEUSDTM"
+            )
+        ).one()
+        link.min_notional = 20
+        session.add(link)
+        session.commit()
+
+    futures_etl.ingest_futures_data(_listing([_contract("LIVEUSDTM")]))
+
+    # Futures have no minimum notional; one lot is the smallest order.
+    assert _link(engine, "LIVEUSDTM").min_notional == 0
+
+
+def test_reingest_stores_the_exact_tick_and_lot_size(
+    create_symbol_test_tables, futures_etl
+):
+    """A tick that is not a power of ten cannot be described by a decimal count."""
+    engine = create_symbol_test_tables
+    _store_contract(engine, "ODDUSDTM")
+
+    futures_etl.ingest_futures_data(
+        _listing([_contract("ODDUSDTM", tick_size=0.05, lot_size=10)])
+    )
+
+    link = _link(engine, "ODDUSDTM")
+    assert link.tick_size == 0.05 and link.lot_size == 10
+    # The decimal counts stay for code that has not moved to the increments.
+    assert link.price_precision == 2
+
+    futures_etl.ingest_futures_data(
+        _listing([_contract("ODDUSDTM", tick_size=0.01, lot_size=1)])
+    )
+    link = _link(engine, "ODDUSDTM")
+    assert link.tick_size == 0.01 and link.lot_size == 1
+
+
+def test_new_contract_is_inserted_with_its_increments(
+    create_symbol_test_tables, futures_etl
+):
+    engine = create_symbol_test_tables
+
+    futures_etl.ingest_futures_data(
+        _listing([_contract("NEWUSDTM", tick_size=0.0001, lot_size=1)])
+    )
+
+    link = _link(engine, "NEWUSDTM")
+    assert link.tick_size == 0.0001 and link.lot_size == 1
+
+
+def test_upsert_without_increments_keeps_stored_ones(create_symbol_test_tables):
+    engine = create_symbol_test_tables
+    _store_contract(engine, "KEEPUSDTM")
+    with Session(engine) as session:
+        etl = SymbolDataEtl()
+        etl.upsert_exchange_link(
+            session,
+            symbol="KEEPUSDTM",
+            exchange_id=ExchangeId.KUCOIN,
+            min_notional=0,
+            price_precision=4,
+            qty_precision=0,
+            is_margin_trading_allowed=None,
+            tick_size=0.0001,
+            lot_size=1,
+        )
+        etl.upsert_exchange_link(
+            session,
+            symbol="KEEPUSDTM",
+            exchange_id=ExchangeId.KUCOIN,
+            min_notional=0,
+            price_precision=4,
+            qty_precision=0,
+            is_margin_trading_allowed=None,
+        )
+        session.commit()
+
+    link = _link(engine, "KEEPUSDTM")
+    assert link.tick_size == 0.0001 and link.lot_size == 1
+
+
+def test_symbol_reads_return_the_stored_tick_and_lot_size(
+    create_symbol_test_tables, futures_etl
+):
+    """The API exposes the exact increments so clients can round to the grid."""
+    engine = create_symbol_test_tables
+    futures_etl.ingest_futures_data(
+        _listing([_contract("STEPUSDTM", tick_size=0.05, lot_size=10)])
+    )
+
+    # The isolated fixtures configure Binance; these contracts are KuCoin's.
+    futures_etl.exchange_id = ExchangeId.KUCOIN
+    symbol = futures_etl.get_symbol("STEPUSDTM")
+    listed = {row.id: row for row in futures_etl.get_all()}["STEPUSDTM"]
+
+    assert (symbol.tick_size, symbol.lot_size) == (0.05, 10)
+    assert (listed.tick_size, listed.lot_size) == (0.05, 10)
+    assert _link(engine, "STEPUSDTM").price_precision == symbol.price_precision == 2

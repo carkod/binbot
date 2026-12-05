@@ -34,14 +34,18 @@ Re-ingestion copies what KuCoin accepts into `symbol` (`SymbolTable`) and
 | `qty_precision` | Decimal places of `lotSize`; always 0, because futures trade whole contracts | Decimal places of `baseIncrement` |
 | `multiplier` | Contract `multiplier` | Not reported |
 | `is_margin_trading_allowed` | Not reported | `isMarginEnabled` |
-| `min_notional` | See [Open items](#open-items) | `minFunds` or `quoteMinSize` |
+| `tick_size` | `tickSize`, exact | `priceIncrement`, exact |
+| `lot_size` | `lotSize`, exact | `baseIncrement`, exact |
+| `min_notional` | 0: a futures minimum order is one lot | `minFunds` or `quoteMinSize` |
 
 A precision of 0 is valid exchange data, not a missing value.
 
-On 2026-12-05 every KuCoin tick and increment was a power of ten (725 USDTM
-contracts, 823 USDT spot pairs), so the stored decimal count describes the tick
-exactly. A tick such as 0.05 would not fit a decimal count; see
-[Open items](#open-items).
+`tick_size` and `lot_size` hold KuCoin's exact increments (nullable columns,
+added by migration `b7d1e9f3a2c4`, filled by the next re-ingestion). On
+2026-12-05 every increment was a power of ten (725 USDTM contracts, 823 USDT spot
+pairs), so the decimal counts were exact then; a tick such as 0.05 only fits the
+increment columns. Prefer the increments, and fall back to the decimal counts
+for rows not yet re-ingested.
 
 ### What re-ingestion refreshes
 
@@ -54,7 +58,9 @@ existing rows, not only new ones (`upsert_exchange_link`).
 - `multiplier`: refreshed when the futures pass reports it.
 - `is_margin_trading_allowed`: refreshed when the spot pass reports it. The
   futures pass reports `None`, so it never overwrites the spot value.
-- `min_notional`: insert-only until the futures value is fixed.
+- `tick_size` and `lot_size`: refreshed every run.
+- `min_notional`: refreshed every run. Futures stored a decimal count here
+  (3, 4, 5, 20, 22) that grid sizing read as USDT; it is now 0.
 
 ## Listing state
 
@@ -139,12 +145,6 @@ changes ingestion.
 1. Enforce `active` for new trades: reject bot creation on an inactive symbol,
    or make the symbol list used by binquant return active symbols only. Open
    bots must keep loading their symbol.
-2. Futures `min_notional` stores the decimal count of
-   `tickSize × lotSize × multiplier` (values such as 3, 4, 5, 20, 22), and grid
-   ladder routes read it as a minimum order value. A futures minimum is one lot ×
-   multiplier × price, so it depends on price.
-3. Store the raw `tick_size` and `lot_size` (columns, idempotent migration and a
-   pybinbot `SymbolModel` release), so a tick that is not a power of ten is
-   represented exactly.
-4. `_convert_to_int` does not normalise its input; a value written with trailing
-   zeros (`"0.010"`) counts 3 decimals instead of 2.
+2. Move code that rounds with `price_precision` onto `tick_size` and `lot_size`
+   once pybinbot publishes them on `SymbolModel` (they are columns here, but the
+   API response drops them until then).

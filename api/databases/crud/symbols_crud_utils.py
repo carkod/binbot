@@ -1,5 +1,4 @@
-from decimal import Decimal
-from typing import Optional, Union, cast
+from typing import Optional, cast
 from sqlalchemy import exists
 from sqlalchemy.orm import selectinload, QueryableAttribute
 from sqlalchemy.sql.expression import ColumnElement
@@ -7,18 +6,13 @@ from sqlmodel import select, Session
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
 from api.databases.utils import get_db_session
-from pybinbot import ExchangeId, MarketType
+from pybinbot import ExchangeId, MarketType, decimal_places
 
 
 class SymbolsCrudUtils:
     # -------------------------
     # Utility helpers
     # -------------------------
-    def _convert_to_int(self, value: Union[float, str]) -> int:
-        dec = Decimal(str(value))
-        exponent = int(dec.as_tuple().exponent)
-        return abs(exponent)
-
     def _exchange_combined_statement(
         self, exchange_id: ExchangeId, market_type: MarketType | None = None
     ):
@@ -58,6 +52,8 @@ class SymbolsCrudUtils:
         qty_precision: int,
         is_margin_trading_allowed: bool | None,
         multiplier: float | None = None,
+        tick_size: float | None = None,
+        lot_size: float | None = None,
     ):
         """
         Creates the exchange link, or refreshes an existing one from the exchange.
@@ -73,8 +69,11 @@ class SymbolsCrudUtils:
         `None` leaves the stored value alone, so one pass never resets what the
         other pass owns when both cover the same symbol (any fiat but USDT).
 
-        `min_notional` stays insert-only for now: the futures pass does not yet
-        compute a real minimum notional, and grid ladders read the stored value.
+        `tick_size` and `lot_size` are the exchange's exact increments (they need
+        not be powers of ten); `None` leaves stored values alone.
+
+        `min_notional` is refreshed too: spot reports KuCoin's `minFunds`, and
+        futures report 0 because their minimum order is one lot.
         """
         existing_exchange_link = session.exec(
             select(SymbolExchangeTable).where(
@@ -91,6 +90,8 @@ class SymbolsCrudUtils:
                 qty_precision=qty_precision,
                 is_margin_trading_allowed=bool(is_margin_trading_allowed),
                 multiplier=1.0 if multiplier is None else multiplier,
+                tick_size=tick_size,
+                lot_size=lot_size,
             )
             session.add(exchange_link)
             # commit/refresh handled by get_db_session() caller
@@ -101,11 +102,16 @@ class SymbolsCrudUtils:
         refreshed: dict[str, int | float | bool] = {
             "price_precision": price_precision,
             "qty_precision": qty_precision,
+            "min_notional": min_notional,
         }
         if multiplier is not None:
             refreshed["multiplier"] = multiplier
         if is_margin_trading_allowed is not None:
             refreshed["is_margin_trading_allowed"] = is_margin_trading_allowed
+        if tick_size is not None:
+            refreshed["tick_size"] = tick_size
+        if lot_size is not None:
+            refreshed["lot_size"] = lot_size
         changed = {
             field: value
             for field, value in refreshed.items()
@@ -126,10 +132,10 @@ class SymbolsCrudUtils:
 
         for filter in item["filters"]:
             if filter["filterType"] == "PRICE_FILTER":
-                price_precision = self._convert_to_int(filter["tickSize"])
+                price_precision = decimal_places(filter["tickSize"])
 
             if filter["filterType"] == "LOT_SIZE":
-                qty_precision = self._convert_to_int(filter["stepSize"])
+                qty_precision = decimal_places(filter["stepSize"])
 
             if filter["filterType"] == "NOTIONAL":
                 min_notional = float(filter["minNotional"])
