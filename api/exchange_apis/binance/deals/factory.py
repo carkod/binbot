@@ -11,7 +11,6 @@ from pybinbot import (
     Status,
     round_numbers,
     round_numbers_ceiling,
-    round_numbers_floor,
     round_timestamp,
 )
 
@@ -156,9 +155,7 @@ class BinanceDeal(BaseDeal):
             None,
         )
         if is_quote_balance and is_quote_balance > 0:
-            quote_balance = round_numbers_floor(
-                is_quote_balance, self.quote_qty_precision
-            )
+            quote_balance = round_numbers(is_quote_balance, self.quote_qty_precision)
             quote_fiat_price = self.get_book_order_deep(
                 symbol=symbol, order_side=not self.active_bot.quote_asset.is_fiat()
             )
@@ -184,11 +181,11 @@ class BinanceDeal(BaseDeal):
 
         else:
             quote_fiat_price = self.get_book_order_deep(symbol=symbol, order_side=True)
-            quote_asset_qty = round_numbers_floor(
+            quote_asset_qty = round_numbers(
                 self.active_bot.fiat_order_size / quote_fiat_price,
                 self.quote_qty_precision,
             )
-            total_qty_available_buy = round_numbers_floor(
+            total_qty_available_buy = round_numbers(
                 quote_fiat_price * quote_asset_qty,
                 self.quote_qty_precision,
             )
@@ -234,23 +231,19 @@ class BinanceDeal(BaseDeal):
             None,
         )
         if is_quote_balance and is_quote_balance > 0:
-            quote_balance = round_numbers_floor(
-                is_quote_balance, self.quote_qty_precision
-            )
+            quote_balance = round_numbers(is_quote_balance, self.quote_qty_precision)
 
             if self.active_bot.quote_asset.is_fiat():
                 # pessimistic price so that we can actually buy more
                 quote_fiat_price = self.matching_engine(symbol=symbol, order_side=True)
                 # sell everything that is on the account clean
                 # this is to hedge from market fluctuations that make affect portfolio value
-                total_qty_available = round_numbers_floor(
-                    quote_fiat_price * quote_balance
-                )
+                total_qty_available = round_numbers(quote_fiat_price * quote_balance)
                 if total_qty_available < 15:
                     # can't sell such a small amount
                     return self.active_bot
 
-                base_balance = round_numbers_floor(quote_balance / quote_fiat_price)
+                base_balance = round_numbers(quote_balance / quote_fiat_price)
 
                 if base_balance < 15:
                     self.controller.update_logs(
@@ -260,7 +253,7 @@ class BinanceDeal(BaseDeal):
 
                 # Calculate buy quantity with conversion threshold
                 # avoids LOT_SIZE failures
-                buy_qty = round_numbers_floor(
+                buy_qty = round_numbers(
                     base_balance,
                     self.quote_qty_precision,
                 )
@@ -274,14 +267,12 @@ class BinanceDeal(BaseDeal):
             else:
                 quote_fiat_price = self.matching_engine(symbol=symbol, order_side=False)
 
-                total_qty_available = round_numbers_floor(
-                    quote_fiat_price * quote_balance
-                )
+                total_qty_available = round_numbers(quote_fiat_price * quote_balance)
                 if total_qty_available < 15:
                     # can't sell such a small amount
                     return self.active_bot
 
-                sell_qty = round_numbers_floor(
+                sell_qty = round_numbers(
                     quote_balance,
                     self.quote_qty_precision,
                 )
@@ -421,7 +412,7 @@ class BinanceDeal(BaseDeal):
                     self.active_bot.quote_asset
                 )
 
-            qty = round_numbers_floor(
+            qty = round_numbers(
                 (available_quote_asset / last_ticker_price),
                 self.qty_precision,
             )
@@ -430,7 +421,7 @@ class BinanceDeal(BaseDeal):
             self.active_bot.deal.base_order_size = self.active_bot.fiat_order_size
             last_ticker_price = self.get_ticker_price(self.active_bot.pair)
 
-            qty = round_numbers_floor(
+            qty = round_numbers(
                 (self.active_bot.deal.base_order_size / last_ticker_price),
                 self.qty_precision,
             )

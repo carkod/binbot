@@ -19,7 +19,6 @@ from pybinbot import (
     Status,
     round_numbers,
     round_numbers_ceiling,
-    round_numbers_floor,
     round_timestamp,
 )
 
@@ -68,7 +67,7 @@ class MarginDeal(KucoinBaseBalance):
         if balance:
             available_balance = balance.quote_asset.available
             last_ticker_price = self.kucoin_api.get_ticker_price(self.symbol)
-            qty = round_numbers_floor(
+            qty = round_numbers(
                 (float(available_balance) / float(last_ticker_price)),
                 self.qty_precision,
             )
@@ -236,7 +235,7 @@ class MarginDeal(KucoinBaseBalance):
         else:
             self.active_bot.deal.base_order_size = self.active_bot.fiat_order_size
             last_ticker_price = self.kucoin_api.get_ticker_price(self.symbol)
-            qty = round_numbers_floor(
+            qty = round_numbers(
                 (self.active_bot.deal.base_order_size / last_ticker_price),
                 self.qty_precision,
             )

@@ -17,7 +17,6 @@ from pybinbot import (
     Status,
     round_numbers,
     round_numbers_ceiling,
-    round_numbers_floor,
     round_timestamp,
 )
 
@@ -154,14 +153,14 @@ class BinanceMarginDeal(BinanceDeal):
             available_quote_asset = self.get_single_raw_balance(
                 self.active_bot.quote_asset
             )
-            qty = round_numbers_floor(
+            qty = round_numbers(
                 (available_quote_asset / last_ticker_price),
                 self.qty_precision,
             )
         else:
             self.active_bot.deal.base_order_size = self.active_bot.fiat_order_size
             last_ticker_price = self.get_ticker_price(self.active_bot.pair)
-            qty = round_numbers_floor(
+            qty = round_numbers(
                 (self.active_bot.deal.base_order_size / last_ticker_price),
                 self.qty_precision,
             )
