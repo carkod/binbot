@@ -26,7 +26,6 @@ class SpotPosition(PositionMarket):
             api=base_streaming.kucoin_futures_api,
             symbol=execution.active_bot.pair,
         )
-        self.kucoin_benchmark_symbol = "USDT-BTC"
         self.api = self.base_streaming.kucoin_api
         self.price_precision = execution.price_precision
         self.qty_precision = execution.symbol_info.qty_precision

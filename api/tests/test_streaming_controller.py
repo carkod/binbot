@@ -3,19 +3,16 @@ import types
 from contextlib import nullcontext
 from typing import Any, cast
 
-import pandas as pd
 import pytest
 from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
 from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
     BinanceErrors,
-    BinanceKlineIntervals,
     KucoinKlineIntervals,
     DealType,
     DealModel,
     ExchangeId,
     EntryMode,
-    HABollinguerSpread,
     MarketType,
     OrderModel,
     OrderStatus,
@@ -32,7 +29,14 @@ from streaming.position_manager import PositionManager
 
 
 class TestPositionManager:
-    def _make_base_streaming(self, monkeypatch, active_pairs=None):
+    def _make_base_streaming(self, monkeypatch, active_pairs=None, fiat="USDT"):
+        monkeypatch.setattr(
+            "streaming.base.AutotradeCrud.get_settings",
+            lambda self: types.SimpleNamespace(
+                exchange_id=ExchangeId.KUCOIN, fiat=fiat
+            ),
+        )
+
         # Import inside to ensure workspace imports resolve during tests
         # Monkeypatch internal controller classes BEFORE instantiating BaseStreaming
         # to prevent real DB queries during __init__
@@ -65,43 +69,6 @@ class TestPositionManager:
                     price_precision=4,
                     qty_precision=4,
                 )
-
-        class DummyBinanceApi:
-            def __init__(self, *args, **kwargs):
-                pass
-
-            def get_ui_klines(self, symbol, interval, limit=200):
-                # Return list of lists (raw klines format)
-                current_time = int(time.time() * 1000)
-                klines = []
-                for i in range(200):
-                    timestamp = current_time - (200 - i) * 60000
-                    base_price = 100
-                    variation = (i % 10) - 5
-                    open_price = base_price + variation
-                    high_price = base_price + variation + 2
-                    low_price = base_price + variation - 1
-                    close_price = base_price + variation + 1
-                    klines.append(
-                        [
-                            timestamp,
-                            open_price,
-                            high_price,
-                            low_price,
-                            close_price,
-                            1000,
-                            timestamp + 60000,
-                            500,
-                            50,
-                            600,
-                            300,
-                            0,
-                        ]
-                    )
-                return klines
-
-            def get_interest_history(self, asset, symbol):
-                return {"rows": [{"interests": "0.0"}]}
 
         class DummyKucoinApi:
             def __init__(self, *args, **kwargs):
@@ -140,7 +107,6 @@ class TestPositionManager:
 
         monkeypatch.setattr("streaming.base.BotTableCrud", DummyBotCrud)
         monkeypatch.setattr("streaming.base.SymbolsCrud", DummySymbolsCrud)
-        monkeypatch.setattr("streaming.base.BinanceApi", DummyBinanceApi)
         monkeypatch.setattr("streaming.base.KucoinApi", DummyKucoinApi)
         monkeypatch.setattr("streaming.base.KucoinFutures", DummyKucoinApi)
 
@@ -171,23 +137,9 @@ class TestPositionManager:
         # Replace active pairs after init (init used dummies returning empty list)
         return base
 
-    @pytest.mark.parametrize(
-        "exchange, expected",
-        [
-            (ExchangeId.BINANCE, BinanceKlineIntervals.fifteen_minutes),
-            (ExchangeId.KUCOIN, KucoinKlineIntervals.FIFTEEN_MINUTES),
-        ],
-    )
-    def test_streaming_defaults_to_fifteen_minute_candles(
-        self, monkeypatch, exchange, expected
-    ):
-        settings = types.SimpleNamespace(exchange_id=exchange)
-        monkeypatch.setattr(
-            "streaming.base.AutotradeCrud.get_settings", lambda self: settings
-        )
+    def test_streaming_defaults_to_fifteen_minute_candles(self, monkeypatch):
         base = self._make_base_streaming(monkeypatch)
-        assert base.binance_interval == BinanceKlineIntervals.fifteen_minutes
-        assert base.interval == expected
+        assert base.interval == KucoinKlineIntervals.FIFTEEN_MINUTES
 
     def _make_bot(
         self,
@@ -259,56 +211,6 @@ class TestPositionManager:
         assert bot.pair == "BTCUSDC"
         assert bot.status == Status.pending
 
-    def test_build_bb_spreads_minimum_length(self, monkeypatch):
-        base = self._make_base_streaming(monkeypatch)
-
-        # Provide fewer than 200 klines to hit the early return
-        class ShortBinanceApi:
-            def get_ui_klines(self, symbol, interval, limit=200):
-                # Return list of lists with fewer rows
-                current_time = int(time.time() * 1000)
-                klines = []
-                for i in range(50):
-                    timestamp = current_time - (50 - i) * 60000
-                    base_price = 100
-                    variation = (i % 10) - 5
-                    open_price = base_price + variation
-                    high_price = base_price + variation + 2
-                    low_price = base_price + variation - 1
-                    close_price = base_price + variation + 1
-                    klines.append(
-                        [
-                            timestamp,
-                            open_price,
-                            high_price,
-                            low_price,
-                            close_price,
-                            1000,
-                            timestamp + 60000,
-                            500,
-                            50,
-                            600,
-                            300,
-                            0,
-                        ]
-                    )
-                return klines
-
-        base.binance_api = ShortBinanceApi()
-        sc = cast(Any, PositionManager(base, symbol="BTCUSDC"))
-        sc.api = base.binance_api
-
-        # Mock PositionMarket method on PositionManager for test
-        setattr(
-            sc,
-            "build_bb_spreads",
-            lambda: HABollinguerSpread(bb_high=0, bb_mid=0, bb_low=0),
-        )
-        spreads = sc.build_bb_spreads()
-        assert spreads.bb_high == 0
-        assert spreads.bb_mid == 0
-        assert spreads.bb_low == 0
-
     def test_process_deal_runs_trailing_before_deal_exit(self, monkeypatch):
         base = self._make_base_streaming(monkeypatch, active_pairs=["BTCUSDC"])
         # Set exchange to KUCOIN to avoid NotImplementedError for order updates
@@ -316,10 +218,6 @@ class TestPositionManager:
 
         base.exchange = ExchangeId.KUCOIN
         sc = PositionManager(base, symbol="BTCUSDC")
-        sc.api = base.kucoin_api
-        sc.api = base.kucoin_api
-        sc.api = base.kucoin_api
-        sc.api = base.kucoin_api
 
         live_bot = self._make_bot(pair="BTCUSDC", position=Position.long)
 
@@ -455,101 +353,6 @@ class TestPositionManager:
 
         with pytest.raises(BinanceErrors):
             sc.process_deal()
-
-    def test_streaming_controller_uses_kucoin_api_for_kucoin_symbols(self, monkeypatch):
-        """Test that PositionManager uses KucoinApi when exchange_id is KUCOIN"""
-        base = self._make_base_streaming(monkeypatch)
-        # Force KUCOIN exchange path directly on BaseStreaming
-        from pybinbot import ExchangeId
-
-        base.exchange = ExchangeId.KUCOIN
-
-        # Track which API's get_raw_klines was called
-        kucoin_called = []
-        binance_called = []
-
-        def track_kucoin_klines(*args, **kwargs):
-            kucoin_called.append(True)
-            # Return list of lists (raw klines format)
-            current_time = int(time.time() * 1000)
-            klines = []
-            for i in range(200):
-                timestamp = current_time - (200 - i) * 60000
-                base_price = 100
-                variation = (i % 10) - 5
-                open_price = base_price + variation
-                high_price = base_price + variation + 2
-                low_price = base_price + variation - 1
-                close_price = base_price + variation + 1
-                klines.append(
-                    [
-                        timestamp,
-                        open_price,
-                        high_price,
-                        low_price,
-                        close_price,
-                        1000,
-                        timestamp + 60000,
-                        500,
-                    ]
-                )
-            return klines
-
-        def track_binance_klines(*args, **kwargs):
-            binance_called.append(True)
-            # Return list of lists (raw klines format)
-            current_time = int(time.time() * 1000)
-            klines = []
-            for i in range(200):
-                timestamp = current_time - (200 - i) * 60000
-                base_price = 100
-                variation = (i % 10) - 5
-                open_price = base_price + variation
-                high_price = base_price + variation + 2
-                low_price = base_price + variation - 1
-                close_price = base_price + variation + 1
-                klines.append(
-                    [
-                        timestamp,
-                        open_price,
-                        high_price,
-                        low_price,
-                        close_price,
-                        1000,
-                        timestamp + 60000,
-                        500,
-                        50,
-                        600,
-                        300,
-                        0,
-                    ]
-                )
-
-            return klines
-
-        base.kucoin_api.get_ui_klines = track_kucoin_klines
-        base.binance_api.get_ui_klines = track_binance_klines
-        # Instantiate controller to trigger klines fetch
-        sc = cast(Any, PositionManager(base, symbol="BTCUSDC"))
-        sc.api = base.kucoin_api
-
-        def fake_dataframe_ops():
-            interval = str(base.interval.value)
-            sc.api.get_ui_klines(symbol="BTCUSDC", interval=interval)
-            sc.api.get_ui_klines(
-                symbol=base.kucoin_benchmark_symbol,
-                interval=interval,
-            )
-            return pd.DataFrame(), pd.DataFrame()
-
-        setattr(sc, "dataframe_ops", fake_dataframe_ops)
-        sc.dataframe_ops()
-
-        # Assert that KucoinApi was used, not BinanceApi
-        assert len(kucoin_called) > 0, "KucoinApi.get_ui_klines should have been called"
-        assert len(binance_called) == 0, (
-            "BinanceApi.get_ui_klines should not have been called"
-        )
 
     def test_process_deal_futures_does_not_complete_while_position_is_open(
         self, monkeypatch

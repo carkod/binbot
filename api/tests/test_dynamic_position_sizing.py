@@ -8,6 +8,7 @@ import warnings
 import pytest
 from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
+    KucoinKlineIntervals,
     BinanceKlineIntervals,
     BotModel,
     DealType,
@@ -831,11 +832,8 @@ def test_process_tick_cleans_pending_increase_after_native_protective_fill(
     lifecycle.base_streaming.kucoin_futures_api = engine.kucoin_futures_api
     monkeypatch.setattr(
         lifecycle,
-        "lifecycle_candle_intervals",
-        lambda: (
-            BinanceKlineIntervals.fifteen_minutes,
-            BinanceKlineIntervals.fifteen_minutes,
-        ),
+        "lifecycle_candle_interval",
+        lambda: KucoinKlineIntervals.FIFTEEN_MINUTES,
     )
 
     class FilledProtectiveOrderPosition:

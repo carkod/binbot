@@ -6,7 +6,6 @@ from typing import Union
 from kucoin_universal_sdk.model.common import RestError
 from pandas import DataFrame
 from pybinbot import (
-    BinanceKlineIntervals,
     BotBase,
     BotModel,
     BinbotErrors,
@@ -14,7 +13,6 @@ from pybinbot import (
     DealType,
     EntryMode,
     OrderStatus,
-    ExchangeId,
     KucoinApi,
     KucoinFutures,
     KucoinKlineIntervals,
@@ -105,23 +103,9 @@ class Lifecycle:
         self.interval_ms = self.base_streaming.interval.get_ms()
         self.context_evaluator = LifecycleContextEvaluator()
 
-    def lifecycle_candle_intervals(
-        self,
-    ) -> tuple[
-        BinanceKlineIntervals | KucoinKlineIntervals,
-        BinanceKlineIntervals,
-    ]:
+    def lifecycle_candle_interval(self) -> KucoinKlineIntervals:
         strategy = self.context_evaluator.resolve(self.execution.active_bot.name)
-        benchmark_interval = (
-            strategy.candlestick_interval or self.base_streaming.binance_interval
-        )
-        if self.base_streaming.exchange == ExchangeId.KUCOIN:
-            market_interval: BinanceKlineIntervals | KucoinKlineIntervals = (
-                KucoinKlineIntervals(benchmark_interval.to_kucoin_interval())
-            )
-        else:
-            market_interval = benchmark_interval
-        return market_interval, benchmark_interval
+        return strategy.candlestick_interval or self.base_streaming.interval
 
     def _evaluate_strategy(
         self,
@@ -876,24 +860,21 @@ class Lifecycle:
                 base_streaming=self.base_streaming,
                 execution=self.execution,
             )
-            cls.base_streaming.kucoin_benchmark_symbol = "XBTUSDTM"
             self.api = self.base_streaming.kucoin_futures_api
         else:
             cls = SpotPosition(
                 base_streaming=self.base_streaming,
                 execution=self.execution,
             )
-            cls.base_streaming.kucoin_benchmark_symbol = "BTC-USDT"
             self.api = self.base_streaming.kucoin_api
             close_price = self.base_streaming.kucoin_api.get_ticker_price(
                 self.execution.active_bot.pair
             )
 
-        market_interval, benchmark_interval = self.lifecycle_candle_intervals()
+        market_interval = self.lifecycle_candle_interval()
         self.interval_ms = market_interval.get_ms()
         klines, btc_klines = cls.dataframe_ops(
             interval=market_interval,
-            benchmark_interval=benchmark_interval,
         )
         # returns raw klines
         self.klines = klines

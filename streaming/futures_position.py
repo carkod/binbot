@@ -70,7 +70,6 @@ class FuturesPosition(PositionMarket):
         self.base_streaming = base_streaming
         self.price_precision = execution.price_precision
         self.qty_precision = execution.symbol_info.qty_precision
-        self.kucoin_benchmark_symbol = "XBTUSDTM"
         self.api = self.base_streaming.kucoin_futures_api
 
     def notify_stop_condition_hits(self, last_price: float) -> None:

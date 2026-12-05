@@ -223,11 +223,12 @@ def test_metadata_change_is_effective_next_minute_and_freezes_multiplier():
     assert flow.minutes[START].universe != flow.minutes[START + 60].universe
 
 
-def test_active_registered_linear_usdt_universe_includes_quiet_contracts():
+@pytest.mark.parametrize("fiat,other_fiat", [("USDT", "USDC"), ("USDC", "USDT")])
+def test_active_registered_linear_universe_uses_configured_fiat(fiat, other_fiat):
     contract = {
         "symbol": "A",
         "status": "Open",
-        "settleCurrency": "USDT",
+        "settleCurrency": fiat,
         "isInverse": False,
         "multiplier": ".001",
     }
@@ -237,9 +238,10 @@ def test_active_registered_linear_usdt_universe_includes_quiet_contracts():
             contract | {"symbol": "B"},
             contract | {"symbol": "C", "isInverse": True},
             contract | {"symbol": "D", "status": "Closed"},
-            contract | {"symbol": "E", "settleCurrency": "USDC"},
+            contract | {"symbol": "E", "settleCurrency": other_fiat},
         ],
         {"A", "C", "D", "E"},
+        fiat,
     ) == {"A": 0.001}
 
 
