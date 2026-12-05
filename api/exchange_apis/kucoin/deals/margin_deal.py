@@ -296,12 +296,14 @@ class MarginDeal(KucoinBaseBalance):
             return self.active_bot
 
         if self.active_bot.deal.stop_loss_price == 0:
-            self.active_bot.deal.stop_loss_price = (
+            # A short's stop sits above price: round up, never tighter.
+            self.active_bot.deal.stop_loss_price = round_numbers_ceiling(
                 self.active_bot.deal.opening_price
                 + (
                     self.active_bot.deal.opening_price
                     * (self.active_bot.stop_loss / 100)
-                )
+                ),
+                self.price_precision,
             )
 
         if self.active_bot.trailing:
@@ -318,7 +320,7 @@ class MarginDeal(KucoinBaseBalance):
                 trailing_stop_loss = price + (
                     price * (self.active_bot.trailing_deviation / 100)
                 )
-                self.active_bot.deal.trailing_stop_loss_price = round_numbers(
+                self.active_bot.deal.trailing_stop_loss_price = round_numbers_ceiling(
                     trailing_stop_loss, self.price_precision
                 )
         return self.active_bot
@@ -338,8 +340,9 @@ class MarginDeal(KucoinBaseBalance):
         # Update stop loss regarless of base order
         if self.active_bot.stop_loss > 0:
             price = self.active_bot.deal.opening_price
-            self.active_bot.deal.stop_loss_price = price + (
-                price * (self.active_bot.stop_loss / 100)
+            self.active_bot.deal.stop_loss_price = round_numbers_ceiling(
+                price + (price * (self.active_bot.stop_loss / 100)),
+                self.price_precision,
             )
 
         # Bot has only take_profit set

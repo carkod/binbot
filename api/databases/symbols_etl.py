@@ -1,17 +1,53 @@
 import logging
-from sqlalchemy import text
+from datetime import UTC, datetime
+from typing import cast
+
+from sqlalchemy import ColumnElement, text
 from sqlmodel import select
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.symbol_table import SymbolTable
 from api.databases.utils import get_db_session
-from pybinbot import QuoteAssets, ExchangeId
+from pybinbot import QuoteAssets, ExchangeId, decimal_places
 from kucoin_universal_sdk.generate.spot.market.model_get_all_symbols_resp import (
     GetAllSymbolsResp,
 )
 from kucoin_universal_sdk.generate.futures.market.model_get_all_symbols_resp import (
     GetAllSymbolsResp as FuturesGetAllSymbolsResp,
 )
+
+FUTURES_SUFFIX = "USDTM"
+PRE_MARKET_STAGE = "PRE_MARKET"
+DELISTED_FUTURES_REASON = "Delisted from KuCoin futures"
+PRE_MARKET_FUTURES_REASON = "KuCoin futures pre-market"
+SCHEDULED_DELISTING_PREFIX = "KuCoin futures delisting scheduled for"
+# A listing below half of the active stored contracts is treated as a fault.
+MIN_TRUSTED_LISTING_RATIO = 0.5
+
+
+def is_listing_reason(reason: str) -> bool:
+    """True for reasons the listing sync sets, and may therefore clear."""
+    return reason in (
+        DELISTED_FUTURES_REASON,
+        PRE_MARKET_FUTURES_REASON,
+    ) or reason.startswith(SCHEDULED_DELISTING_PREFIX)
+
+
+def listing_reason(
+    symbol: str,
+    listed: set[str],
+    scheduled: dict[str, int],
+    pre_market: set[str],
+) -> str:
+    """Why a stored contract cannot take new trades, or "" if it can."""
+    if symbol in pre_market:
+        return PRE_MARKET_FUTURES_REASON
+    if symbol not in listed:
+        return DELISTED_FUTURES_REASON
+    if symbol in scheduled:
+        expires = datetime.fromtimestamp(scheduled[symbol] / 1000, UTC)
+        return f"{SCHEDULED_DELISTING_PREFIX} {expires:%Y-%m-%d %H:%M} UTC"
+    return ""
 
 
 class SymbolDataEtl(SymbolsCrud):
@@ -61,25 +97,50 @@ class SymbolDataEtl(SymbolsCrud):
         - Ingest futures data as a data seed (empty local database)
         - Reingests through cronjob
         - Resets data (when delete_existing=True)
+        - Skips pre-market contracts until they trade normally
+        - Deactivates contracts KuCoin no longer lists or has scheduled for
+          delisting, and reactivates them if that changes
         """
+        futures_suffix = f"{self.fiat}M" if self.fiat == "USDT" else self.fiat
+        # The SDK model drops `marketStage`; the raw payload keeps it.
+        raw_contracts = (
+            all_raw_symbols.common_response.data
+            if all_raw_symbols.common_response
+            and isinstance(all_raw_symbols.common_response.data, list)
+            else []
+        )
+        market_stages = {
+            row.get("symbol"): row.get("marketStage") for row in raw_contracts
+        }
+        listed: set[str] = set()
+        scheduled: dict[str, int] = {}
+        pre_market: set[str] = set()
         for item in all_raw_symbols.data:
             symbol = item.symbol
 
-            futures_suffix = f"{self.fiat}M" if self.fiat == "USDT" else self.fiat
             if futures_suffix and not symbol.endswith(futures_suffix):
                 continue
+            if market_stages.get(symbol) == PRE_MARKET_STAGE:
+                # Pre-market trading rules make bots fail; ingest once normal.
+                pre_market.add(symbol)
+                continue
+            listed.add(symbol)
+            if item.expire_date:
+                scheduled[symbol] = item.expire_date
 
             active = True
             if symbol.startswith(("BTC", "ETH")):
                 active = False
 
             if item.quote_currency in list(QuoteAssets):
-                price_precision = self._convert_to_int(item.tick_size)
-                qty_precision = self._convert_to_int(item.lot_size)
+                price_precision = decimal_places(item.tick_size)
+                qty_precision = decimal_places(item.lot_size)
+                tick_size = float(item.tick_size)
+                lot_size = float(item.lot_size)
                 multiplier = float(item.multiplier)
-                min_notional = self._convert_to_int(
-                    float(item.tick_size) * float(item.lot_size) * multiplier
-                )
+                # KuCoin futures have no minimum notional: the smallest order is
+                # one lot, which sizing already enforces through lot_size.
+                min_notional = 0.0
 
                 with get_db_session() as s:
                     result = s.exec(
@@ -93,8 +154,11 @@ class SymbolDataEtl(SymbolsCrud):
                             min_notional=min_notional,
                             price_precision=price_precision,
                             qty_precision=qty_precision,
-                            is_margin_trading_allowed=False,
+                            # Futures report no margin flag; keep the spot value.
+                            is_margin_trading_allowed=None,
                             multiplier=multiplier,
+                            tick_size=tick_size,
+                            lot_size=lot_size,
                         )
                     else:
                         self.add_symbol(
@@ -116,15 +180,90 @@ class SymbolDataEtl(SymbolsCrud):
                             min_notional=min_notional,
                             price_precision=price_precision,
                             qty_precision=qty_precision,
-                            is_margin_trading_allowed=False,
+                            # Futures report no margin flag; keep the spot value.
+                            is_margin_trading_allowed=None,
                             multiplier=multiplier,
+                            tick_size=tick_size,
+                            lot_size=lot_size,
                         )
+
+        self.sync_futures_listing(listed, scheduled, pre_market)
+
+    def sync_futures_listing(
+        self,
+        listed: set[str],
+        scheduled: dict[str, int] | None = None,
+        pre_market: set[str] | None = None,
+    ) -> None:
+        """
+        Match the active flag of stored futures contracts to KuCoin's listing.
+
+        A contract is deactivated when KuCoin no longer lists it, has scheduled
+        it for delisting (`expireDate` set, whatever the date), or trades it in
+        pre-market. Open bots keep working: they load symbols with
+        `get_symbol`, which ignores `active`. A contract deactivated here is
+        reactivated once it is listed normally again; manual blacklists and
+        other reasons are never changed.
+
+        Runs only for USDT, whose `USDTM` suffix is unique to futures. For other
+        fiats the futures suffix equals the fiat and would also match spot
+        symbols. A missing or sharply shrunken listing (an exchange or network
+        fault) is not trusted, so nothing is deactivated from it.
+        """
+        if self.fiat != "USDT":
+            return
+        scheduled = scheduled or {}
+        pre_market = pre_market or set()
+        with get_db_session() as s:
+            stored = s.exec(
+                select(SymbolTable).where(
+                    cast(ColumnElement, SymbolTable.id).endswith(FUTURES_SUFFIX)
+                )
+            ).all()
+            active = [row for row in stored if row.active]
+            if not listed or len(listed) < len(active) * MIN_TRUSTED_LISTING_RATIO:
+                logging.warning(
+                    "Skipping futures listing sync: KuCoin listed %s contracts "
+                    "for %s active stored contracts",
+                    len(listed),
+                    len(active),
+                )
+                return
+            deactivated: list[str] = []
+            reactivated: list[str] = []
+            for row in stored:
+                owned = row.active or is_listing_reason(row.blacklist_reason)
+                if not owned:
+                    continue
+                reason = listing_reason(row.id, listed, scheduled, pre_market)
+                if reason:
+                    if row.active or row.blacklist_reason != reason:
+                        if row.active:
+                            deactivated.append(f"{row.id} ({reason})")
+                        row.active = False
+                        row.blacklist_reason = reason
+                        s.add(row)
+                elif not row.active:
+                    row.active = True
+                    row.blacklist_reason = ""
+                    reactivated.append(row.id)
+                    s.add(row)
+        if deactivated or reactivated:
+            logging.info(
+                "Futures listing sync: deactivated %s %s, reactivated %s %s",
+                len(deactivated),
+                deactivated,
+                len(reactivated),
+                reactivated,
+            )
 
     def ingest_spot_data(self, all_raw_symbols: GetAllSymbolsResp):
         for item in all_raw_symbols.data:
             symbol = item.symbol.replace("-", "")
-            price_precision = self._convert_to_int(item.price_increment)
-            qty_precision = self._convert_to_int(item.base_increment)
+            price_precision = decimal_places(item.price_increment)
+            qty_precision = decimal_places(item.base_increment)
+            tick_size = float(item.price_increment)
+            lot_size = float(item.base_increment)
             min_notional = float(item.min_funds or item.quote_min_size or 0)
 
             if not symbol.endswith(self.fiat):
@@ -156,6 +295,8 @@ class SymbolDataEtl(SymbolsCrud):
                                 price_precision=price_precision,
                                 qty_precision=qty_precision,
                                 is_margin_trading_allowed=item.is_margin_enabled,
+                                tick_size=tick_size,
+                                lot_size=lot_size,
                             )
                     continue
                 except Exception as e:
@@ -180,6 +321,8 @@ class SymbolDataEtl(SymbolsCrud):
                             price_precision=price_precision,
                             qty_precision=qty_precision,
                             is_margin_trading_allowed=item.is_margin_enabled,
+                            tick_size=tick_size,
+                            lot_size=lot_size,
                         )
                     else:
                         self.add_symbol(
@@ -201,6 +344,8 @@ class SymbolDataEtl(SymbolsCrud):
                             price_precision=price_precision,
                             qty_precision=qty_precision,
                             is_margin_trading_allowed=item.is_margin_enabled,
+                            tick_size=tick_size,
+                            lot_size=lot_size,
                         )
 
     def kucoin_symbols_ingestion(self):

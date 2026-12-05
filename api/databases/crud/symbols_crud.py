@@ -120,6 +120,8 @@ class SymbolsCrud(SymbolsCrudUtils):
                 qty_precision=exchange_link.qty_precision,
                 min_notional=exchange_link.min_notional,
                 multiplier=exchange_link.multiplier,
+                tick_size=exchange_link.tick_size,
+                lot_size=exchange_link.lot_size,
             )
         return result
 
@@ -163,6 +165,8 @@ class SymbolsCrud(SymbolsCrudUtils):
                     qty_precision=ev.qty_precision,
                     min_notional=ev.min_notional,
                     multiplier=ev.multiplier,
+                    tick_size=ev.tick_size,
+                    lot_size=ev.lot_size,
                 )
                 list_results.append(data)
             return list_results
@@ -201,6 +205,8 @@ class SymbolsCrud(SymbolsCrudUtils):
                     qty_precision=ev.qty_precision,
                     min_notional=ev.min_notional,
                     multiplier=ev.multiplier,
+                    tick_size=ev.tick_size,
+                    lot_size=ev.lot_size,
                 )
                 return data
             else:

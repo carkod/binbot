@@ -72,7 +72,8 @@ def execution(*, short=False):
     )
     result.controller = MagicMock(spec=BotTableCrud)
     result.kucoin_symbol = bot.pair
-    result.kucoin_symbol_data = SimpleNamespace(lot_size=1)
+    # No live tick: rounding falls back to price_precision, as in production.
+    result.kucoin_symbol_data = SimpleNamespace(lot_size=1, tick_size=None)
     result.symbol_info = SimpleNamespace(futures_leverage=1)
     result.kucoin_futures_api = MagicMock()
     result.kucoin_futures_api.get_futures_position.return_value = SimpleNamespace(
@@ -619,13 +620,14 @@ def test_sand_rebound_closes_in_profit_instead_of_partially_buying_back(monkeypa
     lifecycle = make_lifecycle(engine, monkeypatch)
     lifecycle.exit(0.06028)
     assert bot.deal.current_position_qty == 30
-    assert bot.deal.trailing_stop_loss_price == 0.06208
+    # A short's stop sits above price, so it rounds up onto the tick.
+    assert bot.deal.trailing_stop_loss_price == 0.06209
     position.current_qty = -30
     fill.avg_deal_price = 0.05745
     fill.filled_size = 7
     lifecycle.exit(0.05745)
     assert bot.deal.current_position_qty == 37
-    assert bot.deal.trailing_stop_loss_price == 0.05917
+    assert bot.deal.trailing_stop_loss_price == 0.05918
     assert bot.deal.trailing_stop_loss_price < bot.deal.opening_price
     lifecycle.exit(0.06083)
     # The rebound crosses the native trailing stop at 0.05917, still in profit;

@@ -1074,6 +1074,7 @@ def test_top_gainer_short_low_price_stop_is_not_widened():
     deal.execution.active_bot.trailing = False
     deal.execution.active_bot.deal.opening_price = 0.04
     deal.execution.price_precision = 5
+    deal.execution.kucoin_symbol_data.tick_size = 0.00001
     deal.klines = None
 
     Lifecycle.exit(deal, 0.04)
