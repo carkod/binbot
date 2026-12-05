@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import UTC, datetime
 from typing import cast
 
@@ -25,12 +26,27 @@ SCHEDULED_DELISTING_PREFIX = "KuCoin futures delisting scheduled for"
 MIN_TRUSTED_LISTING_RATIO = 0.5
 
 
+STATUS_REASON_PREFIX = "KuCoin futures status"
+OPEN_STATUS = "Open"
+STATUS_REASON = re.compile(re.escape(STATUS_REASON_PREFIX) + r" [A-Za-z]+")
+SCHEDULED_DELISTING_REASON = re.compile(
+    re.escape(SCHEDULED_DELISTING_PREFIX) + r" \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC"
+)
+
+
 def is_listing_reason(reason: str) -> bool:
-    """True for reasons the listing sync sets, and may therefore clear."""
+    """True only for a reason exactly as the listing sync generates it.
+
+    The sync may rewrite or clear such a reason. Anything an operator edited,
+    even by appending a note to a generated reason, no longer matches in full
+    and stays a manual blacklist: it is never rewritten and never reactivated.
+    """
     return reason in (
         DELISTED_FUTURES_REASON,
         PRE_MARKET_FUTURES_REASON,
-    ) or reason.startswith(SCHEDULED_DELISTING_PREFIX)
+    ) or bool(
+        SCHEDULED_DELISTING_REASON.fullmatch(reason) or STATUS_REASON.fullmatch(reason)
+    )
 
 
 def listing_reason(
@@ -38,10 +54,13 @@ def listing_reason(
     listed: set[str],
     scheduled: dict[str, int],
     pre_market: set[str],
+    not_open: dict[str, str],
 ) -> str:
     """Why a stored contract cannot take new trades, or "" if it can."""
     if symbol in pre_market:
         return PRE_MARKET_FUTURES_REASON
+    if symbol in not_open:
+        return f"{STATUS_REASON_PREFIX} {not_open[symbol]}"
     if symbol not in listed:
         return DELISTED_FUTURES_REASON
     if symbol in scheduled:
@@ -97,9 +116,10 @@ class SymbolDataEtl(SymbolsCrud):
         - Ingest futures data as a data seed (empty local database)
         - Reingests through cronjob
         - Resets data (when delete_existing=True)
-        - Skips pre-market contracts until they trade normally
-        - Deactivates contracts KuCoin no longer lists or has scheduled for
-          delisting, and reactivates them if that changes
+        - Skips pre-market contracts and contracts whose status is not Open
+          until they trade normally
+        - Deactivates contracts KuCoin no longer lists, has scheduled for
+          delisting or reports as not Open, and reactivates them if that changes
         """
         futures_suffix = f"{self.fiat}M" if self.fiat == "USDT" else self.fiat
         # The SDK model drops `marketStage`; the raw payload keeps it.
@@ -115,6 +135,7 @@ class SymbolDataEtl(SymbolsCrud):
         listed: set[str] = set()
         scheduled: dict[str, int] = {}
         pre_market: set[str] = set()
+        not_open: dict[str, str] = {}
         for item in all_raw_symbols.data:
             symbol = item.symbol
 
@@ -123,6 +144,12 @@ class SymbolDataEtl(SymbolsCrud):
             if market_stages.get(symbol) == PRE_MARKET_STAGE:
                 # Pre-market trading rules make bots fail; ingest once normal.
                 pre_market.add(symbol)
+                continue
+            status = str(getattr(item.status, "value", item.status))
+            if status != OPEN_STATUS:
+                # KuCoin keeps closed, paused and settling contracts in this
+                # response; none of them can take a new order.
+                not_open[symbol] = status
                 continue
             listed.add(symbol)
             if item.expire_date:
@@ -187,20 +214,21 @@ class SymbolDataEtl(SymbolsCrud):
                             lot_size=lot_size,
                         )
 
-        self.sync_futures_listing(listed, scheduled, pre_market)
+        self.sync_futures_listing(listed, scheduled, pre_market, not_open)
 
     def sync_futures_listing(
         self,
         listed: set[str],
         scheduled: dict[str, int] | None = None,
         pre_market: set[str] | None = None,
+        not_open: dict[str, str] | None = None,
     ) -> None:
         """
         Match the active flag of stored futures contracts to KuCoin's listing.
 
         A contract is deactivated when KuCoin no longer lists it, has scheduled
-        it for delisting (`expireDate` set, whatever the date), or trades it in
-        pre-market. Open bots keep working: they load symbols with
+        it for delisting (`expireDate` set, whatever the date), trades it in
+        pre-market, or reports a status other than Open (Closed, Paused, ...). Open bots keep working: they load symbols with
         `get_symbol`, which ignores `active`. A contract deactivated here is
         reactivated once it is listed normally again; manual blacklists and
         other reasons are never changed.
@@ -214,6 +242,7 @@ class SymbolDataEtl(SymbolsCrud):
             return
         scheduled = scheduled or {}
         pre_market = pre_market or set()
+        not_open = not_open or {}
         with get_db_session() as s:
             stored = s.exec(
                 select(SymbolTable).where(
@@ -235,7 +264,7 @@ class SymbolDataEtl(SymbolsCrud):
                 owned = row.active or is_listing_reason(row.blacklist_reason)
                 if not owned:
                     continue
-                reason = listing_reason(row.id, listed, scheduled, pre_market)
+                reason = listing_reason(row.id, listed, scheduled, pre_market, not_open)
                 if reason:
                     if row.active or row.blacklist_reason != reason:
                         if row.active:

@@ -18,10 +18,12 @@ from pybinbot import (
     QuoteAssets,
     Status,
     round_numbers,
+    resolve_tick_size,
     round_numbers_ceiling,
     round_timestamp,
 )
 
+from api.tools.price_grid import protective_stop_price
 from api.databases.crud.bot_crud import BotTableCrud
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.tables.bot_table import BotTable
@@ -297,13 +299,11 @@ class MarginDeal(KucoinBaseBalance):
 
         if self.active_bot.deal.stop_loss_price == 0:
             # A short's stop sits above price: round up, never tighter.
-            self.active_bot.deal.stop_loss_price = round_numbers_ceiling(
-                self.active_bot.deal.opening_price
-                + (
-                    self.active_bot.deal.opening_price
-                    * (self.active_bot.stop_loss / 100)
-                ),
-                self.price_precision,
+            self.active_bot.deal.stop_loss_price = protective_stop_price(
+                self.active_bot.deal.opening_price,
+                self.active_bot.stop_loss,
+                -1,
+                resolve_tick_size(None, self.price_precision),
             )
 
         if self.active_bot.trailing:
@@ -317,11 +317,11 @@ class MarginDeal(KucoinBaseBalance):
                 )
 
             if self.active_bot.deal.trailing_stop_loss_price == 0:
-                trailing_stop_loss = price + (
-                    price * (self.active_bot.trailing_deviation / 100)
-                )
-                self.active_bot.deal.trailing_stop_loss_price = round_numbers_ceiling(
-                    trailing_stop_loss, self.price_precision
+                self.active_bot.deal.trailing_stop_loss_price = protective_stop_price(
+                    price,
+                    self.active_bot.trailing_deviation,
+                    -1,
+                    resolve_tick_size(None, self.price_precision),
                 )
         return self.active_bot
 
@@ -340,9 +340,11 @@ class MarginDeal(KucoinBaseBalance):
         # Update stop loss regarless of base order
         if self.active_bot.stop_loss > 0:
             price = self.active_bot.deal.opening_price
-            self.active_bot.deal.stop_loss_price = round_numbers_ceiling(
-                price + (price * (self.active_bot.stop_loss / 100)),
-                self.price_precision,
+            self.active_bot.deal.stop_loss_price = protective_stop_price(
+                price,
+                self.active_bot.stop_loss,
+                -1,
+                resolve_tick_size(None, self.price_precision),
             )
 
         # Bot has only take_profit set

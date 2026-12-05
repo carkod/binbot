@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 from time import time
 from typing import Union
 
@@ -21,7 +22,6 @@ from pybinbot import (
     Status,
     resolve_tick_size,
     round_numbers,
-    round_numbers_ceiling,
 )
 
 from api.deals.conditional_entry import ConditionalEntryClosed
@@ -31,7 +31,12 @@ from api.exchange_apis.kucoin.futures.entry_pricing import (
     closed_candle_atr,
 )
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
-from api.exchange_apis.kucoin.futures.order_execution import round_stop_to_tick
+from api.tools.price_grid import (
+    ceil_decimal,
+    floor_decimal,
+    protective_stop_price,
+    to_decimal,
+)
 from api.exchange_apis.kucoin.futures.position_sizing import DynamicPositionSizing
 from streaming.base import BaseStreaming
 from streaming.context_evaluator import (
@@ -55,16 +60,13 @@ def calculate_trailing_stop_price(
     tick_size: float,
     floor_at_entry: bool,
 ) -> float:
-    trailing_stop = current_price - direction * (
-        current_price * (trailing_deviation / 100)
+    return protective_stop_price(
+        current_price,
+        trailing_deviation,
+        direction,
+        tick_size,
+        floor_at=opening_price if floor_at_entry else None,
     )
-    if floor_at_entry:
-        trailing_stop = (
-            max(trailing_stop, opening_price)
-            if direction > 0
-            else min(trailing_stop, opening_price)
-        )
-    return round_stop_to_tick(trailing_stop, direction, tick_size)
 
 
 class Lifecycle:
@@ -335,24 +337,25 @@ class Lifecycle:
         source_bot: BotModel,
         recovery_stop_pct: float,
     ) -> tuple[float, float]:
+        # Exact decimal arithmetic: 0.9 * 4.2 is 3.7800000000000002 as a float,
+        # which a ceiling would store as 3.79 instead of 3.78.
+        stop = to_decimal(recovery_stop_pct)
         trailing_profit = min(
-            round_numbers_ceiling(
-                max(source_bot.trailing_profit, 0.9 * recovery_stop_pct), 2
+            ceil_decimal(
+                max(to_decimal(source_bot.trailing_profit), Decimal("0.9") * stop), 2
             ),
-            self.RECOVERY_TRAILING_PROFIT_CAP_PCT,
+            to_decimal(self.RECOVERY_TRAILING_PROFIT_CAP_PCT),
         )
         trailing_deviation = min(
-            round_numbers_ceiling(
-                max(source_bot.trailing_deviation, 0.45 * recovery_stop_pct), 2
+            ceil_decimal(
+                max(to_decimal(source_bot.trailing_deviation), Decimal("0.45") * stop),
+                2,
             ),
-            trailing_profit - self.RECOVERY_TRAILING_MIN_GAP_PCT,
+            trailing_profit - to_decimal(self.RECOVERY_TRAILING_MIN_GAP_PCT),
         )
         return (
-            trailing_profit,
-            max(
-                round_numbers(trailing_deviation, 2),
-                0,
-            ),
+            float(trailing_profit),
+            float(max(floor_decimal(trailing_deviation, 2), Decimal(0))),
         )
 
     def _prior_leg_was_loss(self) -> bool:
@@ -675,9 +678,9 @@ class Lifecycle:
                 self.execution.controller.save(
                     self.execution.active_bot, configuration_fields={"stop_loss"}
                 )
-            delta = entry_price * (sl_pct / 100)
-            self.execution.active_bot.deal.stop_loss_price = round_stop_to_tick(
-                entry_price - (delta * direction),
+            self.execution.active_bot.deal.stop_loss_price = protective_stop_price(
+                entry_price,
+                sl_pct,
                 direction,
                 resolve_tick_size(
                     self.execution.kucoin_symbol_data.tick_size,

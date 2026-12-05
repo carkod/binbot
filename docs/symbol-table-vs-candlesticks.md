@@ -72,6 +72,7 @@ with a `blacklist_reason`, when:
 | --- | --- | --- |
 | Delisting scheduled: `expireDate` is set, whatever the date | Deactivate now | `KuCoin futures delisting scheduled for YYYY-MM-DD HH:MM UTC` |
 | Pre-market: raw `marketStage` is `PRE_MARKET` | Do not insert or update it. If it is already stored, deactivate it, because pre-market rules make bots fail | `KuCoin futures pre-market` |
+| `status` is not `Open` (Closed, Paused, CancelOnly, BeingSettled, Settled, Init). KuCoin keeps these in the active-contracts response | Do not insert or update it. If it is already stored, deactivate it | `KuCoin futures status <status>` |
 | Missing from the active-contracts list | Deactivate | `Delisted from KuCoin futures` |
 
 KuCoin futures have no delisted flag. A delisted contract disappears from the
@@ -83,9 +84,12 @@ Rules:
 
 - When the state clears (schedule withdrawn, pre-market ends, contract listed
   again), the next run reactivates the contract and clears the reason.
-- Only rows that are active, or that carry one of the reasons above, are
-  changed. Manual blacklists and rows made inactive on purpose with no reason
-  are never touched.
+- Only rows that are active, or whose reason is exactly one generated above, are
+  changed. A reason an operator edited, even by appending a note to a generated
+  one, no longer matches in full, so that row stays a manual blacklist: it is
+  never rewritten and never reactivated. Rows made inactive on purpose with no
+  reason are never touched either. An active contract that KuCoin has scheduled
+  for delisting is deactivated again, even if it was enabled by hand.
 - The sync does not trust a missing or sharply reduced listing: if KuCoin
   returns no contracts, or fewer than half of the active stored contracts, it
   changes nothing and logs a warning.
