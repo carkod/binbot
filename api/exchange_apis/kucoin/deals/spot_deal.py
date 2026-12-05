@@ -20,7 +20,6 @@ from pybinbot import (
     Status,
     round_numbers,
     round_numbers_ceiling,
-    round_numbers_floor,
 )
 
 from api.databases.crud.bot_crud import BotTableCrud
@@ -266,7 +265,7 @@ class SpotDeal(KucoinBaseBalance):
                 self.active_bot.quote_asset
             )
 
-            qty = round_numbers_floor(
+            qty = round_numbers(
                 (available_quote_asset / last_ticker_price),
                 self.qty_precision,
             )
