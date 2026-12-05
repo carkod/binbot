@@ -46,9 +46,9 @@ const GridLadderDetail: FC = () => {
   );
 
   const exchange =
-    ladder?.exchange.toLowerCase() === Exchange.KUCOIN
-      ? Exchange.KUCOIN
-      : Exchange.BINANCE;
+    ladder?.exchange.toLowerCase() === Exchange.BINANCE
+      ? Exchange.BINANCE
+      : Exchange.KUCOIN;
 
   const chartSymbol = ladder ? chartSymbolForLadder(ladder) : "";
 

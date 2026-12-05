@@ -10,6 +10,8 @@ import { render, screen as rtlScreen, waitFor } from "../../../utils/render";
 import { makeStore } from "../../store";
 import Autotrade from "../Autotrade";
 
+const settingsQuery = vi.hoisted(() => vi.fn());
+
 const updateSettings = vi.hoisted(() =>
   vi.fn(() => ({ unwrap: vi.fn().mockResolvedValue({}) })),
 );
@@ -19,17 +21,21 @@ vi.mock("../../../features/autotradeApiSlice", async () => {
 
   return {
     ...actual,
-    useGetSettingsQuery: vi.fn(() => ({ data: undefined })),
+    useGetSettingsQuery: settingsQuery,
     useEditSettingsMutation: vi.fn(() => [updateSettings]),
   };
 });
 
 const renderAutotradePage = (
   overrides: Partial<typeof initialAutotradeSettings> = {},
+  loaded = true,
 ) => {
   const store = makeStore();
 
-  store.dispatch(setSettings({ ...initialAutotradeSettings, ...overrides }));
+  const settings = { ...initialAutotradeSettings, ...overrides };
+
+  settingsQuery.mockReturnValue({ data: loaded ? settings : undefined });
+  store.dispatch(setSettings(settings));
 
   return {
     store,
@@ -53,6 +59,18 @@ const enableGridLadders = async () => {
 
 describe("Autotrade page", () => {
   beforeEach(() => updateSettings.mockClear());
+
+  it("waits for persisted settings before allowing a save", () => {
+    renderAutotradePage({}, false);
+
+    expect(rtlScreen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("starts with KuCoin selected when loading saved settings", () => {
+    renderAutotradePage({}, false);
+
+    expect(rtlScreen.getByLabelText("Select Exchange")).toHaveValue("kucoin");
+  });
 
   it("renders without crashing", () => {
     renderAutotradePage();

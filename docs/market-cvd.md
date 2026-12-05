@@ -3,8 +3,9 @@
 The existing `streaming.main` worker collects public executions independently of
 bots and browsers, alongside position management in the same process/container.
 No extra service, image, credentials or pybinbot release is required. Collection
-uses the registered, active linear USDT futures universe, refreshed every 15
-minutes. Minute delta is taker buy minus sell USDT notional
+uses the registered, active linear USDTM futures universe, refreshed every 15
+minutes and independent of `autotrade_settings.fiat`. Minute delta is taker buy
+minus sell USDT notional
 (`price × contracts × multiplier`).
 
 ## Rollout and monitoring
@@ -23,7 +24,10 @@ handle empty history while collection starts.
 
 Endpoint parameters, reset semantics, coverage and gap fields are documented in
 FastAPI Swagger at `/docs` under **charts** (`/charts/cvd-aggregate` and
-`/charts/cvd-symbol`). Chart requests read Postgres only.
+`/charts/cvd-symbol`). Chart requests read Postgres only. Symbol requests must use
+a USDTM contract ID; spot IDs and other settlement currencies return HTTP 404
+with `CVD data not available`. Both endpoints default to `market_type=FUTURES`
+and return the same error for `market_type=SPOT` or `MARGIN`.
 
 ## Storage and recovery
 

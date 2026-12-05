@@ -5,8 +5,6 @@ from kucoin_universal_sdk.generate.futures.positions.model_get_position_details_
     GetPositionDetailsResp,
 )
 from pybinbot import (
-    BinanceApi,
-    BinanceKlineIntervals,
     BotModel,
     Candles,
     ExchangeId,
@@ -33,7 +31,7 @@ class PositionMarket:
     def __init__(
         self,
         execution: KucoinPositionDeal,
-        api: Union[BinanceApi, KucoinApi, KucoinFutures],
+        api: Union[KucoinApi, KucoinFutures],
         symbol: str,
         base_streaming: BaseStreaming,
     ) -> None:
@@ -81,33 +79,31 @@ class PositionMarket:
 
     def dataframe_ops(
         self,
-        interval: BinanceKlineIntervals | KucoinKlineIntervals | None = None,
-        benchmark_interval: BinanceKlineIntervals | None = None,
+        interval: KucoinKlineIntervals | None = None,
     ) -> tuple[list, list]:
         """
         Converts raw klines to DataFrames for indicator calculations.
         """
         market_interval = interval or self.base_streaming.interval
-        btc_interval = benchmark_interval or self.base_streaming.binance_interval
         # Get klines from the appropriate exchange
         self.klines = self.api.get_ui_klines(
             symbol=self.symbol,
             interval=str(market_interval.value),
         )
-        self.btc_klines = self.base_streaming.binance_api.get_ui_klines(
-            symbol="BTCUSDT",
-            interval=btc_interval.value,
+        self.btc_klines = self.base_streaming.kucoin_api.get_ui_klines(
+            symbol=self.base_streaming.benchmark_symbol,
+            interval=market_interval.value,
         )
 
         raw_candles = Candles(
             exchange=self.base_streaming.exchange,
-            candles=self.klines.copy(),
+            candles=[row[:7] for row in self.klines],
         )
         self.df = raw_candles.pre_process()
 
         raw_btc_candles = Candles(
-            exchange=ExchangeId.BINANCE,
-            candles=self.btc_klines.copy(),
+            exchange=ExchangeId.KUCOIN,
+            candles=[row[:7] for row in self.btc_klines],
         )
         self.btc_df = raw_btc_candles.pre_process()
 

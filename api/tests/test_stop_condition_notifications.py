@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 from pandas import DataFrame
 from pybinbot import (
-    BinanceKlineIntervals,
+    KucoinKlineIntervals,
     BotModel,
     DealModel,
     DealType,
@@ -176,8 +176,8 @@ def test_lifecycle_notifies_on_last_price_before_reconciliation_completes_bot(
     lifecycle = cast(Any, object.__new__(Lifecycle))
     lifecycle.execution = instance.execution
     lifecycle.base_streaming = base
-    lifecycle.lifecycle_candle_intervals = Mock(
-        return_value=(BinanceKlineIntervals.fifteen_minutes,) * 2
+    lifecycle.lifecycle_candle_interval = Mock(
+        return_value=KucoinKlineIntervals.FIFTEEN_MINUTES
     )
 
     assert lifecycle.process_tick() is bot

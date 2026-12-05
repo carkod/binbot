@@ -3,6 +3,7 @@ from typing import Sequence
 
 from pybinbot import (
     BinanceErrors,
+    ExchangeId,
     BotModel,
     LowBalanceCleanupError,
     Position,
@@ -68,7 +69,9 @@ class Assets(BinanceOrderController):
 
         total_fiat = total_wallet_balance * float(rate)
         response = self.balances_controller.create_balance_series(
-            itemized_balance, round_numbers(total_fiat, 4)
+            itemized_balance,
+            round_numbers(total_fiat, 4),
+            exchange_id=ExchangeId.BINANCE,
         )
         return response
 

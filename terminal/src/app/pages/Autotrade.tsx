@@ -98,6 +98,7 @@ export const AutotradePage: FC<{}> = () => {
   };
 
   const saveSettings = async (formData) => {
+    if (!data) return;
     await updateSettings({
       ...settings,
       ...formData,
@@ -468,7 +469,7 @@ export const AutotradePage: FC<{}> = () => {
         </Card>
         <SimpleGrid cols={1} mt={16} mb={16}>
           <Box>
-            <Button color="primary" type="submit">
+            <Button color="primary" type="submit" disabled={!data}>
               Save
             </Button>{" "}
           </Box>

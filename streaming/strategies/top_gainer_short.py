@@ -1,6 +1,6 @@
 from typing import ClassVar
 
-from pybinbot import BinanceKlineIntervals, Position
+from pybinbot import KucoinKlineIntervals, Position
 from pybinbot.strategy.price_crossings import price_crossings_six_hours
 
 from streaming.strategies.base import (
@@ -29,8 +29,8 @@ class TopGainerShortLifecycleStrategy(BaseLifecycleStrategy):
     # Structural trailing only applies to positions opened after the
     # 2026-11-01 16:00 UTC rollout boundary.
     STRUCTURAL_TRAIL_MIN_ENTRY_TIMESTAMP_MS = 1_793_548_800_000
-    candlestick_interval: ClassVar[BinanceKlineIntervals | None] = (
-        BinanceKlineIntervals.fifteen_minutes
+    candlestick_interval: ClassVar[KucoinKlineIntervals | None] = (
+        KucoinKlineIntervals.FIFTEEN_MINUTES
     )
     policy = LifecyclePolicy(
         low_price_stop_floor_pct=None,

@@ -17,7 +17,7 @@ from api.charts.models import (
     GainersLosersAggregateResponse,
     GainersLosersSeriesResponse,
 )
-from pybinbot import FuturesMarketSnapshot, MarketBreadthSeriesResponse
+from pybinbot import FuturesMarketSnapshot, MarketBreadthSeriesResponse, MarketType
 from api.exchange_apis.kucoin.futures.market_context import futures_market_snapshot
 from api.user.models.user import UserTokenData
 from api.user.services.auth import get_current_user
@@ -147,7 +147,8 @@ def get_gainers_losers_series(
     summary="Market-wide KuCoin Futures CVD from stored executions",
     description="""
     Read Postgres-only **15-minute UTC buckets**, oldest first, ending with the
-    current interval. The population is active, registered linear USDT contracts;
+    current interval. The population is active, registered linear USDTM contracts,
+    independent of the autotrade quote. Spot CVD is unavailable (HTTP 404);
     buy/sell values are aggressive taker notionals (`price × contracts × multiplier`).
 
     CVD accumulates observed buy minus sell from zero at `reset_at`, the selected
@@ -176,8 +177,14 @@ def get_cvd_aggregate(
     limit: int = Query(
         default=672, ge=1, le=672, description="Number of 15-minute UTC buckets."
     ),
+    market_type: MarketType = Query(default=MarketType.FUTURES),
     session: Session = Depends(get_session),
 ):
+    if market_type != MarketType.FUTURES:
+        raise HTTPException(
+            status_code=404,
+            detail="CVD data not available: only KuCoin USDTM futures are supported",
+        )
     return query_cvd_aggregate(session, limit, time())
 
 
@@ -188,7 +195,9 @@ def get_cvd_aggregate(
     description="""
     Read one contract's stored **one-minute UTC buckets**, oldest first, ending
     with the current minute. Uses the same collector as market-wide CVD, with
-    no exchange calls. Historical inactive/delisted contracts remain readable
+    no exchange calls. Only USDTM futures contracts are supported; spot and other
+    settlement currencies return HTTP 404 (CVD data not available).
+    Historical inactive/delisted USDTM contracts remain readable
     until seven-day retention expires.
 
     Buy/sell values are aggressive taker USDT notionals
@@ -216,12 +225,22 @@ def get_cvd_symbol(
     symbol: str = Query(
         min_length=1,
         max_length=64,
-        pattern=r"^[A-Za-z0-9]+$",
+        pattern=r"^[A-Za-z0-9-]+$",
         description="Case-insensitive KuCoin Futures contract ID, e.g. SOLUSDTM.",
     ),
     limit: int = Query(
         default=15, ge=1, le=10080, description="Number of one-minute UTC buckets."
     ),
+    market_type: MarketType = Query(default=MarketType.FUTURES),
     session: Session = Depends(get_session),
 ):
+    if (
+        market_type != MarketType.FUTURES
+        or not symbol.isalnum()
+        or not symbol.upper().endswith("USDTM")
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail="CVD data not available: only KuCoin USDTM futures are supported",
+        )
     return query_cvd_symbol(session, symbol.upper(), limit, time())

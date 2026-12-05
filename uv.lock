@@ -271,7 +271,7 @@ requires-dist = [
     { name = "psycopg2-binary", specifier = ">=2.9.12" },
     { name = "py3cw", specifier = ">=0.0.39" },
     { name = "py4j", specifier = ">=0.10.9" },
-    { name = "pybinbot", specifier = ">=2.2.1" },
+    { name = "pybinbot", specifier = ">=2.2.3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.2" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=1.3.0" },
     { name = "pytest-vcr", marker = "extra == 'dev'", specifier = ">=1.0.2" },
@@ -472,7 +472,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.165.1"
+version = "0.165.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -483,9 +483,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/24/06/01d4248ce9aa478969328411e9028c04b07df549239f720457e0a3e8c7a7/fastapi-0.165.1.tar.gz", hash = "sha256:d8c10e536963d61a40379cc9e7e3dc677b4be27061aa4c8b5332dea7ec30c4a8", size = 558685, upload-time = "2026-12-03T13:11:39.62Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a4/c9/de721ad29209ed50c8a364d119462c02ff49e53c9116f31586f2b8443766/fastapi-0.165.2.tar.gz", hash = "sha256:ffafd88c235d7b710f37f4192ad1cb66ec893ca58dc4af7df7d40914ea703f16", size = 558982, upload-time = "2026-12-05T12:53:15.935Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5f/f7/7b5ee0a6b83e48196f2b7c7f407c917dbaa5996f37e91aa29e4c0f258fe7/fastapi-0.165.1-py3-none-any.whl", hash = "sha256:67064692e45839910709f7d39e1ebaafcc7af022e3b2e1d3a80eea6baceb3c8b", size = 159878, upload-time = "2026-12-03T13:11:38.202Z" },
+    { url = "https://files.pythonhosted.org/packages/47/8b/384714796410f3b953ecd5487ba70d0df8ee5dd9021dd9165e598f962e16/fastapi-0.165.2-py3-none-any.whl", hash = "sha256:152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1", size = 160295, upload-time = "2026-12-05T12:53:14.663Z" },
 ]
 
 [package.optional-dependencies]
@@ -1322,7 +1322,7 @@ wheels = [
 
 [[package]]
 name = "pybinbot"
-version = "2.2.1"
+version = "2.2.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -1337,9 +1337,9 @@ dependencies = [
     { name = "requests" },
     { name = "websocket-client" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4b/a7/7b8c4d62724a8b14efe2ea005ef273bd5a04631b0b8bb6a0b9c1fa4b3341/pybinbot-2.2.1.tar.gz", hash = "sha256:5511a1d6009b01da7178c66d51bdef7eaeaa05ec63c29fcfc7e5d0ab140bc9fd", size = 113954, upload-time = "2026-12-05T00:37:39.028Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f3/6c/b843a0b19335e741c46171781468ffb68aca1442e0cf9370e069b423a79f/pybinbot-2.2.3.tar.gz", hash = "sha256:ec97664c238ed0a6e7d6a257f782a8a000613a140b8640cd1a3578ad7dada92f", size = 115146, upload-time = "2026-12-05T18:11:20.547Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ea/f1/b605cbf04601c2712b04f452524be42007cf0d264813546a55230de8af1a/pybinbot-2.2.1-py3-none-any.whl", hash = "sha256:e15e8280dfd794829031fc18a8c082bef1899684a62db46331341a016b24cf63", size = 93578, upload-time = "2026-12-05T00:37:37.743Z" },
+    { url = "https://files.pythonhosted.org/packages/86/a1/3b415d1d8cc5d10902ef76673868eed45facc2d299882b8a44b8229889d3/pybinbot-2.2.3-py3-none-any.whl", hash = "sha256:0dfd1af40b72702e35fbe1217d5d49febc2d7f137c8824504d9236b75f3ea00b", size = 94056, upload-time = "2026-12-05T18:11:19.217Z" },
 ]
 
 [[package]]

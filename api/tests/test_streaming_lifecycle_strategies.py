@@ -139,15 +139,14 @@ def test_top_gainer_short_lifecycle_uses_15m_candles_when_default_is_5m() -> Non
         active_bot=_context(name="top_gainer_short").bot
     )
     lifecycle.base_streaming = types.SimpleNamespace(
-        binance_interval=BinanceKlineIntervals.five_minutes,
+        interval=KucoinKlineIntervals.FIVE_MINUTES,
         exchange=ExchangeId.KUCOIN,
     )
     lifecycle.context_evaluator = LifecycleContextEvaluator()
 
-    market_interval, benchmark_interval = lifecycle.lifecycle_candle_intervals()
+    market_interval = lifecycle.lifecycle_candle_interval()
 
     assert market_interval == KucoinKlineIntervals.FIFTEEN_MINUTES
-    assert benchmark_interval == BinanceKlineIntervals.fifteen_minutes
 
 
 def _confirmed_lower_high_context() -> LifecycleContext:

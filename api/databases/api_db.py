@@ -13,7 +13,7 @@ from pybinbot import (
     ExchangeId,
     Status,
     OrderStatus,
-    BinbotErrors,
+    QuoteAssets,
     Position,
     DealType,
     UserRoles,
@@ -23,7 +23,9 @@ from alembic import command
 from alembic.script import ScriptDirectory
 from alembic.config import Config
 from api.databases.utils import engine
-from api.exchange_apis.binance.assets import Assets
+from api.account.controller import ConsolidatedAccounts
+from api.databases.crud.autotrade_crud import AutotradeCrud
+from api.databases.tables.account_balances import ConsolidatedBalancesTable
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.tools.config import Config as AppConfig
 from api.tools.utils import utc_now
@@ -76,7 +78,7 @@ class ApiDb:
         source = (
             ExchangeId(autotrade.exchange_id).value
             if autotrade
-            else ExchangeId.BINANCE.value
+            else ExchangeId.KUCOIN.value
         )
         now = utc_now().replace(microsecond=0) - timedelta(minutes=30)
         seed = MarketBreadthTable(
@@ -149,11 +151,24 @@ class ApiDb:
         statement = select(AutotradeTable).where(
             AutotradeTable.id == AutotradeSettingsDocument.settings
         )
-        if self.session.exec(statement).first():
+        existing = self.session.exec(statement).first()
+        if existing:
+            logging.info(
+                "Preserving autotrade settings: exchange=%s fiat=%s",
+                existing.exchange_id,
+                existing.fiat,
+            )
             return
 
-        self.session.add(AutotradeTable())
+        settings = AutotradeTable()
+        self.session.add(settings)
         self.session.commit()
+        logging.info(
+            "Created initial autotrade settings: exchange=%s fiat=%s autotrade=%s",
+            settings.exchange_id,
+            settings.fiat,
+            settings.autotrade,
+        )
 
     def init_users(self):
         """
@@ -207,13 +222,15 @@ class ApiDb:
         if results.first():
             return
         self.session.close()
+        settings = AutotradeCrud(self.session).get_settings()
+        pair = f"BTC{settings.fiat}"
         base_order = ExchangeOrderTable(
             order_id="123",
             order_type="market",
             time_in_force="GTC",
             timestamp=0,
             order_side="buy",
-            pair="BTCUSDC",
+            pair=pair,
             qty=0.000123,
             status=OrderStatus.FILLED,
             price=1.222,
@@ -225,7 +242,7 @@ class ApiDb:
             time_in_force="GTC",
             timestamp=0,
             order_side="sell",
-            pair="BTCUSDC",
+            pair=pair,
             qty=0.000123,
             status=OrderStatus.FILLED,
             price=1.222,
@@ -247,8 +264,9 @@ class ApiDb:
             closing_qty=0,
         )
         bot = BotTable(
-            pair="BTCUSDC",
-            fiat="USDC",
+            pair=pair,
+            fiat=settings.fiat,
+            quote_asset=QuoteAssets(settings.fiat),
             fiat_order_size=15,
             deal=deal,
             cooldown=0,
@@ -271,31 +289,14 @@ class ApiDb:
         return bot
 
     def init_symbols(self):
-        """
-        Heavy operation, only execute if db is empty
-
-        First check if symbols have been updated in the last 24 hours.
-        Use BNBUSDC, because db init will add BTCUSDC
-        """
-        symbols = SymbolsCrud()
-        symbols_etl = SymbolDataEtl()
-
-        try:
-            symbols.get_symbol("DASHBTC")
-        except BinbotErrors:
-            symbols_etl.etl_symbols_ingestion(delete_existing=True)
-
-        pass
+        """Ingest only when the configured exchange has no registered symbols."""
+        if not SymbolsCrud().get_all():
+            SymbolDataEtl().etl_symbols_ingestion()
 
     def init_balances(self):
-        statement = select(UserTable)
-        results = self.session.exec(statement)
-        balances = results.first()
-        if balances:
+        if self.session.exec(select(ConsolidatedBalancesTable).limit(1)).first():
             return
-        assets = Assets(self.session)
-        assets.store_balance()
-        pass
+        ConsolidatedAccounts(session=self.session).store_balance()
 
     def init_inquiries(self):
         statement = select(InquiryTable)

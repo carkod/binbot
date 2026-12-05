@@ -1,12 +1,7 @@
-from typing import Union
-
 from pandas import DataFrame
 from pybinbot import (
-    BinanceApi,
     BotModel,
     ExchangeId,
-    KucoinApi,
-    KucoinFutures,
     MarketType,
 )
 
@@ -21,6 +16,10 @@ from streaming.lifecycle import Lifecycle
 
 class PositionManager:
     def __init__(self, base: BaseStreaming, symbol: str) -> None:
+        if base.exchange != ExchangeId.KUCOIN:
+            raise NotImplementedError(
+                "Binance streaming is not supported; configure KuCoin"
+            )
         super().__init__()
         # Gets any signal to restart streaming
         self.autotrade_controller = AutotradeCrud()
@@ -30,7 +29,6 @@ class PositionManager:
         self.qty_precision = self.symbol_data.qty_precision
         self.base_streaming = base
         self.symbol = symbol
-        self.api: Union[BinanceApi, KucoinApi, KucoinFutures] = self._default_api()
 
         self.current_bot: BotModel | None = None
         self.klines: list[list[float]] = []
@@ -44,30 +42,15 @@ class PositionManager:
         if current_bot_payload:
             self.current_bot = BotModel.model_validate(current_bot_payload)
 
-    def _default_api(self) -> Union[BinanceApi, KucoinApi, KucoinFutures]:
-        if self.base_streaming.exchange == ExchangeId.KUCOIN:
-            return self.base_streaming.kucoin_api
-        return self.base_streaming.binance_api
-
     def process_deal(self) -> None:
         """
         Updates deals with klines websockets,
         when price and symbol match existent deal
         """
-        if (
-            self.base_streaming.exchange == ExchangeId.KUCOIN
-            and not self.symbol.endswith("USDTM")
-        ):
-            converted_symbol = (
-                self.symbol_data.base_asset + "-" + self.symbol_data.quote_asset
-            )
-        else:
-            converted_symbol = self.symbol
-
-        if converted_symbol not in self.base_streaming.active_bot_pairs:
+        if self.symbol not in self.base_streaming.active_bot_pairs:
             return
 
-        self.current_bot = self.base_streaming.get_current_bot(converted_symbol)
+        self.current_bot = self.base_streaming.get_current_bot(self.symbol)
         bot = self.current_bot
         db_table = BotTable
 

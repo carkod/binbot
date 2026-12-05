@@ -139,6 +139,35 @@ describe("stored symbol CVD", () => {
     );
   });
 
+  it.each(["SOLUSDT", "SOL-USDT", "SOLUSDCM"])(
+    "reports CVD availability for unsupported symbol %s",
+    (symbol) => {
+      respond({});
+      render(<SymbolCvdCard symbol={symbol} enabled />);
+
+      expect(
+        testingScreen.getByText(`CVD data not available for ${symbol}.`),
+      ).toBeInTheDocument();
+      expect(query).toHaveBeenLastCalledWith(
+        symbol,
+        expect.objectContaining({ skip: true }),
+      );
+    },
+  );
+
+  it("reports unavailable contract data after a 404, including a cached snapshot", () => {
+    respond({
+      currentData: result,
+      isError: true,
+      error: { status: 404, data: { detail: "CVD data not available" } },
+    });
+    render(<SymbolCvdCard symbol="SOLUSDTM" enabled />);
+
+    expect(
+      testingScreen.getByText("CVD data not available for SOLUSDTM."),
+    ).toBeInTheDocument();
+  });
+
   it("uses currentData so changing bots shows the requested symbol's loading state", () => {
     respond({ currentData: result, data: result });
 
