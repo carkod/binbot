@@ -231,6 +231,7 @@ def _contract(
     lot_size: int = 1,
     expire_date: int | None = None,
     market_stage: str = "NORMAL",
+    status: str = "Open",
 ):
     return SimpleNamespace(
         symbol=symbol,
@@ -241,6 +242,7 @@ def _contract(
         multiplier=1.0,
         expire_date=expire_date,
         market_stage=market_stage,
+        status=status,
     )
 
 
@@ -605,3 +607,200 @@ def test_symbol_reads_return_the_stored_tick_and_lot_size(
     assert (symbol.tick_size, symbol.lot_size) == (0.05, 10)
     assert (listed.tick_size, listed.lot_size) == (0.05, 10)
     assert _link(engine, "STEPUSDTM").price_precision == symbol.price_precision == 2
+
+
+SNXX_REASON = "KuCoin futures delisting scheduled for 2026-12-07 07:00 UTC"
+
+
+@pytest.mark.parametrize(
+    "edited_reason",
+    [
+        f"{SNXX_REASON} — keep blocked pending review",
+        f"Manual: {SNXX_REASON}",
+        "KuCoin futures delisting scheduled for next week",
+        "Manual blacklist",
+    ],
+)
+@pytest.mark.parametrize(
+    "contracts",
+    [
+        # Schedule unchanged, schedule withdrawn, and contract gone from the list.
+        [_contract("SNXXUSDTM", expire_date=SNXX_EXPIRY_MS), _contract("LIVEUSDTM")],
+        [_contract("SNXXUSDTM"), _contract("LIVEUSDTM")],
+        [_contract("LIVEUSDTM")],
+    ],
+    ids=["unchanged", "withdrawn", "removed"],
+)
+def test_an_operator_edited_reason_stays_a_manual_blacklist(
+    create_symbol_test_tables, futures_etl, edited_reason, contracts
+):
+    """Inactive for another reason: never rewritten, never reactivated."""
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    _store_contract(engine, "SNXXUSDTM", active=False, reason=edited_reason)
+
+    futures_etl.ingest_futures_data(_listing(contracts))
+
+    row = _row(engine, "SNXXUSDTM")
+    assert row.active is False
+    assert row.blacklist_reason == edited_reason
+
+
+def test_the_exact_generated_reason_is_still_managed(
+    create_symbol_test_tables, futures_etl
+):
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    _store_contract(engine, "SNXXUSDTM", active=False, reason=SNXX_REASON)
+
+    # The exchange withdraws the delisting: the sync-owned row comes back.
+    futures_etl.ingest_futures_data(
+        _listing([_contract("SNXXUSDTM"), _contract("LIVEUSDTM")])
+    )
+
+    row = _row(engine, "SNXXUSDTM")
+    assert row.active is True and row.blacklist_reason == ""
+
+
+def test_an_active_contract_scheduled_for_delisting_is_deactivated_again(
+    create_symbol_test_tables, futures_etl
+):
+    """Enabling a contract by hand does not override KuCoin's delisting."""
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    _store_contract(engine, "SNXXUSDTM", active=True, reason=SNXX_REASON)
+
+    futures_etl.ingest_futures_data(
+        _listing(
+            [_contract("SNXXUSDTM", expire_date=SNXX_EXPIRY_MS), _contract("LIVEUSDTM")]
+        )
+    )
+
+    row = _row(engine, "SNXXUSDTM")
+    assert row.active is False and row.blacklist_reason == SNXX_REASON
+
+
+@pytest.mark.parametrize("status", ["Closed", "Paused", "CancelOnly", "BeingSettled"])
+def test_an_active_contract_that_is_not_open_is_deactivated(
+    create_symbol_test_tables, futures_etl, status
+):
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    _store_contract(engine, "ABCUSDTM")
+
+    futures_etl.ingest_futures_data(
+        _listing([_contract("LIVEUSDTM"), _contract("ABCUSDTM", status=status)])
+    )
+
+    row = _row(engine, "ABCUSDTM")
+    assert row.active is False
+    assert row.blacklist_reason == f"KuCoin futures status {status}"
+    assert _row(engine, "LIVEUSDTM").active is True
+
+
+def test_a_delisted_contract_returned_as_closed_is_not_reactivated(
+    create_symbol_test_tables, futures_etl
+):
+    """Present in the response is not the same as tradable."""
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    _store_contract(
+        engine, "ABCUSDTM", active=False, reason="Delisted from KuCoin futures"
+    )
+
+    futures_etl.ingest_futures_data(
+        _listing([_contract("LIVEUSDTM"), _contract("ABCUSDTM", status="Closed")])
+    )
+
+    row = _row(engine, "ABCUSDTM")
+    assert row.active is False
+    assert row.blacklist_reason == "KuCoin futures status Closed"
+
+
+def test_a_closed_contract_is_not_inserted_and_opens_again_later(
+    create_symbol_test_tables, futures_etl
+):
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+
+    futures_etl.ingest_futures_data(
+        _listing([_contract("LIVEUSDTM"), _contract("NEWUSDTM", status="Closed")])
+    )
+    with Session(engine) as session:
+        assert session.get(SymbolTable, "NEWUSDTM") is None
+
+    futures_etl.ingest_futures_data(
+        _listing([_contract("LIVEUSDTM"), _contract("NEWUSDTM")])
+    )
+    assert _row(engine, "NEWUSDTM").active is True
+
+
+def test_a_contract_that_opens_again_is_reactivated(
+    create_symbol_test_tables, futures_etl
+):
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    _store_contract(
+        engine, "ABCUSDTM", active=False, reason="KuCoin futures status Paused"
+    )
+
+    futures_etl.ingest_futures_data(
+        _listing([_contract("LIVEUSDTM"), _contract("ABCUSDTM")])
+    )
+
+    row = _row(engine, "ABCUSDTM")
+    assert row.active is True and row.blacklist_reason == ""
+
+
+def test_a_closed_contract_with_an_expiry_reports_its_status(
+    create_symbol_test_tables, futures_etl
+):
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    _store_contract(engine, "ABCUSDTM")
+
+    futures_etl.ingest_futures_data(
+        _listing(
+            [
+                _contract("LIVEUSDTM"),
+                _contract("ABCUSDTM", status="Closed", expire_date=SNXX_EXPIRY_MS),
+            ]
+        )
+    )
+
+    assert _row(engine, "ABCUSDTM").blacklist_reason == "KuCoin futures status Closed"
+
+
+def test_an_edited_status_reason_stays_a_manual_blacklist(
+    create_symbol_test_tables, futures_etl
+):
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    edited = "KuCoin futures status Paused - keep blocked"
+    _store_contract(engine, "ABCUSDTM", active=False, reason=edited)
+
+    futures_etl.ingest_futures_data(
+        _listing([_contract("LIVEUSDTM"), _contract("ABCUSDTM")])
+    )
+
+    row = _row(engine, "ABCUSDTM")
+    assert row.active is False and row.blacklist_reason == edited
+
+
+def test_a_mostly_not_open_listing_is_not_trusted(
+    create_symbol_test_tables, futures_etl
+):
+    """An exchange-wide pause must not switch off the whole universe."""
+    engine = create_symbol_test_tables
+    symbols = ("ONEUSDTM", "TWOUSDTM", "THREEUSDTM")
+    for symbol in symbols:
+        _store_contract(engine, symbol)
+
+    futures_etl.ingest_futures_data(
+        _listing(
+            [_contract("ONEUSDTM")]
+            + [_contract(s, status="Paused") for s in symbols[1:]]
+        )
+    )
+
+    assert all(_row(engine, s).active for s in symbols)

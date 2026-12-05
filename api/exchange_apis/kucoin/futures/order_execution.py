@@ -34,6 +34,7 @@ from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.tables.bot_table import BotTable
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
 from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
+from api.tools.price_grid import protective_stop_price
 from api.tools.utils import submission_guard
 
 
@@ -48,21 +49,6 @@ def is_order_not_found(exc: RestError) -> bool:
             "getorder.ordernotexist",
         )
     )
-
-
-def round_stop_to_tick(price: float, direction: int, tick_size: float) -> float:
-    """Round a protective stop away from the market onto the exchange tick.
-
-    The stop is never tighter than its configured distance: a long's stop sits
-    below price and rounds down, a short's sits above price and rounds up.
-    A long stop below one tick has no valid price and becomes 0 (no stop),
-    as flooring did before.
-    """
-    if price <= 0:
-        return price
-    if direction < 0:
-        return ceil_price_to_tick(price, tick_size)
-    return floor_price_to_tick(price, tick_size) if price >= tick_size else 0.0
 
 
 class OrderExecution(KucoinBaseBalance):
@@ -864,13 +850,9 @@ class OrderExecution(KucoinBaseBalance):
         direction = self._direction_multiplier()
         stop_price = self.active_bot.deal.stop_loss_price
         if stop_price <= 0:
-            stop_price = round_stop_to_tick(
-                self.active_bot.deal.opening_price
-                - (
-                    self.active_bot.deal.opening_price
-                    * (self.active_bot.stop_loss / 100)
-                    * direction
-                ),
+            stop_price = protective_stop_price(
+                self.active_bot.deal.opening_price,
+                self.active_bot.stop_loss,
                 direction,
                 resolve_tick_size(
                     self.kucoin_symbol_data.tick_size, self.price_precision
