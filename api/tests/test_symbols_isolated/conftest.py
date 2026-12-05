@@ -68,7 +68,7 @@ def create_symbol_test_tables():
             stop_loss=0.0,
             fiat="USDC",
             telegram_signals=True,
-            close_condition=CloseConditions.dynamic_trailing,
+            close_condition=CloseConditions.timestamp,
             autotrade=True,
             updated_at=1732388868477.8518,
             trailing=True,

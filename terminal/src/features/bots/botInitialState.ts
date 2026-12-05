@@ -56,7 +56,6 @@ export interface Bot {
   // New bots inherit symbol leverage until the user chooses an override.
   futures_leverage?: number;
   close_condition?: string;
-  dynamic_trailing: boolean;
   logs: string[];
   mode: string;
   market_type: MarketType;
@@ -105,7 +104,6 @@ export const singleBot: Bot = {
   trailing: false,
   trailing_deviation: 2.8,
   trailing_profit: 2.3,
-  dynamic_trailing: false,
   deal: {
     base_order_size: 0,
     current_price: 0,

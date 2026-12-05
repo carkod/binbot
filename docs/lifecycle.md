@@ -14,7 +14,7 @@ This boundary keeps two different decisions separate:
 - A binquant entry strategy decides **when to enter**, which symbol and direction
   to trade, and the initial bot parameters.
 - A binbot lifecycle strategy decides **how an open position behaves**, including
-  dynamic stop and trailing parameters, maximum holding time, reversal policy,
+  stop and trailing parameters, maximum holding time, reversal policy,
   and strategy-specific exits.
 
 Lifecycle strategies describe intent. They do not place orders or write directly
@@ -38,7 +38,7 @@ flowchart LR
         Manager["streaming/position_manager.py<br/>market update"]
         Lifecycle["streaming/lifecycle.py<br/>orchestration"]
         Evaluator["streaming/context_evaluator.py<br/>resolve bot.name"]
-        Strategy["streaming/strategies/&lt;path&gt;.py<br/>or default.py"]
+        Strategy["streaming/strategies/&lt;path&gt;.py<br/>or shared lifecycle"]
         Execution["KucoinPositionDeal<br/>orders + persistence"]
     end
 
@@ -58,25 +58,12 @@ registered lifecycle strategy.
 
 ## Entry-to-lifecycle matching contract
 
-Every binquant entry strategy that can create a standard bot must have a
-**deliberate lifecycle mapping** in binbot. There are two valid mappings:
+Binbot keeps a dedicated lifecycle adapter only when an entry strategy needs
+custom management. All other algorithm names use the common lifecycle behavior.
+The current dedicated adapter is `top_gainer_short`:
 
-1. A dedicated lifecycle strategy when the entry thesis needs custom management.
-2. An explicit, tested decision to use `DefaultLifecycleStrategy` when the shared
-   behaviour is sufficient.
-
-Accidental fallback is not a lifecycle design. A new autotrading entry strategy
-must not be enabled until its lifecycle mapping has been chosen and tested.
-
-When a dedicated lifecycle strategy exists, it mirrors the binquant entry
-strategy's relative path:
-
-| Entry strategy in binquant | Lifecycle strategy in binbot |
-| --- | --- |
-| `strategies/mean_reversion_fade.py` | `streaming/strategies/mean_reversion_fade.py` |
-| `strategies/coinrule/price_tracker.py` | `streaming/strategies/coinrule/price_tracker.py` |
-
-The match has three parts:
+Dedicated adapters mirror the binquant strategy name and register with the
+context evaluator:
 
 - The files use the same relative strategy path and name.
 - The binquant strategy's `ALGO` value matches one of the binbot lifecycle
@@ -85,13 +72,13 @@ The match has three parts:
 
 The reverse rule also applies: every dedicated module under
 `streaming/strategies/` must represent an existing binquant entry strategy.
-Lifecycle-only strategy names and orphaned files should be removed.
+Lifecycle-only strategy names and orphaned files should be removed. The shared
+fallback is `BaseLifecycleStrategy`; it emits no strategy-specific mutations.
 
-The following files are framework code and do not need binquant counterparts:
+The following file is framework code and does not need a binquant counterpart:
 
 - `streaming/strategies/base.py`
-- `streaming/strategies/default.py`
-- package `__init__.py` files
+- `streaming/strategies/__init__.py`
 
 Grid ladders also sit outside this mapping because they use their own lifecycle
 and persistence model rather than the standard bot lifecycle.
@@ -106,7 +93,7 @@ and persistence model rather than the standard bot lifecycle.
 | `streaming/lifecycle.py` | Builds market context, applies strategy output, and owns the common position state machine. |
 | `streaming/context_evaluator.py` | Resolves `BotModel.name` to a lifecycle strategy and contains strategy failures. |
 | `streaming/strategies/base.py` | Defines the context, policy, signal, exit intent, and shared helpers. |
-| `streaming/strategies/default.py` | Supplies common dynamic stop and trailing behaviour and is the intentional fallback. |
+| `streaming/strategies/base.py` | Supplies lifecycle types, shared policy defaults, and the no-op fallback. |
 | `streaming/strategies/<path>.py` | Expresses only the lifecycle differences required by one entry strategy. |
 | `api/exchange_apis/kucoin/futures/futures_deal.py` | Performs exchange operations and persists the resulting bot state. |
 | `api/exchange_apis/kucoin/futures/position_sizing.py` | Increases futures quantity at trailing-profit triggers, reconciles fills, and disables increases when unaffordable without bypassing protective exits. |
@@ -196,7 +183,7 @@ When an entry strategy is added or renamed:
 
 1. Choose one stable algorithm id and preserve it from the binquant signal through
    `BotModel.name`.
-2. Decide whether the standard lifecycle is sufficient.
+2. Use the shared lifecycle unless custom open-position management is required.
 3. If custom behaviour is required, add the matching relative module under
    `streaming/strategies/`, declare its `algorithm_names`, and register it in
    `LifecycleContextEvaluator.STRATEGY_TYPES`.

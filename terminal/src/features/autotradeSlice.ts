@@ -25,7 +25,7 @@ export const initialAutotradeSettings: AutotradeSettings = {
   enable_grid_ladders: false,
   base_order_size: 0,
   updated_at: 0,
-  close_condition: CloseConditions.DYNAMIC_TRAILING,
+  close_condition: CloseConditions.TIMESTAMP,
   autoswitch: false,
   exchange_id: ExchangeId.BINANCE,
 };

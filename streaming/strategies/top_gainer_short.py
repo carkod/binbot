@@ -11,10 +11,10 @@ from streaming.strategies.base import (
     LifecyclePolicy,
     LifecycleSignal,
 )
-from streaming.strategies.default import DefaultLifecycleStrategy
+from streaming.strategies.base import BaseLifecycleStrategy
 
 
-class TopGainerShortLifecycleStrategy(DefaultLifecycleStrategy):
+class TopGainerShortLifecycleStrategy(BaseLifecycleStrategy):
     """Manage an open top-gainer short with standard protection.
 
     After six hours from entry, market-close positions with at least three

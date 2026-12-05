@@ -652,7 +652,7 @@ class FuturesPosition(PositionMarket):
         order has disappeared from the local order list (cancelled but never
         replaced, or a replace that failed between cancel and place). Rebuilds
         one directly from bot.stop_loss and the entry price rather than
-        leaving the position unprotected until the next dynamic-trailing tick.
+        leaving the position unprotected until the next protection check.
 
         Also covers recovery source/child bots. Once trailing has armed, its
         native trailing_profit order owns protection instead of stop_loss. Top-mover bots intentionally keep this native

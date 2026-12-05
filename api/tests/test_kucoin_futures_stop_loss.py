@@ -109,121 +109,24 @@ def _make_lifecycle(*, interval_ms: int = 15 * 60 * 1000, **kwargs) -> Lifecycle
     )
 
 
-def _make_completed_candles(
-    *, entry_candle_open: int, completed_after_entry: int, interval_ms: int
-) -> list[list[float]]:
-    return [
-        [
-            entry_candle_open + (index * interval_ms),
-            100.0,
-            101.0,
-            99.0,
-            100.0,
-            1.0,
-            entry_candle_open + ((index + 1) * interval_ms) - 1,
-        ]
-        for index in range(completed_after_entry + 1)
-    ]
+def test_fixed_take_profit_closes_futures_short_at_target() -> None:
+    deal = _make_lifecycle(position=Position.short)
+    deal.klines = []
+    deal.btc_klines = []
+    deal.execution.active_bot.take_profit = 2.4
+    deal.execution.active_bot.deal.stop_loss_price = 102.0
+    deal.execution.active_bot.deal.take_profit_price = 97.6
+    exit_calls: list[str] = []
 
-
-def _make_strategy_at_holding_limit(
-    *, name: str = "mean_reversion_fade", position: Position = Position.long
-) -> Any:
-    interval_ms = 15 * 60 * 1000
-    current_open = (int(time() * 1000) // interval_ms) * interval_ms
-    entry_candle_open = current_open - (9 * interval_ms)
-    lifecycle = _make_lifecycle(position=position, interval_ms=interval_ms)
-    lifecycle.execution.active_bot.name = name
-    lifecycle.execution.active_bot.deal.opening_timestamp = entry_candle_open + 1_000
-    lifecycle.klines = _make_completed_candles(
-        entry_candle_open=entry_candle_open,
-        completed_after_entry=8,
-        interval_ms=interval_ms,
-    )
-    cast(Any, lifecycle.execution).controller = types.SimpleNamespace(
-        save=lambda bot: None,
-        update_logs=lambda message, bot: None,
-    )
-    return lifecycle
-
-
-def test_mean_reversion_fade_closes_at_eight_completed_candles() -> None:
-    close_calls: list[bool] = []
-    deal = _make_strategy_at_holding_limit()
-
-    def close_all(algorithmic_close: bool = False) -> BotModel:
-        close_calls.append(algorithmic_close)
+    def take_profit_order() -> BotModel:
+        exit_calls.append("take_profit")
         return deal.execution.active_bot
 
-    deal.execution.close_all = close_all
+    cast(Any, deal.execution).take_profit_order = take_profit_order
 
-    result = Lifecycle.exit(deal, close_price=100.0)
+    Lifecycle.exit(deal, close_price=97.5)
 
-    assert result is deal.execution.active_bot
-    assert close_calls == [True]
-
-
-def test_liquidation_sweep_pump_closes_at_eight_completed_candles() -> None:
-    close_calls: list[bool] = []
-    deal = _make_strategy_at_holding_limit(name="liquidation_sweep_pump")
-
-    def close_all(algorithmic_close: bool = False) -> BotModel:
-        close_calls.append(algorithmic_close)
-        return deal.execution.active_bot
-
-    deal.execution.close_all = close_all
-
-    result = Lifecycle.exit(deal, close_price=100.0)
-
-    assert result is deal.execution.active_bot
-    assert close_calls == [True]
-
-
-def test_coinrule_price_tracker_closes_at_eight_completed_candles() -> None:
-    close_calls: list[bool] = []
-    deal = _make_strategy_at_holding_limit(name="coinrule_price_tracker")
-
-    def close_all(algorithmic_close: bool = False) -> BotModel:
-        close_calls.append(algorithmic_close)
-        return deal.execution.active_bot
-
-    deal.execution.close_all = close_all
-
-    result = Lifecycle.exit(deal, close_price=100.0)
-
-    assert result is deal.execution.active_bot
-    assert close_calls == [True]
-
-
-def test_fixed_take_profit_precedes_max_holding_close() -> None:
-    for name in (
-        "mean_reversion_fade",
-        "liquidation_sweep_pump",
-        "coinrule_price_tracker",
-    ):
-        exit_calls: list[str] = []
-        deal = _make_strategy_at_holding_limit(
-            name=name,
-            position=Position.short,
-        )
-        deal.execution.active_bot.take_profit = 2.4
-        deal.execution.active_bot.deal.stop_loss_price = 102.0
-        deal.execution.active_bot.deal.take_profit_price = 97.6
-
-        def take_profit_order() -> BotModel:
-            exit_calls.append("take_profit")
-            return deal.execution.active_bot
-
-        def close_all(algorithmic_close: bool = False) -> BotModel:  # noqa: ARG001
-            exit_calls.append("max_holding")
-            return deal.execution.active_bot
-
-        deal.execution.take_profit_order = take_profit_order
-        deal.execution.close_all = close_all
-
-        Lifecycle.exit(deal, close_price=97.5)
-
-        assert exit_calls == ["take_profit"]
+    assert exit_calls == ["take_profit"]
 
 
 def test_place_stop_loss_for_margin_short_uses_price_above_entry():

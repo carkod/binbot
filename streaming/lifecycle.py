@@ -191,12 +191,8 @@ class Lifecycle:
             update.trailing_stop_price is not None
             and update.trailing_stop_price != bot.deal.trailing_stop_loss_price
         )
-        dynamic_trailing_changed = (
-            update.enable_dynamic_trailing and not bot.dynamic_trailing
-        )
         if (
             not parameters_changed
-            and not dynamic_trailing_changed
             and not update.allow_stop_loss_widening
             and not stop_price_changed
         ):
@@ -207,15 +203,7 @@ class Lifecycle:
         bot.stop_loss = update.stop_loss
         bot.trailing_profit = update.trailing_profit
         bot.trailing_deviation = update.trailing_deviation
-        if update.enable_dynamic_trailing:
-            bot.dynamic_trailing = True
-        if dynamic_trailing_changed:
-            configuration_fields.add("dynamic_trailing")
-        if (
-            parameters_changed
-            or dynamic_trailing_changed
-            or update.allow_stop_loss_widening
-        ):
+        if parameters_changed or update.allow_stop_loss_widening:
             self.execution.active_bot = self.execution.update_parameters(
                 allow_stop_loss_widening=update.allow_stop_loss_widening,
             )
@@ -488,7 +476,6 @@ class Lifecycle:
             market_type=source.market_type,
             close_condition=source.close_condition,
             cooldown=source.cooldown,
-            dynamic_trailing=source.dynamic_trailing,
             dynamic_position_sizing=False,
             name=source.name,
             position=target,

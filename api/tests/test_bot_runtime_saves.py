@@ -64,7 +64,6 @@ def test_runtime_save_keeps_manual_settings_and_persists_execution_state(
         "stop_loss": 4.0,
         "trailing_profit": 3.5,
         "trailing_deviation": 1.65,
-        "dynamic_trailing": True,
         "fiat_order_size": 21.0,
         "futures_leverage": 3,
         "take_profit": 5.0,
@@ -141,7 +140,6 @@ def test_strategy_save_writes_only_the_configuration_it_changes(
                     stop_loss=2.5,
                     trailing_profit=4.0,
                     trailing_deviation=1.25,
-                    enable_dynamic_trailing=True,
                 )
             ),
         )
@@ -151,7 +149,6 @@ def test_strategy_save_writes_only_the_configuration_it_changes(
     assert refreshed["stop_loss"] == 2.5
     assert refreshed["trailing_profit"] == 4.0
     assert refreshed["trailing_deviation"] == 1.25
-    assert refreshed["dynamic_trailing"] is True
     assert refreshed["fiat_order_size"] == 24.0
 
 

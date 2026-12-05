@@ -205,7 +205,6 @@ class TestPositionManager:
         bot.pair = pair
         bot.fiat = "USDC"
         bot.position = position
-        bot.dynamic_trailing = True
         bot.dynamic_position_sizing = False
         bot.recovery_params = None
         bot.trailing = False
@@ -323,7 +322,6 @@ class TestPositionManager:
         sc.api = base.kucoin_api
 
         live_bot = self._make_bot(pair="BTCUSDC", position=Position.long)
-        live_bot.dynamic_trailing = True
 
         monkeypatch.setattr(
             BaseStreaming,
@@ -368,7 +366,6 @@ class TestPositionManager:
 
         # Provide a current bot via BaseStreaming.get_current_bot
         bot = self._make_bot(pair="BTCUSDC", position=Position.long)
-        bot.dynamic_trailing = False
 
         # Mock DB access by overriding BaseStreaming.get_current_bot at class level
         monkeypatch.setattr(
@@ -420,7 +417,6 @@ class TestPositionManager:
         sc = PositionManager(base, symbol="BTCUSDC")
 
         bot = self._make_bot(pair="BTCUSDC", position=Position.long)
-        bot.dynamic_trailing = False
 
         # Mock DB access by overriding BaseStreaming.get_current_bot at class level
         monkeypatch.setattr(
