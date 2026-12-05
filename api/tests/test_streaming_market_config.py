@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock
 
@@ -11,10 +10,8 @@ from streaming.cvd.contracts import load_contracts
 from streaming.position_market import PositionMarket
 
 
-@pytest.mark.parametrize("fiat", ["USDT", "USDC", "EUR"])
-def test_streaming_uses_configured_fiat_and_processes_registered_positions(
-    monkeypatch, fiat
-):
+@pytest.fixture
+def configured_streaming(monkeypatch, fiat):
     settings = AutotradeTable(exchange_id=ExchangeId.KUCOIN, fiat=fiat)
     monkeypatch.setattr(
         "streaming.base.AutotradeCrud.get_settings", lambda self: settings
@@ -35,9 +32,23 @@ def test_streaming_uses_configured_fiat_and_processes_registered_positions(
     monkeypatch.setattr("streaming.base.BotTableCrud", Mock(return_value=bots))
     monkeypatch.setattr("streaming.base.GridLadderCrud", Mock(return_value=grids))
 
-    streaming = BaseStreaming()
+    return BaseStreaming()
 
-    assert streaming.benchmark_symbol == f"BTC-{fiat}"
+
+@pytest.mark.parametrize(
+    "fiat,benchmark_symbol",
+    [
+        ("USDT", "BTC-USDT"),
+        ("USDC", "BTC-USDC"),
+        ("EUR", "BTC-EUR"),
+        ("BTC", "BTC-USDT"),
+    ],
+)
+def test_streaming_uses_configured_fiat_and_processes_registered_positions(
+    fiat, benchmark_symbol, configured_streaming
+):
+    streaming = configured_streaming
+    assert streaming.benchmark_symbol == benchmark_symbol
     assert streaming.interval == KucoinKlineIntervals.FIFTEEN_MINUTES
     assert set(streaming.active_bot_pairs) == {f"SOL{fiat}", f"ETH{fiat}"}
     assert streaming.active_grid_ladder_pairs == [f"ETH{fiat}", f"SOL{fiat}"]
@@ -56,9 +67,17 @@ def test_streaming_rejects_binance_configuration_before_loading_exchange_data(
         entrypoint()
 
 
-@pytest.mark.parametrize("fiat", ["USDT", "USDC", "EUR"])
+@pytest.mark.parametrize(
+    "fiat,benchmark_symbol",
+    [
+        ("USDT", "BTC-USDT"),
+        ("USDC", "BTC-USDC"),
+        ("EUR", "BTC-EUR"),
+        ("BTC", "BTC-USDT"),
+    ],
+)
 def test_position_analytics_reads_kucoin_benchmark_in_configured_fiat(
-    monkeypatch, fiat
+    fiat, benchmark_symbol, configured_streaming
 ):
     market = cast(Any, PositionMarket.__new__(PositionMarket))
     market.symbol = f"SOL{fiat}"
@@ -72,12 +91,8 @@ def test_position_analytics_reads_kucoin_benchmark_in_configured_fiat(
     benchmark = Mock()
     # KuCoin spot adapters include quote turnover after the OHLCV fields.
     benchmark.get_ui_klines.return_value = [row + [1010] for row in rows]
-    market.base_streaming = SimpleNamespace(
-        interval=KucoinKlineIntervals.FIFTEEN_MINUTES,
-        exchange=ExchangeId.KUCOIN,
-        benchmark_symbol=f"BTC-{fiat}",
-        kucoin_api=benchmark,
-    )
+    configured_streaming.kucoin_api = benchmark
+    market.base_streaming = configured_streaming
 
     market.dataframe_ops(interval=KucoinKlineIntervals.FIVE_MINUTES)
 
@@ -85,7 +100,7 @@ def test_position_analytics_reads_kucoin_benchmark_in_configured_fiat(
         symbol=f"SOL{fiat}", interval="5min"
     )
     benchmark.get_ui_klines.assert_called_once_with(
-        symbol=f"BTC-{fiat}", interval="5min"
+        symbol=benchmark_symbol, interval="5min"
     )
     assert market.df["close"].iloc[-1] == 101
     assert market.btc_df["close"].iloc[-1] == 101

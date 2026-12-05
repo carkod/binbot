@@ -5,13 +5,13 @@ import { type PayloadAction } from "@reduxjs/toolkit";
 
 export const initialAutotradeSettings: AutotradeSettings = {
   id: "autotrade_settings",
-  autotrade: true,
+  autotrade: false,
   trailing: true,
   trailing_deviation: 0,
   trailing_profit: 0,
   stop_loss: 0,
   take_profit: 0,
-  fiat: "USDC",
+  fiat: "USDT",
   balance_size_to_use: 0,
   max_request: 0,
   telegram_signals: true,
@@ -27,7 +27,7 @@ export const initialAutotradeSettings: AutotradeSettings = {
   updated_at: 0,
   close_condition: CloseConditions.TIMESTAMP,
   autoswitch: false,
-  exchange_id: ExchangeId.BINANCE,
+  exchange_id: ExchangeId.KUCOIN,
 };
 
 export interface AutotradeSettingsFormField {

@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 from typing import Generator
 from unittest.mock import MagicMock
 
-from pybinbot import CloseConditions, UserRoles
+from pybinbot import CloseConditions, ExchangeId, UserRoles
 from pytest import fixture
 from api.user.models.user import UserTokenData
 from api.user.services.auth import get_current_user
@@ -94,6 +94,8 @@ def test_edit_autotrade_settings_preserves_unsent_database_values() -> None:
     settings = AutotradeTable(
         id="autotrade_settings",
         base_order_size=15.0,
+        exchange_id=ExchangeId.KUCOIN,
+        fiat="EUR",
         telegram_signals=False,
         max_request=500,
     )
@@ -107,3 +109,6 @@ def test_edit_autotrade_settings_preserves_unsent_database_values() -> None:
     assert settings.base_order_size == 25.0
     assert settings.telegram_signals is False
     assert settings.max_request == 500
+
+    assert settings.exchange_id == ExchangeId.KUCOIN
+    assert settings.fiat == "EUR"

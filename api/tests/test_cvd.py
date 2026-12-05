@@ -19,8 +19,10 @@ from sqlmodel import Session
 from api.charts.routes import charts_blueprint
 from api.databases.crud.cvd_crud import query_cvd_aggregate, query_cvd_symbol
 from api.databases.tables.cvd_table import SOURCE, CvdBucketTable, CvdMinuteTable
+from api.databases.tables.autotrade_table import AutotradeTable
+from pybinbot import ExchangeId
 from api.databases.utils import get_session
-from streaming.cvd.contracts import discover_contracts
+from streaming.cvd.contracts import discover_contracts, load_contracts
 from streaming.cvd.flow import Flow, handle_message
 from streaming.cvd.storage import acquire_owner, persist, restore
 from streaming.shared.kucoin_futures import stream_executions
@@ -223,26 +225,69 @@ def test_metadata_change_is_effective_next_minute_and_freezes_multiplier():
     assert flow.minutes[START].universe != flow.minutes[START + 60].universe
 
 
-@pytest.mark.parametrize("fiat,other_fiat", [("USDT", "USDC"), ("USDC", "USDT")])
-def test_active_registered_linear_universe_uses_configured_fiat(fiat, other_fiat):
+def test_cvd_universe_contains_only_active_registered_linear_usdtm_contracts():
     contract = {
-        "symbol": "A",
+        "symbol": "SOLUSDTM",
         "status": "Open",
-        "settleCurrency": fiat,
+        "settleCurrency": "USDT",
         "isInverse": False,
         "multiplier": ".001",
     }
     assert discover_contracts(
         [
             contract,
-            contract | {"symbol": "B"},
-            contract | {"symbol": "C", "isInverse": True},
-            contract | {"symbol": "D", "status": "Closed"},
-            contract | {"symbol": "E", "settleCurrency": other_fiat},
+            contract | {"symbol": "XBTUSDTM"},
+            contract | {"symbol": "UNREGISTEREDUSDTM"},
+            contract | {"symbol": "INVERSEUSDTM", "isInverse": True},
+            contract | {"symbol": "CLOSEDUSDTM", "status": "Closed"},
+            contract | {"symbol": "SOLUSDCM", "settleCurrency": "USDC"},
+            contract | {"symbol": "WRONGUSDTM", "settleCurrency": "USDC"},
+            contract | {"symbol": "SOL-USDT"},
         ],
-        {"A", "C", "D", "E"},
-        fiat,
-    ) == {"A": 0.001}
+        {
+            "SOLUSDTM",
+            "XBTUSDTM",
+            "INVERSEUSDTM",
+            "CLOSEDUSDTM",
+            "SOLUSDCM",
+            "WRONGUSDTM",
+            "SOL-USDT",
+        },
+    ) == {"SOLUSDTM": 0.001, "XBTUSDTM": 0.001}
+
+
+@pytest.mark.parametrize("fiat", ["USDT", "USDC", "BTC", "EUR"])
+def test_cvd_load_keeps_usdtm_subscriptions_independent_of_autotrade_quote(
+    monkeypatch, fiat
+):
+    settings = AutotradeTable(exchange_id=ExchangeId.KUCOIN, fiat=fiat)
+    monkeypatch.setattr(
+        "streaming.cvd.contracts.AutotradeCrud.get_settings", lambda self: settings
+    )
+    contracts = [
+        {
+            "symbol": "SOLUSDTM",
+            "status": "Open",
+            "settleCurrency": "USDT",
+            "isInverse": False,
+            "multiplier": "0.1",
+        },
+        {
+            "symbol": "SOLUSDCM",
+            "status": "Open",
+            "settleCurrency": "USDC",
+            "isInverse": False,
+            "multiplier": "0.1",
+        },
+    ]
+    with (
+        patch("streaming.cvd.contracts.engine") as engine,
+        patch("streaming.cvd.contracts.public_request", return_value=contracts),
+    ):
+        connection = engine.connect.return_value.__enter__.return_value
+        connection.execute.return_value.scalars.return_value = {"SOLUSDTM", "SOLUSDCM"}
+
+        assert load_contracts() == {"SOLUSDTM": 0.1}
 
 
 @pytest.fixture
@@ -760,4 +805,60 @@ def test_symbol_api_validates_bounds_normalizes_symbol_and_returns_saved_data(
             )
             == 10080
         )
-        assert client.get("/charts/cvd-symbol?symbol=UNKNOWN").json()["data"] == []
+        assert client.get("/charts/cvd-symbol?symbol=UNKNOWNUSDTM").json()["data"] == []
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "symbol=SOLUSDT",
+        "symbol=SOL-USDT",
+        "symbol=SOLUSDCM",
+        "symbol=XBTUSDCM",
+        "symbol=SOLUSDTM&market_type=SPOT",
+        "symbol=SOLUSDTM&market_type=MARGIN",
+    ],
+)
+def test_symbol_cvd_reports_data_unavailable_for_unsupported_markets(cvd_engine, query):
+    app = FastAPI()
+    app.include_router(charts_blueprint, prefix="/charts")
+
+    def session():
+        with Session(cvd_engine) as db:
+            yield db
+
+    app.dependency_overrides[get_session] = session
+    with Session(cvd_engine) as db:
+        save_symbol_minute(db, START, buy=123, sell=23)
+    client = TestClient(app)
+
+    response = client.get("/charts/cvd-symbol?" + query)
+
+    assert response.status_code == 404
+    assert (
+        response.json()["detail"]
+        == "CVD data not available: only KuCoin USDTM futures are supported"
+    )
+
+
+@pytest.mark.parametrize("market_type", ["SPOT", "MARGIN"])
+def test_aggregate_cvd_reports_data_unavailable_for_unsupported_markets(
+    cvd_engine, market_type
+):
+    app = FastAPI()
+    app.include_router(charts_blueprint, prefix="/charts")
+
+    def session():
+        with Session(cvd_engine) as db:
+            yield db
+
+    app.dependency_overrides[get_session] = session
+    client = TestClient(app)
+
+    response = client.get(f"/charts/cvd-aggregate?market_type={market_type}")
+
+    assert response.status_code == 404
+    assert (
+        response.json()["detail"]
+        == "CVD data not available: only KuCoin USDTM futures are supported"
+    )

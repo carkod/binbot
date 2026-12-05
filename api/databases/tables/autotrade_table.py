@@ -16,14 +16,14 @@ class SettingsDocument(SQLModel):
 
     autotrade: bool = Field(default=False)
     updated_at: float = Field(default=time() * 1000)
-    # Assuming 10 USDC is the minimum, adding a bit more to avoid MIN_NOTIONAL fail
+    # Assuming 10 units of fiat is the minimum, adding a bit more to avoid MIN_NOTIONAL fail
     base_order_size: float = Field(default=15)
     trailing: bool = Field(default=False)
     trailing_deviation: float = Field(default=3)
     trailing_profit: float = Field(default=2.4)
     stop_loss: float = Field(default=0)
     take_profit: float = Field(default=2.3)
-    fiat: str = Field(default="USDC")
+    fiat: str = Field(default="USDT")
     max_request: int = Field(default=950)
     telegram_signals: bool = Field(default=True)
     max_active_autotrade_bots: int = Field(default=1)
@@ -42,7 +42,7 @@ class SettingsDocument(SQLModel):
         description="Automatically switch between long bot or short bot based on stop loss through bot recovery_params",
     )
     exchange_id: ExchangeId = Field(
-        default=ExchangeId.BINANCE,
+        default=ExchangeId.KUCOIN,
         description="Exchange where autotrade bots will operate",
     )
 
@@ -82,12 +82,12 @@ class AutotradeTable(SettingsDocument, table=True):
                     "trailing_profit": 2.4,
                     "stop_loss": 0,
                     "take_profit": 2.3,
-                    "fiat": "USDC",
+                    "fiat": "USDT",
                     "max_request": 950,
                     "telegram_signals": True,
                     "max_active_autotrade_bots": 1,
                     "close_condition": "timestamp",
-                    "exchange_id": "binance",
+                    "exchange_id": "kucoin",
                 }
             ],
         },

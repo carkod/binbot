@@ -50,7 +50,7 @@ class BalancesCrud:
         self,
         total_balance,
         total_estimated_fiat: float,
-        exchange_id: ExchangeId = ExchangeId.BINANCE,
+        exchange_id: ExchangeId = ExchangeId.KUCOIN,
     ):
         """
         Abstraction to reduce complexity

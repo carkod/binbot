@@ -55,9 +55,9 @@ const ChartContainer: FC<{
   const { data: autotradeSettings } = useGetSettingsQuery();
 
   const exchangeState =
-    autotradeSettings?.exchange_id?.toLowerCase() === "kucoin"
-      ? Exchange.KUCOIN
-      : Exchange.BINANCE;
+    autotradeSettings?.exchange_id?.toLowerCase() === "binance"
+      ? Exchange.BINANCE
+      : Exchange.KUCOIN;
 
   const orderLinePrice =
     currentChartPrice ??

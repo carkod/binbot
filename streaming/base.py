@@ -55,7 +55,11 @@ class BaseStreaming:
         self.symbols_crud = SymbolsCrud()
         with get_db_session() as session:
             self.active_grid_ladder_pairs = GridLadderCrud(session).get_active_symbols()
-        self.benchmark_symbol = f"BTC-{self.autotrade_settings.fiat}"
+        self.benchmark_symbol = (
+            "BTC-USDT"
+            if self.autotrade_settings.fiat == "BTC"
+            else f"BTC-{self.autotrade_settings.fiat}"
+        )
 
         self.interval = KucoinKlineIntervals.FIFTEEN_MINUTES
 
