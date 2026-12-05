@@ -1,7 +1,6 @@
 from time import time
 
 from pybinbot import (
-    BinanceApi,
     BinbotErrors,
     ExchangeId,
     KucoinApi,
@@ -28,9 +27,6 @@ class SymbolsCrud(SymbolsCrudUtils):
     def __init__(self):
         super().__init__()
         self.config = Config()
-        self.binance_api = BinanceApi(
-            key=self.config.binance_key, secret=self.config.binance_secret
-        )
         self.kucoin_api = KucoinApi(
             key=self.config.kucoin_key,
             secret=self.config.kucoin_secret,
@@ -146,10 +142,13 @@ class SymbolsCrud(SymbolsCrudUtils):
 
             list_results: list[SymbolModel] = []
             for result in results:
-                exchange_values = result.exchange_values or []
-                if not exchange_values:
-                    continue
-                ev = exchange_values[0]
+                # The statement only returns symbols linked to this exchange;
+                # take that link, not one a former exchange left behind.
+                ev = next(
+                    ev
+                    for ev in result.exchange_values
+                    if ev.exchange_id == self.exchange_id
+                )
                 data = SymbolModel(
                     active=result.active,
                     blacklist_reason=result.blacklist_reason,

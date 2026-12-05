@@ -80,37 +80,6 @@ class SymbolDataEtl(SymbolsCrud):
         self.autotrade_settings = AutotradeCrud().get_settings()
         self.fiat = self.autotrade_settings.fiat
 
-    def binance_symbols_ingestion(self):
-        exchange_info_data = self.binance_api.exchange_info()
-        filtered_symbols = [
-            item
-            for item in exchange_info_data["symbols"]
-            if str(item["symbol"]).endswith(self.fiat)
-        ]
-
-        for item in filtered_symbols:
-            if item["status"] != "TRADING" or item["symbol"].startswith(
-                ("DOWN", "UP", "AUD", "USDT", "EUR", "GBP")
-            ):
-                continue
-            if item["quoteAsset"] == "TRY":
-                continue
-            if item["quoteAsset"] in list(QuoteAssets):
-                price_precision, qty_precision, min_notional = (
-                    self.calculate_precisions(item)
-                )
-                self.add_symbol(
-                    symbol=item["symbol"],
-                    quote_asset=item["quoteAsset"],
-                    base_asset=item["baseAsset"],
-                    exchange_id=ExchangeId.BINANCE,
-                    active=True,
-                    price_precision=price_precision,
-                    qty_precision=qty_precision,
-                    min_notional=min_notional,
-                    is_margin_trading_allowed=item.get("isMarginTradingAllowed", False),
-                )
-
     def ingest_futures_data(self, all_raw_symbols: FuturesGetAllSymbolsResp):
         """
         - Ingest futures data as a data seed (empty local database)
@@ -377,31 +346,19 @@ class SymbolDataEtl(SymbolsCrud):
                             lot_size=lot_size,
                         )
 
-    def kucoin_symbols_ingestion(self):
-        all_spot_symbols = self.kucoin_api.get_all_symbols()
-        all_future_symbols = (
-            self.kucoin_futures_api.futures_market_api.get_all_symbols()
-        )
-
-        self.ingest_spot_data(all_spot_symbols)
-        self.ingest_futures_data(all_future_symbols)
-
     def etl_symbols_ingestion(self, delete_existing: bool = False):
+        """Ingest KuCoin spot symbols, then KuCoin futures contracts.
+
+        Binance is no longer ingested; rows it stored earlier are left as they
+        are and are not refreshed.
+        """
         if delete_existing:
             # TRUNCATE in its own fresh session so it never conflicts with earlier SELECTs
             with get_db_session() as s:
                 s.execute(text("TRUNCATE TABLE symbol CASCADE"))
 
-        exchange_id = self.autotrade_settings.exchange_id
-
-        if exchange_id == ExchangeId.BINANCE:
-            self.binance_symbols_ingestion()
-            logging.info("Binance symbols ingestion completed.")
-        elif exchange_id == ExchangeId.KUCOIN:
-            self.kucoin_symbols_ingestion()
-            logging.info("Kucoin symbols ingestion completed.")
-        else:
-            logging.warning(
-                "Skipping symbols ingestion for unsupported exchange %s",
-                exchange_id,
-            )
+        self.ingest_spot_data(self.kucoin_api.get_all_symbols())
+        self.ingest_futures_data(
+            self.kucoin_futures_api.futures_market_api.get_all_symbols()
+        )
+        logging.info("Kucoin symbols ingestion completed.")
