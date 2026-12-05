@@ -283,7 +283,8 @@ class SpotDeal(KucoinBaseBalance):
             self.active_bot.deal.base_order_size = self.active_bot.fiat_order_size
             last_ticker_price = self.kucoin_api.get_ticker_price(self.symbol)
 
-            qty = round_numbers_ceiling(
+            # Round down: rounding up would spend more than fiat_order_size.
+            qty = round_numbers(
                 (self.active_bot.fiat_order_size / last_ticker_price),
                 self.qty_precision,
             )

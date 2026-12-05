@@ -3,6 +3,7 @@ Tests for symbol ingestion functions to verify TRY symbols are excluded from Bin
 """
 
 import pytest
+from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 from sqlmodel import Session, select
 from api.databases.symbols_etl import SymbolDataEtl
@@ -175,10 +176,12 @@ def test_upsert_exchange_link_refreshes_stale_multiplier(create_symbol_test_tabl
 
         assert len(links) == 1
         assert links[0].multiplier == 0.01
-        # Insert-only columns must not be rewritten by a refresh
+        # Re-ingestion is the source of truth for what the exchange accepts.
+        assert links[0].price_precision == 8
+        assert links[0].qty_precision == 8
+        assert links[0].is_margin_trading_allowed is True
+        # The futures pass does not compute a real minimum notional yet.
         assert links[0].min_notional == 5
-        assert links[0].price_precision == 3
-        assert links[0].is_margin_trading_allowed is False
 
 
 def test_upsert_exchange_link_without_multiplier_keeps_stored_value(
@@ -221,3 +224,160 @@ def test_upsert_exchange_link_without_multiplier_keeps_stored_value(
         ).one()
 
         assert link.multiplier == 0.1
+
+
+def _contract(symbol: str, tick_size: float = 0.0001, lot_size: int = 1):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        symbol=symbol,
+        quote_currency="USDT",
+        base_currency=symbol.removesuffix("USDTM"),
+        tick_size=tick_size,
+        lot_size=lot_size,
+        multiplier=1.0,
+    )
+
+
+@pytest.fixture
+def futures_etl(create_symbol_test_tables):
+    """A USDT futures ingester over a database with no futures contracts."""
+    with Session(create_symbol_test_tables) as session:
+        for link in session.exec(
+            select(SymbolExchangeTable).where(
+                SymbolExchangeTable.symbol_id.endswith("USDTM")
+            )
+        ).all():
+            session.delete(link)
+        for row in session.exec(
+            select(SymbolTable).where(SymbolTable.id.endswith("USDTM"))
+        ).all():
+            session.delete(row)
+        session.commit()
+    etl = SymbolDataEtl()
+    etl.fiat = "USDT"
+    return etl
+
+
+def _store_contract(engine, symbol, *, active=True, reason="", price_precision=4):
+    with Session(engine) as session:
+        session.add(
+            SymbolTable(
+                id=symbol,
+                quote_asset="USDT",
+                base_asset=symbol.removesuffix("USDTM"),
+                active=active,
+                blacklist_reason=reason,
+            )
+        )
+        session.add(
+            SymbolExchangeTable(
+                symbol_id=symbol,
+                exchange_id=ExchangeId.KUCOIN,
+                min_notional=4,
+                price_precision=price_precision,
+                qty_precision=0,
+                is_margin_trading_allowed=False,
+                multiplier=1.0,
+            )
+        )
+        session.commit()
+
+
+def _row(engine, symbol):
+    with Session(engine) as session:
+        return session.exec(select(SymbolTable).where(SymbolTable.id == symbol)).one()
+
+
+def _link(engine, symbol):
+    with Session(engine) as session:
+        return session.exec(
+            select(SymbolExchangeTable).where(SymbolExchangeTable.symbol_id == symbol)
+        ).one()
+
+
+def test_reingest_refreshes_a_narrowed_tick_size(
+    create_symbol_test_tables, futures_etl
+):
+    """KuCoin made ACE's tick finer (0.0001 -> 0.00001); the stored precision follows."""
+    _store_contract(create_symbol_test_tables, "ACEUSDTM", price_precision=4)
+
+    futures_etl.ingest_futures_data(
+        SimpleNamespace(data=[_contract("ACEUSDTM", tick_size=0.00001)])
+    )
+
+    assert _link(create_symbol_test_tables, "ACEUSDTM").price_precision == 5
+
+
+def test_futures_reingest_keeps_the_spot_margin_flag(
+    create_symbol_test_tables, futures_etl
+):
+    _store_contract(create_symbol_test_tables, "ZILUSDTM")
+    with Session(create_symbol_test_tables) as session:
+        link = session.exec(
+            select(SymbolExchangeTable).where(
+                SymbolExchangeTable.symbol_id == "ZILUSDTM"
+            )
+        ).one()
+        link.is_margin_trading_allowed = True
+        session.add(link)
+        session.commit()
+
+    futures_etl.ingest_futures_data(SimpleNamespace(data=[_contract("ZILUSDTM")]))
+
+    assert (
+        _link(create_symbol_test_tables, "ZILUSDTM").is_margin_trading_allowed is True
+    )
+
+
+def test_delisted_contracts_are_deactivated_and_relisted_ones_return(
+    create_symbol_test_tables, futures_etl
+):
+    engine = create_symbol_test_tables
+    _store_contract(engine, "LIVEUSDTM")
+    _store_contract(engine, "GONEUSDTM")
+    _store_contract(
+        engine, "BACKUSDTM", active=False, reason="Delisted from KuCoin futures"
+    )
+    _store_contract(engine, "MANUALUSDTM", active=False, reason="Manual blacklist")
+
+    futures_etl.ingest_futures_data(
+        SimpleNamespace(
+            data=[_contract(s) for s in ("LIVEUSDTM", "BACKUSDTM", "MANUALUSDTM")]
+        )
+    )
+
+    assert _row(engine, "LIVEUSDTM").active is True
+    gone = _row(engine, "GONEUSDTM")
+    assert gone.active is False
+    assert gone.blacklist_reason == "Delisted from KuCoin futures"
+    # Only contracts the sync deactivated come back when listed again.
+    back = _row(engine, "BACKUSDTM")
+    assert back.active is True and back.blacklist_reason == ""
+    manual = _row(engine, "MANUALUSDTM")
+    assert manual.active is False and manual.blacklist_reason == "Manual blacklist"
+
+
+@pytest.mark.parametrize("listing", [[], ["ONEUSDTM"]])
+def test_an_empty_or_shrunken_listing_deactivates_nothing(
+    create_symbol_test_tables, futures_etl, listing
+):
+    engine = create_symbol_test_tables
+    for symbol in ("ONEUSDTM", "TWOUSDTM", "THREEUSDTM"):
+        _store_contract(engine, symbol)
+
+    futures_etl.ingest_futures_data(
+        SimpleNamespace(data=[_contract(s) for s in listing])
+    )
+
+    assert all(_row(engine, s).active for s in ("ONEUSDTM", "TWOUSDTM", "THREEUSDTM"))
+
+
+def test_listing_sync_only_runs_for_usdt(create_symbol_test_tables, futures_etl):
+    """For other fiats the futures suffix would also match spot symbols."""
+    _store_contract(create_symbol_test_tables, "KEEPUSDTM")
+    futures_etl.fiat = "USDC"
+
+    futures_etl.sync_futures_listing({"OTHERUSDTM"})
+
+    assert _row(create_symbol_test_tables, "KEEPUSDTM").active is True

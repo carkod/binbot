@@ -1,5 +1,7 @@
 import logging
-from sqlalchemy import text
+from typing import cast
+
+from sqlalchemy import ColumnElement, text
 from sqlmodel import select
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.crud.autotrade_crud import AutotradeCrud
@@ -12,6 +14,11 @@ from kucoin_universal_sdk.generate.spot.market.model_get_all_symbols_resp import
 from kucoin_universal_sdk.generate.futures.market.model_get_all_symbols_resp import (
     GetAllSymbolsResp as FuturesGetAllSymbolsResp,
 )
+
+FUTURES_SUFFIX = "USDTM"
+DELISTED_FUTURES_REASON = "Delisted from KuCoin futures"
+# A listing below half of the active stored contracts is treated as a fault.
+MIN_TRUSTED_LISTING_RATIO = 0.5
 
 
 class SymbolDataEtl(SymbolsCrud):
@@ -61,13 +68,17 @@ class SymbolDataEtl(SymbolsCrud):
         - Ingest futures data as a data seed (empty local database)
         - Reingests through cronjob
         - Resets data (when delete_existing=True)
+        - Deactivates contracts KuCoin no longer lists, and reactivates them
+          if they return
         """
+        futures_suffix = f"{self.fiat}M" if self.fiat == "USDT" else self.fiat
+        listed: set[str] = set()
         for item in all_raw_symbols.data:
             symbol = item.symbol
 
-            futures_suffix = f"{self.fiat}M" if self.fiat == "USDT" else self.fiat
             if futures_suffix and not symbol.endswith(futures_suffix):
                 continue
+            listed.add(symbol)
 
             active = True
             if symbol.startswith(("BTC", "ETH")):
@@ -93,7 +104,8 @@ class SymbolDataEtl(SymbolsCrud):
                             min_notional=min_notional,
                             price_precision=price_precision,
                             qty_precision=qty_precision,
-                            is_margin_trading_allowed=False,
+                            # Futures report no margin flag; keep the spot value.
+                            is_margin_trading_allowed=None,
                             multiplier=multiplier,
                         )
                     else:
@@ -116,9 +128,70 @@ class SymbolDataEtl(SymbolsCrud):
                             min_notional=min_notional,
                             price_precision=price_precision,
                             qty_precision=qty_precision,
-                            is_margin_trading_allowed=False,
+                            # Futures report no margin flag; keep the spot value.
+                            is_margin_trading_allowed=None,
                             multiplier=multiplier,
                         )
+
+        self.sync_futures_listing(listed)
+
+    def sync_futures_listing(self, listed: set[str]) -> None:
+        """
+        Match the active flag of stored futures contracts to KuCoin's listing.
+
+        KuCoin's active-contracts endpoint omits delisted contracts, so a stored
+        contract missing from it can no longer be traded and is deactivated.
+        Only contracts deactivated here are reactivated when they are listed
+        again; manual blacklists and other reasons are left alone.
+
+        Runs only for USDT, whose `USDTM` suffix is unique to futures. For other
+        fiats the futures suffix equals the fiat and would also match spot
+        symbols. A missing or sharply shrunken listing (an exchange or network
+        fault) is not trusted, so nothing is deactivated from it.
+        """
+        if self.fiat != "USDT":
+            return
+        with get_db_session() as s:
+            stored = s.exec(
+                select(SymbolTable).where(
+                    cast(ColumnElement, SymbolTable.id).endswith(FUTURES_SUFFIX)
+                )
+            ).all()
+            active = [row for row in stored if row.active]
+            if not listed or len(listed) < len(active) * MIN_TRUSTED_LISTING_RATIO:
+                logging.warning(
+                    "Skipping futures delisting sync: KuCoin listed %s contracts "
+                    "for %s active stored contracts",
+                    len(listed),
+                    len(active),
+                )
+                return
+            deactivated = []
+            reactivated = []
+            for row in stored:
+                if row.active and row.id not in listed:
+                    row.active = False
+                    row.blacklist_reason = DELISTED_FUTURES_REASON
+                    deactivated.append(row.id)
+                elif (
+                    not row.active
+                    and row.id in listed
+                    and row.blacklist_reason == DELISTED_FUTURES_REASON
+                ):
+                    row.active = True
+                    row.blacklist_reason = ""
+                    reactivated.append(row.id)
+                else:
+                    continue
+                s.add(row)
+        if deactivated or reactivated:
+            logging.info(
+                "Futures listing sync: deactivated %s %s, reactivated %s %s",
+                len(deactivated),
+                deactivated,
+                len(reactivated),
+                reactivated,
+            )
 
     def ingest_spot_data(self, all_raw_symbols: GetAllSymbolsResp):
         for item in all_raw_symbols.data:

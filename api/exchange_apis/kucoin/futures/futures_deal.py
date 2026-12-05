@@ -16,6 +16,7 @@ from pybinbot import (
     OrderType,
     Position,
     Status,
+    resolve_tick_size,
     round_numbers,
 )
 
@@ -23,6 +24,7 @@ from api.deals.conditional_entry import ConditionalEntry
 from api.tools.utils import submission_guard
 from api.exchange_apis.kucoin.futures.balance import KucoinFuturesBalance
 from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
+from api.exchange_apis.kucoin.futures.order_execution import round_stop_to_tick
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
     TOP_GAINER_EARLY_MOMENTUM_PENDING_ENTRY_CANDLES,
@@ -404,8 +406,12 @@ class KucoinPositionDeal(EntryPricing):
             entry_price = self.active_bot.deal.opening_price
             delta = entry_price * (self.active_bot.stop_loss / 100)
             stop_loss_price = entry_price - (delta * direction)
-            self.active_bot.deal.stop_loss_price = round_numbers(
-                stop_loss_price, self.price_precision
+            self.active_bot.deal.stop_loss_price = round_stop_to_tick(
+                stop_loss_price,
+                direction,
+                resolve_tick_size(
+                    self.kucoin_symbol_data.tick_size, self.price_precision
+                ),
             )
 
         if (

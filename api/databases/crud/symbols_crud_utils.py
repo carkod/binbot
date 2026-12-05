@@ -56,22 +56,25 @@ class SymbolsCrudUtils:
         min_notional: float,
         price_precision: int,
         qty_precision: int,
-        is_margin_trading_allowed: bool,
+        is_margin_trading_allowed: bool | None,
         multiplier: float | None = None,
     ):
         """
-        Creates the exchange link, or refreshes `multiplier` on an existing one.
+        Creates the exchange link, or refreshes an existing one from the exchange.
 
-        `multiplier` is refreshed because the a0e265d5cb35 migration backfilled
-        every pre-existing row to 1.0, and futures PnL/notional read from it are
-        silently wrong until the real contract value lands. The remaining columns
-        stay insert-only: they feed live order placement, so changing their
-        refresh semantics is a separate decision.
+        Re-ingestion is the source of truth for what the exchange accepts, so
+        `price_precision` and `qty_precision` are refreshed on every run:
+        KuCoin narrows tick sizes over time, and a stale precision rounds prices
+        onto a coarser grid than the exchange allows.
 
-        `None` means the caller has no contract multiplier to report (spot and
-        margin ingestion), so the stored value is left alone. Without this the
-        spot pass would reset a futures multiplier to 1.0 whenever both passes
-        cover the same symbol, which happens for any fiat other than USDT.
+        `multiplier` and `is_margin_trading_allowed` accept `None` when the
+        caller has no value to report: spot and margin ingestion report no
+        contract multiplier, and futures ingestion reports no margin flag. A
+        `None` leaves the stored value alone, so one pass never resets what the
+        other pass owns when both cover the same symbol (any fiat but USDT).
+
+        `min_notional` stays insert-only for now: the futures pass does not yet
+        compute a real minimum notional, and grid ladders read the stored value.
         """
         existing_exchange_link = session.exec(
             select(SymbolExchangeTable).where(
@@ -86,7 +89,7 @@ class SymbolsCrudUtils:
                 min_notional=min_notional,
                 price_precision=price_precision,
                 qty_precision=qty_precision,
-                is_margin_trading_allowed=is_margin_trading_allowed,
+                is_margin_trading_allowed=bool(is_margin_trading_allowed),
                 multiplier=1.0 if multiplier is None else multiplier,
             )
             session.add(exchange_link)
@@ -95,8 +98,22 @@ class SymbolsCrudUtils:
             session.refresh(exchange_link)
             return exchange_link
 
-        if multiplier is not None and existing_exchange_link.multiplier != multiplier:
-            existing_exchange_link.multiplier = multiplier
+        refreshed: dict[str, int | float | bool] = {
+            "price_precision": price_precision,
+            "qty_precision": qty_precision,
+        }
+        if multiplier is not None:
+            refreshed["multiplier"] = multiplier
+        if is_margin_trading_allowed is not None:
+            refreshed["is_margin_trading_allowed"] = is_margin_trading_allowed
+        changed = {
+            field: value
+            for field, value in refreshed.items()
+            if getattr(existing_exchange_link, field) != value
+        }
+        if changed:
+            for field, value in changed.items():
+                setattr(existing_exchange_link, field, value)
             session.add(existing_exchange_link)
             session.flush()
             session.refresh(existing_exchange_link)
