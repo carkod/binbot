@@ -6,7 +6,7 @@ from sqlmodel import select, Session
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
 from api.databases.utils import get_db_session
-from pybinbot import ExchangeId, MarketType, decimal_places
+from pybinbot import ExchangeId, MarketType
 
 
 class SymbolsCrudUtils:
@@ -124,23 +124,6 @@ class SymbolsCrudUtils:
             session.flush()
             session.refresh(existing_exchange_link)
         return existing_exchange_link
-
-    def calculate_precisions(self, item) -> tuple[int, int, float]:
-        price_precision = 0
-        qty_precision = 0
-        min_notional: float = 0
-
-        for filter in item["filters"]:
-            if filter["filterType"] == "PRICE_FILTER":
-                price_precision = decimal_places(filter["tickSize"])
-
-            if filter["filterType"] == "LOT_SIZE":
-                qty_precision = decimal_places(filter["stepSize"])
-
-            if filter["filterType"] == "NOTIONAL":
-                min_notional = float(filter["minNotional"])
-
-        return price_precision, qty_precision, min_notional
 
     def base_asset(self, symbol: str) -> Optional[str]:
         query = select(SymbolTable.base_asset).where(SymbolTable.id == symbol)

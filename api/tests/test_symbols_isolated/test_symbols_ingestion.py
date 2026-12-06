@@ -1,10 +1,9 @@
 """
-Tests for symbol ingestion functions to verify TRY symbols are excluded from Binance
+Tests for KuCoin spot and futures symbol ingestion.
 """
 
 import pytest
 from types import SimpleNamespace
-from unittest.mock import patch, MagicMock
 from sqlmodel import Session, select
 from api.databases.symbols_etl import SymbolDataEtl
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
@@ -50,89 +49,6 @@ def _patch_symbol_crud_apis(monkeypatch):
     monkeypatch.setattr(
         "api.databases.crud.symbols_crud.KucoinFutures", DummyKucoinFutures
     )
-
-
-@pytest.fixture
-def mock_binance_exchange_info():
-    """Mock Binance exchange info response with TRY symbols"""
-    return {
-        "symbols": [
-            {
-                "symbol": "BTCUSDC",
-                "status": "TRADING",
-                "baseAsset": "BTC",
-                "quoteAsset": "USDC",
-                "isMarginTradingAllowed": True,
-                "filters": [
-                    {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
-                    {"filterType": "LOT_SIZE", "stepSize": "0.00001"},
-                    {"filterType": "NOTIONAL", "minNotional": "10.0"},
-                ],
-            },
-            {
-                "symbol": "BTCTRY",  # Should be excluded
-                "status": "TRADING",
-                "baseAsset": "BTC",
-                "quoteAsset": "TRY",
-                "isMarginTradingAllowed": True,
-                "filters": [
-                    {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
-                    {"filterType": "LOT_SIZE", "stepSize": "0.00001"},
-                    {"filterType": "NOTIONAL", "minNotional": "10.0"},
-                ],
-            },
-            {
-                "symbol": "ETHTRY",  # Should be excluded
-                "status": "TRADING",
-                "baseAsset": "ETH",
-                "quoteAsset": "TRY",
-                "isMarginTradingAllowed": True,
-                "filters": [
-                    {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
-                    {"filterType": "LOT_SIZE", "stepSize": "0.00001"},
-                    {"filterType": "NOTIONAL", "minNotional": "10.0"},
-                ],
-            },
-            {
-                "symbol": "ETHUSDC",
-                "status": "TRADING",
-                "baseAsset": "ETH",
-                "quoteAsset": "USDC",
-                "isMarginTradingAllowed": True,
-                "filters": [
-                    {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
-                    {"filterType": "LOT_SIZE", "stepSize": "0.00001"},
-                    {"filterType": "NOTIONAL", "minNotional": "10.0"},
-                ],
-            },
-        ]
-    }
-
-
-def test_binance_symbols_ingestion_excludes_try(
-    create_symbol_test_tables, mock_binance_exchange_info
-):
-    """Test that binance_symbols_ingestion excludes symbols with TRY as quote asset"""
-    with patch("api.databases.crud.symbols_crud.BinanceApi") as MockBinanceApi:
-        # Create a mock instance
-        mock_instance = MagicMock()
-        mock_instance.exchange_info.return_value = mock_binance_exchange_info
-        MockBinanceApi.return_value = mock_instance
-
-        crud = SymbolDataEtl()
-        crud.binance_symbols_ingestion()
-
-        # Verify symbols were added correctly
-        all_symbols = crud.get_all()
-        symbol_ids = [s.id for s in all_symbols]
-
-        # BTCUSDC and ETHUSDC should be ingested
-        assert "BTCUSDC" in symbol_ids
-        assert "ETHUSDC" in symbol_ids
-
-        # BTCTRY and ETHTRY should NOT be ingested
-        assert "BTCTRY" not in symbol_ids
-        assert "ETHTRY" not in symbol_ids
 
 
 def test_upsert_exchange_link_refreshes_stale_multiplier(create_symbol_test_tables):
@@ -607,6 +523,77 @@ def test_symbol_reads_return_the_stored_tick_and_lot_size(
     assert (symbol.tick_size, symbol.lot_size) == (0.05, 10)
     assert (listed.tick_size, listed.lot_size) == (0.05, 10)
     assert _link(engine, "STEPUSDTM").price_precision == symbol.price_precision == 2
+
+
+def test_reingest_reads_kucoin_spot_then_futures_whatever_the_configured_exchange(
+    create_symbol_test_tables, monkeypatch
+):
+    """Binance is being deprecated: the isolated fixtures configure it, yet the
+    reingest still reads KuCoin spot and then KuCoin futures."""
+    etl = SymbolDataEtl()
+    assert etl.autotrade_settings.exchange_id == ExchangeId.BINANCE
+    spot_listing = SimpleNamespace(data=[])
+    futures_listing = _listing([])
+    monkeypatch.setattr(
+        etl, "kucoin_api", SimpleNamespace(get_all_symbols=lambda: spot_listing)
+    )
+    monkeypatch.setattr(
+        etl,
+        "kucoin_futures_api",
+        SimpleNamespace(
+            futures_market_api=SimpleNamespace(get_all_symbols=lambda: futures_listing)
+        ),
+    )
+    calls: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        etl, "ingest_spot_data", lambda listing: calls.append(("spot", listing))
+    )
+    monkeypatch.setattr(
+        etl, "ingest_futures_data", lambda listing: calls.append(("futures", listing))
+    )
+
+    etl.etl_symbols_ingestion()
+
+    assert calls == [("spot", spot_listing), ("futures", futures_listing)]
+
+
+def test_symbol_list_returns_the_configured_exchange_values_not_a_stale_link(
+    create_symbol_test_tables, futures_etl
+):
+    """A symbol Binance once stored keeps that link; the list must still show
+    the KuCoin increments the reingest refreshes."""
+    engine = create_symbol_test_tables
+    with Session(engine) as session:
+        session.add(SymbolTable(id="DUALUSDT", quote_asset="USDT", base_asset="DUAL"))
+        session.add(
+            SymbolExchangeTable(
+                symbol_id="DUALUSDT",
+                exchange_id=ExchangeId.BINANCE,
+                price_precision=8,
+                qty_precision=8,
+            )
+        )
+        session.add(
+            SymbolExchangeTable(
+                symbol_id="DUALUSDT",
+                exchange_id=ExchangeId.KUCOIN,
+                price_precision=2,
+                qty_precision=4,
+                tick_size=0.05,
+                lot_size=0.0001,
+            )
+        )
+        session.commit()
+
+    futures_etl.exchange_id = ExchangeId.KUCOIN
+    listed = {row.id: row for row in futures_etl.get_all()}["DUALUSDT"]
+
+    assert listed.exchange_id == ExchangeId.KUCOIN
+    assert (listed.price_precision, listed.tick_size, listed.lot_size) == (
+        2,
+        0.05,
+        0.0001,
+    )
 
 
 SNXX_REASON = "KuCoin futures delisting scheduled for 2026-12-07 07:00 UTC"
