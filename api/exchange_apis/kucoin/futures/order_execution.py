@@ -22,6 +22,7 @@ from pybinbot import (
     Status,
     ceil_price_to_tick,
     convert_to_kucoin_symbol,
+    decimal_places,
     floor_price_to_tick,
     resolve_tick_size,
     round_numbers,
@@ -110,6 +111,11 @@ class OrderExecution(KucoinBaseBalance):
             self.kucoin_symbol
         )
         self.price_precision = self.symbol_info.price_precision
+        # KuCoin's live contract tick is the price grid for every futures order;
+        # the stored decimal count is only a fallback when it is missing.
+        self.tick_size = resolve_tick_size(
+            self.kucoin_symbol_data.tick_size, self.price_precision
+        )
 
     def _direction_multiplier(self) -> int:
         return -1 if self.active_bot.position == Position.short else 1
@@ -220,7 +226,9 @@ class OrderExecution(KucoinBaseBalance):
                 abs(float(fill.size)) * float(fill.price) for fill in fills.items
             )
             closing_price = (
-                round_numbers(total_notional / total_qty, self.price_precision)
+                round_numbers(
+                    total_notional / total_qty, decimal_places(self.tick_size)
+                )
                 if total_qty > 0
                 else float(order_resp.price)
             )
@@ -500,10 +508,9 @@ class OrderExecution(KucoinBaseBalance):
         if directional_move == 0 or (directional_move < 0 and not allow_widening):
             return False
 
-        tick_size = 10 ** (-self.price_precision)
         min_replace_move = max(
             abs(current_stop_price) * self.STOP_LOSS_REPLACE_MIN_MOVE_RATIO,
-            tick_size * self.STOP_LOSS_REPLACE_MIN_TICKS,
+            self.tick_size * self.STOP_LOSS_REPLACE_MIN_TICKS,
         )
         if abs(directional_move) < min_replace_move:
             return False
@@ -629,8 +636,9 @@ class OrderExecution(KucoinBaseBalance):
         # would make current_stop_price == new_stop_price in Case 3 and
         # permanently disable the ratchet the first time drift is seen.
         ratcheted_target = self.active_bot.deal.stop_loss_price
-        if bot_known_price is not None and abs(exchange_price - bot_known_price) > (
-            10**-self.price_precision
+        if (
+            bot_known_price is not None
+            and abs(exchange_price - bot_known_price) > self.tick_size
         ):
             self.active_bot.add_log(
                 f"Exchange SL drift detected: bot={bot_known_price} exchange={exchange_price}; trusting exchange."
@@ -652,10 +660,9 @@ class OrderExecution(KucoinBaseBalance):
             self.place_stop_loss()
         else:
             # Not replacing — the exchange price is what's actually
-            # protecting the position, so adopt it as truth.
-            self.active_bot.deal.stop_loss_price = round_numbers(
-                exchange_price, self.price_precision
-            )
+            # protecting the position, so adopt it as truth. It is already
+            # on KuCoin's tick grid.
+            self.active_bot.deal.stop_loss_price = exchange_price
 
     def current_position_quantity(self) -> float:
         """Return live contracts, falling back to the latest known quantity.
@@ -674,9 +681,8 @@ class OrderExecution(KucoinBaseBalance):
         else:
             raw_position_qty = position.current_qty
             if raw_position_qty is not None:
-                live_qty = round_numbers(
-                    abs(float(raw_position_qty)), self.symbol_info.qty_precision
-                )
+                # KuCoin reports whole contracts, already on the lot grid.
+                live_qty = abs(float(raw_position_qty))
                 self.active_bot.deal.current_position_qty = live_qty
                 if live_qty > 0:
                     self.active_bot.deal.base_order_size = live_qty
@@ -731,7 +737,7 @@ class OrderExecution(KucoinBaseBalance):
         limit_price = stop_limit_price(
             intent.stop_price,
             self.active_bot.position,
-            resolve_tick_size(self.kucoin_symbol_data.tick_size, self.price_precision),
+            self.tick_size,
         )
         return (closed_candle_close - limit_price) * self._direction_multiplier() < 0
 
@@ -807,9 +813,7 @@ class OrderExecution(KucoinBaseBalance):
                 price=stop_limit_price(
                     intent.stop_price,
                     self.active_bot.position,
-                    resolve_tick_size(
-                        self.kucoin_symbol_data.tick_size, self.price_precision
-                    ),
+                    self.tick_size,
                 ),
                 size=intent.requested_qty,
                 leverage=self.active_bot.futures_leverage,
@@ -854,9 +858,7 @@ class OrderExecution(KucoinBaseBalance):
                 self.active_bot.deal.opening_price,
                 self.active_bot.stop_loss,
                 direction,
-                resolve_tick_size(
-                    self.kucoin_symbol_data.tick_size, self.price_precision
-                ),
+                self.tick_size,
             )
 
         if self.active_bot.position == Position.short:
@@ -904,7 +906,7 @@ class OrderExecution(KucoinBaseBalance):
             exchange_qty = (
                 abs(float(raw_exchange_qty)) if raw_exchange_qty is not None else None
             )
-            if abs(exchange_price - stop_price) > 10**-self.price_precision:
+            if abs(exchange_price - stop_price) > self.tick_size:
                 continue
             # An explicit fill quantity must not adopt a stop whose size the
             # exchange has omitted; that does not confirm full protection.
@@ -973,7 +975,7 @@ class OrderExecution(KucoinBaseBalance):
         limit_price = stop_limit_price(
             stop_price,
             self.active_bot.position,
-            resolve_tick_size(self.kucoin_symbol_data.tick_size, self.price_precision),
+            self.tick_size,
         )
         self.controller.update_logs(
             bot=self.active_bot,
@@ -1300,9 +1302,7 @@ class OrderExecution(KucoinBaseBalance):
                 book = load_futures_order_book(
                     self.kucoin_futures_api, self.kucoin_symbol
                 )
-                tick_size = resolve_tick_size(
-                    self.kucoin_symbol_data.tick_size, self.price_precision
-                )
+                tick_size = self.tick_size
                 # Cross the spread by one tick from the best opposite level.
                 limit_price = (
                     ceil_price_to_tick(book.asks[0].price + tick_size, tick_size)

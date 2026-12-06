@@ -1,6 +1,7 @@
 name: Deployments
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 env:
   ACTIONS_RUNNER_DEBUG: false
@@ -14,6 +15,7 @@ env:
 jobs:
   deploy_api:
     name: API
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -52,6 +54,7 @@ jobs:
 
   deploy_terminal:
     name: Terminal
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     services:
       nginx:
@@ -82,6 +85,7 @@ jobs:
 
   deploy_streaming:
     name: Streaming
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out the repo
@@ -103,6 +107,7 @@ jobs:
 
   deploy_cronjobs:
     name: Cronjobs
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out the repo
@@ -132,6 +137,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (
+        !github.event.pull_request.draft &&
         github.actor != 'dependabot[bot]' &&
         github.event.pull_request.head.repo.full_name == github.repository
       )

@@ -13,8 +13,6 @@ from pybinbot import (
     Status,
     ceil_price_to_tick,
     floor_price_to_tick,
-    round_numbers,
-    round_numbers_ceiling,
 )
 
 from api.databases.crud.bot_crud import BotTableCrud
@@ -467,12 +465,12 @@ class EntryPricing(OrderExecution):
 
         self._entry_allowance_pct = allowance_pct
         if is_failure_reversal:
-            entry_limit_price = round_numbers(anchor_price, self.price_precision)
+            entry_limit_price = floor_price_to_tick(anchor_price, self.tick_size)
         else:
             direction = self._direction_multiplier()
-            entry_limit_price = round_numbers(
+            entry_limit_price = floor_price_to_tick(
                 anchor_price * (1 + direction * allowance_pct / 100),
-                self.price_precision,
+                self.tick_size,
             )
         entry_label = (
             "Top-gainer failure-reversal prompt entry"
@@ -604,17 +602,13 @@ class EntryPricing(OrderExecution):
             self.reject_entry_for_liquidity(
                 "Entry rejected: candle-reference displacement band is unavailable."
             )
-        lower_reference_bound = float(
-            round_numbers(
-                self._entry_reference_price * (1 - self._entry_allowance_pct / 100),
-                self.price_precision,
-            )
+        lower_reference_bound = floor_price_to_tick(
+            self._entry_reference_price * (1 - self._entry_allowance_pct / 100),
+            self.tick_size,
         )
-        upper_reference_bound = float(
-            round_numbers_ceiling(
-                self._entry_reference_price * (1 + self._entry_allowance_pct / 100),
-                self.price_precision,
-            )
+        upper_reference_bound = ceil_price_to_tick(
+            self._entry_reference_price * (1 + self._entry_allowance_pct / 100),
+            self.tick_size,
         )
 
         if self.active_bot.name == TOP_GAINER_FAILURE_REVERSAL_ALGO:

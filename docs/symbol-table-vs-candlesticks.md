@@ -95,8 +95,24 @@ Rules:
   changes nothing and logs a warning.
 - The sync runs only for USDT. For other fiats the futures suffix equals the
   fiat and would also match spot symbols.
-- Spot ingestion already deactivates symbols marked `st` ("at risk to be
-  delisted soon").
+
+### Spot listing
+
+Decision (2026-12-06): the spot re-ingestion keeps `SymbolTable.active` in step
+with KuCoin's spot listing (`sync_spot_listing`), with the same rules as futures:
+reactivation when the state clears, manual blacklists and rows made inactive on
+purpose left alone, and no change from a missing or sharply reduced listing.
+
+| State on KuCoin | Action | `blacklist_reason` |
+| --- | --- | --- |
+| Missing from the symbols list (`/api/v2/symbols`) in the configured fiat | Deactivate | `Delisted from KuCoin spot` |
+| `enableTrading` is false | Do not update it. If it is already stored, deactivate it | `KuCoin spot trading disabled` |
+| `st` is true (at risk of delisting) | Refresh its increments. Deactivate it, or insert it inactive if new | `At risk to be delisted soon` |
+
+Only pairs in the configured fiat with a KuCoin exchange link are compared.
+Pairs in other quotes (BTC, ETH, USDC when the fiat is USDT) and rows only
+Binance stored are not in the filtered response, so the sync does not judge
+them. Binance is no longer ingested and those rows are not refreshed.
 
 ### Effect of `active = False`
 

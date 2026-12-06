@@ -16,7 +16,7 @@ from pybinbot import (
     OrderType,
     Position,
     Status,
-    resolve_tick_size,
+    floor_price_to_tick,
     round_numbers,
 )
 
@@ -407,9 +407,7 @@ class KucoinPositionDeal(EntryPricing):
                 self.active_bot.deal.opening_price,
                 self.active_bot.stop_loss,
                 direction,
-                resolve_tick_size(
-                    self.kucoin_symbol_data.tick_size, self.price_precision
-                ),
+                self.tick_size,
             )
 
         if (
@@ -425,8 +423,8 @@ class KucoinPositionDeal(EntryPricing):
                 not self.active_bot.dynamic_position_sizing
                 or self.active_bot.deal.trailing_profit_price == 0
             ):
-                self.active_bot.deal.trailing_profit_price = round_numbers(
-                    trailing_profit_price, self.price_precision
+                self.active_bot.deal.trailing_profit_price = floor_price_to_tick(
+                    trailing_profit_price, self.tick_size
                 )
             # NOTE: trailing_stop_loss_price is intentionally preserved here.
             # Resetting an armed trail every tick would (a) defeat dynamic

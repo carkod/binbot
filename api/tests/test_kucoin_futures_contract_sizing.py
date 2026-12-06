@@ -1,3 +1,4 @@
+from decimal import Decimal
 import types
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -87,6 +88,7 @@ def make_sizing_deal(
         mark_price=0.93269,
         tick_size=0.00001,
     )
+    deal.tick_size = 0.00001
     deal.kucoin_futures_api = types.SimpleNamespace(
         DEFAULT_MULTIPLIER=1,
         DEFAULT_LEVERAGE=1,
@@ -150,7 +152,7 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
             pass
 
         def get_symbol_info(self, symbol):
-            return types.SimpleNamespace(multiplier=1, lot_size=1)
+            return types.SimpleNamespace(multiplier=1, lot_size=1, tick_size=0.05)
 
     class DummySymbolsCrud:
         def get_symbol(self, symbol):
@@ -194,6 +196,8 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
     assert deal.controller is controller
     assert deal.interval_ms == 900_000
     assert futures_api.DEFAULT_LEVERAGE == 5
+    # The live contract's tick is the price grid, not the stored decimal count.
+    assert deal.tick_size == 0.05
 
 
 def test_contracts_to_fiat_order_size_inverts_margin_sizing():
@@ -1044,6 +1048,33 @@ def test_non_recovery_entry_uses_body_capped_limit_price(monkeypatch):
     assert any("Body-capped entry" in log for log in deal.active_bot.logs)
 
 
+@pytest.mark.parametrize("position", [Position.long, Position.short])
+def test_entry_limit_price_sits_on_a_tick_grid_that_is_not_a_power_of_ten(
+    monkeypatch, position
+):
+    """A 0.05 tick has 2 decimals, but only multiples of 0.05 are valid prices."""
+    deal = prepare_recovery_entry_deal(
+        monkeypatch,
+        position=position,
+        previous_close=100.03,
+        current_open=100.03,
+        candle_range=2.0,
+    )
+    deal.active_bot.recovery_params = None
+    deal.kucoin_symbol_data.tick_size = 0.05
+    deal.tick_size = 0.05
+
+    limit_price = deal.body_capped_entry_limit_price()
+
+    direction = 1 if position == Position.long else -1
+    raw = deal._entry_reference_price * (
+        1 + direction * deal._entry_allowance_pct / 100
+    )
+    ticks = Decimal(str(limit_price)) / Decimal("0.05")
+    assert ticks == ticks.to_integral_value()
+    assert 0 <= raw - limit_price < 0.05
+
+
 def test_top_gainer_failure_reversal_anchors_prompt_entry_to_current_close(
     monkeypatch,
 ):
@@ -1286,6 +1317,7 @@ def test_top_gainer_retest_uses_exact_tick_distance(monkeypatch):
     deal.active_bot.name = "top_gainer_early_momentum"
     deal.active_bot.recovery_params = None
     deal.kucoin_symbol_data.tick_size = 0.25
+    deal.tick_size = 0.25
 
     provisional_limit_price = deal.body_capped_entry_limit_price()
     attach_order_book(
@@ -1329,6 +1361,7 @@ def test_top_gainer_retest_uses_cap_safe_tick_for_low_priced_contract(monkeypatc
     deal.active_bot.name = "top_gainer_early_momentum"
     deal.active_bot.recovery_params = None
     deal.kucoin_symbol_data.tick_size = 0.00001
+    deal.tick_size = 0.00001
     provisional_limit_price = deal.body_capped_entry_limit_price()
     attach_order_book(
         deal,
@@ -1357,6 +1390,7 @@ def test_top_gainer_retest_rejects_when_minimum_ticks_cannot_fit_within_cap(
     deal.active_bot.name = "top_gainer_early_momentum"
     deal.active_bot.recovery_params = None
     deal.kucoin_symbol_data.tick_size = 2.0
+    deal.tick_size = 2.0
     provisional_limit_price = deal.body_capped_entry_limit_price()
     saved: list[BotModel] = []
     deal.controller = types.SimpleNamespace(save=lambda bot: saved.append(bot))

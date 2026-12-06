@@ -76,6 +76,7 @@ def _make_fheusdtm_lifecycle(*, closed_close: float) -> Lifecycle:
     execution.kucoin_symbol_data = types.SimpleNamespace(
         tick_size=0.00001, multiplier=1
     )
+    execution.tick_size = 0.00001
     execution.symbol_info = types.SimpleNamespace(
         futures_leverage=2,
         qty_precision=0,
