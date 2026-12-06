@@ -24,7 +24,7 @@ from api.deals.conditional_entry import ConditionalEntry
 from api.tools.utils import submission_guard
 from api.exchange_apis.kucoin.futures.balance import KucoinFuturesBalance
 from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
-from api.tools.price_grid import protective_stop_price
+from api.tools.price_grid import protective_stop_price, take_profit_price
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
     TOP_GAINER_EARLY_MOMENTUM_PENDING_ENTRY_CANDLES,
@@ -409,6 +409,19 @@ class KucoinPositionDeal(EntryPricing):
                 direction,
                 self.tick_size,
             )
+
+        # A fixed target applies only when trailing is off; 0 otherwise, or
+        # when take_profit is off, so it is neither shown nor triggered.
+        self.active_bot.deal.take_profit_price = (
+            0.0
+            if self.active_bot.trailing
+            else take_profit_price(
+                self.active_bot.deal.opening_price,
+                self.active_bot.take_profit,
+                direction,
+                self.tick_size,
+            )
+        )
 
         if (
             self.active_bot.trailing

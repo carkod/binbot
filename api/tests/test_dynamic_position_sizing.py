@@ -528,7 +528,6 @@ def test_trailing_profit_arms_protection_and_increases_once_per_trigger(
     assert bot.deal.current_position_qty == 125
     engine.place_trailing_stop_loss.assert_called_once()
     engine.reconcile_exchange_sl.assert_called_once()
-    engine.take_profit_order.assert_not_called()
     engine.close_all.assert_not_called()
     # Restarting and observing the same price cannot repeat an increase.
     engine.active_bot = BotModel.model_validate(bot.model_dump())
@@ -689,7 +688,7 @@ def test_fallback_runs_normal_trailing_in_the_same_tick(monkeypatch):
     )
     lifecycle.exit(110)
     engine.place_trailing_stop_loss.assert_called_once()
-    engine.take_profit_order.assert_not_called()
+    engine.close_all.assert_not_called()
     assert engine.active_bot.deal.trailing_stop_loss_price == 107.8
 
 

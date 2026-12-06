@@ -8,6 +8,7 @@ from pybinbot import (
     BinbotErrors,
     BotModel,
     Candles,
+    EntryMode,
     KucoinFutures,
     Position,
     Status,
@@ -22,6 +23,7 @@ from api.databases.tables.signals_table import SignalsTable
 from api.databases.utils import get_db_session
 from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
 from api.exchange_apis.kucoin.futures.order_execution import OrderExecution
+from api.tools.price_grid import floor_decimal, to_decimal
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
     TOP_GAINER_FAILURE_REVERSAL_ALGO,
@@ -29,6 +31,8 @@ from api.tools.constants import (
 
 
 ENTRY_ATR_WINDOW = 14
+# Precision of a stop_loss percent re-anchored to a planned invalidation.
+STOP_LOSS_PCT_PLACES = 10
 
 
 def closed_candle_atr(completed_candles: list) -> float | None:
@@ -348,6 +352,70 @@ class EntryPricing(OrderExecution):
         )
         return True
 
+    def planned_invalidation_price(self) -> float | None:
+        """
+        Invalidation level of an immediate entry planned at an explicit price.
+
+        The planner sends `entry_price` and a `stop_loss` percent measured from
+        it, so together they name the price at which the trade idea is wrong.
+        Conditional entries keep their stop as a percent of the fill.
+        """
+        if (
+            self.active_bot.entry_mode != EntryMode.immediate
+            or not self.active_bot.entry_price
+            or self.active_bot.stop_loss <= 0
+        ):
+            return None
+        return float(
+            to_decimal(self.active_bot.entry_price)
+            * (
+                1
+                - self._direction_multiplier()
+                * to_decimal(self.active_bot.stop_loss)
+                / 100
+            )
+        )
+
+    def anchor_stop_loss_to_planned_invalidation(self, fill_price: float) -> None:
+        """
+        Re-express `stop_loss` as a percent of the real fill so the stop stays
+        at the planned invalidation price, not at a level that moved with the fill.
+
+        Call once, on the first entry fill: afterwards `stop_loss` is relative to
+        `deal.opening_price`, like every other bot.
+        """
+        invalidation_price = self.planned_invalidation_price()
+        if invalidation_price is None or fill_price <= 0:
+            return
+
+        # Floor in Decimal: protective_stop_price() then rounds away from the
+        # market onto the tick grid, landing on the invalidation rather than a
+        # tick beyond it through float error.
+        fill = to_decimal(fill_price)
+        stop_loss_pct = float(
+            floor_decimal(
+                (fill - to_decimal(invalidation_price))
+                * self._direction_multiplier()
+                / fill
+                * 100,
+                STOP_LOSS_PCT_PLACES,
+            )
+        )
+        if stop_loss_pct <= 0:
+            self.active_bot.add_log(
+                f"Entry filled at {fill_price:.8g}, beyond the planned invalidation "
+                f"{invalidation_price:.8g}; keeping stop_loss "
+                f"{self.active_bot.stop_loss:.2f}% from the fill."
+            )
+            return
+
+        self.active_bot.add_log(
+            f"Stop loss re-anchored to planned invalidation {invalidation_price:.8g}: "
+            f"planned_entry={self.active_bot.entry_price:.8g}, fill={fill_price:.8g}, "
+            f"stop_loss {self.active_bot.stop_loss:.2f}% -> {stop_loss_pct:.4f}%."
+        )
+        self.active_bot.stop_loss = stop_loss_pct
+
     def body_capped_entry_limit_price(self) -> float:
         interval = BinanceKlineIntervals(
             self.active_bot.candlestick_interval
@@ -443,8 +511,13 @@ class EntryPricing(OrderExecution):
             return entry_limit_price
 
         is_failure_reversal = self.active_bot.name == TOP_GAINER_FAILURE_REVERSAL_ALGO
+        planned_entry_price = self.active_bot.entry_price
         if is_failure_reversal:
             anchor_price = current_close
+        elif planned_entry_price:
+            # The planner (e.g. binquant's agent) decided this price from an
+            # older snapshot; the fresh book below re-validates it.
+            anchor_price = planned_entry_price
         elif self.active_bot.position == Position.short:
             anchor_price = min(current_open, previous_close)
         else:
@@ -472,15 +545,14 @@ class EntryPricing(OrderExecution):
                 anchor_price * (1 + direction * allowance_pct / 100),
                 self.tick_size,
             )
-        entry_label = (
-            "Top-gainer failure-reversal prompt entry"
-            if is_failure_reversal
-            else (
-                "Recovery body-capped entry"
-                if self.active_bot.recovery_params is not None
-                else "Body-capped entry"
-            )
-        )
+        if is_failure_reversal:
+            entry_label = "Top-gainer failure-reversal prompt entry"
+        elif planned_entry_price:
+            entry_label = "Planned-price entry"
+        elif self.active_bot.recovery_params is not None:
+            entry_label = "Recovery body-capped entry"
+        else:
+            entry_label = "Body-capped entry"
         self.active_bot.add_log(
             f"{entry_label}: "
             f"anchor={anchor_price}, allowance={allowance_pct:.2f}% "
@@ -610,6 +682,20 @@ class EntryPricing(OrderExecution):
             self._entry_reference_price * (1 + self._entry_allowance_pct / 100),
             self.tick_size,
         )
+
+        invalidation_price = self.planned_invalidation_price()
+        if invalidation_price is not None:
+            # The side a stop closes against: a long exits at the bid.
+            exit_side, exit_price = (
+                ("ask", best_ask)
+                if self.active_bot.position == Position.short
+                else ("bid", best_bid)
+            )
+            if (exit_price - invalidation_price) * self._direction_multiplier() <= 0:
+                self.reject_entry_for_liquidity(
+                    f"Entry rejected: fresh {exit_side} {exit_price:.8g} has already "
+                    f"crossed the planned invalidation {invalidation_price:.8g}."
+                )
 
         if self.active_bot.name == TOP_GAINER_FAILURE_REVERSAL_ALGO:
             if self.active_bot.position != Position.short:
