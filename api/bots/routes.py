@@ -6,9 +6,11 @@ from time import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import ValidationError
 from sqlmodel import Session
 from pybinbot import (
     BotBase,
+    BotUpdate,
     Status,
     BinbotErrors,
     BinanceErrors,
@@ -298,14 +300,21 @@ def create_bot(
 @bot_blueprint.put("/bot/{bot_id}", response_model=BotResponse, tags=["bots"])
 def edit_bot(
     bot_id: str,
-    bot_item: BotBase,
+    bot_item: BotUpdate,
     session: Session = Depends(get_session),
     _: UserTokenData = Depends(get_current_user),
 ):
+    """Change the fields in the body and keep every other field as saved.
+
+    The terminal sends a whole bot, so it still replaces everything it sends; a
+    caller that sends only some fields no longer resets the rest to defaults.
+    """
     crud = BotTableCrud(session)
     bot_row = crud.get_one(bot_id=bot_id)
+    sent = set(bot_item.model_fields_set)
     if (
-        bot_item.recovery_params is not None
+        "recovery_params" in sent
+        and bot_item.recovery_params is not None
         and bot_row.deal.position_size_order is not None
     ):
         raise HTTPException(
@@ -315,22 +324,29 @@ def edit_bot(
     entry_fields = {"entry_mode", "entry_price", "entry_expires_at"}
     if bot_row.deal.entry_client_oid is not None or bot_row.orders:
         if any(
-            field in bot_item.model_fields_set
-            and getattr(bot_item, field) != getattr(bot_row, field)
+            field in sent and getattr(bot_item, field) != getattr(bot_row, field)
             for field in entry_fields
         ):
             raise HTTPException(
                 status_code=422,
                 detail="Entry settings cannot change after order submission",
             )
-    excluded_fields = {"recovery_params"} | (entry_fields - bot_item.model_fields_set)
-    if "futures_leverage" not in bot_item.model_fields_set:
-        excluded_fields.add("futures_leverage")
-    bot_row.sqlmodel_update(bot_item.model_dump(exclude=excluded_fields))
+    # Validate the bot as it will be saved, so rules that span fields (dynamic
+    # sizing, conditional entry) still apply to a partial edit.
+    saved = BotModel.dump_from_table(bot_row).model_dump()
+    try:
+        merged = BotBase.model_validate({**saved, **bot_item.model_dump(include=sent)})
+    except ValidationError as error:
+        raise HTTPException(
+            status_code=422, detail=json.loads(error.json(include_url=False))
+        ) from None
+    bot_row.sqlmodel_update(
+        {field: getattr(merged, field) for field in sent - {"recovery_params"}}
+    )
     updated_row = crud.save(
         bot_row,
-        recovery_params_submitted="recovery_params" in bot_item.model_fields_set,
-        recovery_params=bot_item.recovery_params,
+        recovery_params_submitted="recovery_params" in sent,
+        recovery_params=merged.recovery_params,
     )
     bot_model = BotModel.dump_from_table(updated_row)
     return BotResponse(message="Successfully edited bot.", data=bot_model)

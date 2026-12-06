@@ -735,3 +735,161 @@ def test_recovery_cannot_be_enabled_with_an_unsettled_sizing_order(
     )
     assert edited.status_code == 422
     assert "unsettled" in edited.json()["detail"]
+
+
+@fixture()
+def saved_futures_bot(client: TestClient, create_test_tables):
+    """A futures bot with settings that differ from every BotBase default."""
+    pair = f"PARTIAL{uuid4().hex[:6].upper()}USDTM"
+    with Session(create_test_tables) as session:
+        session.add(SymbolTable(id=pair, futures_leverage=3))
+        session.commit()
+    created = client.post(
+        "/bot",
+        json={
+            "pair": pair,
+            "fiat": "USDT",
+            "market_type": "FUTURES",
+            "name": "agent",
+            "position": "short",
+            "stop_loss": 3,
+            "take_profit": 5,
+            "trailing": True,
+            "trailing_profit": 4,
+            "trailing_deviation": 2,
+            "fiat_order_size": 25,
+            "futures_leverage": 2,
+        },
+    )
+    assert created.status_code == 200
+    return created.json()["data"]
+
+
+def test_a_partial_edit_changes_only_the_fields_sent(
+    client: TestClient, saved_futures_bot
+):
+    """The old body validated as a whole BotBase and reset what it omitted."""
+    bot_id = saved_futures_bot["id"]
+
+    response = client.put(f"/bot/{bot_id}", json={"stop_loss": 2.5})
+
+    assert response.status_code == 200
+    after = client.get(f"/bot/{bot_id}").json()["data"]
+    assert after["stop_loss"] == 2.5
+    for field in (
+        "name",
+        "market_type",
+        "position",
+        "fiat",
+        "status",
+        "take_profit",
+        "trailing",
+        "trailing_profit",
+        "trailing_deviation",
+        "fiat_order_size",
+        "futures_leverage",
+    ):
+        assert after[field] == saved_futures_bot[field], field
+
+
+def test_a_partial_edit_can_change_several_fields_and_switch_trailing_off(
+    client: TestClient, saved_futures_bot
+):
+    bot_id = saved_futures_bot["id"]
+
+    response = client.put(
+        f"/bot/{bot_id}", json={"trailing": False, "take_profit": 6.5}
+    )
+
+    assert response.status_code == 200
+    after = client.get(f"/bot/{bot_id}").json()["data"]
+    assert after["trailing"] is False and after["take_profit"] == 6.5
+    assert after["stop_loss"] == 3 and after["name"] == "agent"
+    assert after["trailing_profit"] == 4
+
+
+def test_an_empty_edit_changes_nothing(client: TestClient, saved_futures_bot):
+    bot_id = saved_futures_bot["id"]
+
+    response = client.put(f"/bot/{bot_id}", json={})
+
+    assert response.status_code == 200
+    after = client.get(f"/bot/{bot_id}").json()["data"]
+    for field in ("name", "stop_loss", "trailing", "market_type", "position", "status"):
+        assert after[field] == saved_futures_bot[field], field
+
+
+def test_a_whole_bot_body_from_the_terminal_still_replaces_everything_it_sends(
+    client: TestClient, saved_futures_bot
+):
+    bot_id = saved_futures_bot["id"]
+    body = {
+        **saved_futures_bot,
+        "stop_loss": 1.5,
+        "trailing_profit": 3,
+        "name": "terminal",
+    }
+
+    response = client.put(f"/bot/{bot_id}", json=body)
+
+    assert response.status_code == 200
+    after = client.get(f"/bot/{bot_id}").json()["data"]
+    assert after["stop_loss"] == 1.5 and after["trailing_profit"] == 3
+    assert after["name"] == "terminal"
+
+
+@mark.parametrize(
+    "fields",
+    [{"stop_loss": 500}, {"futures_leverage": 9}, {"position": "sideways"}],
+)
+def test_a_partial_edit_with_an_invalid_value_is_rejected_and_changes_nothing(
+    client: TestClient, saved_futures_bot, fields
+):
+    bot_id = saved_futures_bot["id"]
+
+    response = client.put(f"/bot/{bot_id}", json=fields)
+
+    assert response.status_code == 422
+    after = client.get(f"/bot/{bot_id}").json()["data"]
+    assert after["stop_loss"] == 3 and after["position"] == "short"
+
+
+def test_rules_that_span_fields_still_apply_to_a_partial_edit(
+    client: TestClient, saved_futures_bot
+):
+    """Dynamic sizing needs 0 < stop_loss < 100; sending only stop_loss must fail."""
+    bot_id = saved_futures_bot["id"]
+    enabled = client.put(
+        f"/bot/{bot_id}", json={"dynamic_position_sizing": True, "stop_loss": 3}
+    )
+    assert enabled.status_code == 200
+
+    response = client.put(f"/bot/{bot_id}", json={"stop_loss": 0})
+
+    assert response.status_code == 422
+    assert "Dynamic sizing requires" in str(response.json()["detail"])
+    assert client.get(f"/bot/{bot_id}").json()["data"]["stop_loss"] == 3
+
+
+def test_a_partial_edit_that_makes_the_bot_inconsistent_is_rejected(
+    client: TestClient, saved_futures_bot
+):
+    bot_id = saved_futures_bot["id"]
+
+    # A conditional limit entry needs a positive entry price.
+    response = client.put(f"/bot/{bot_id}", json={"entry_mode": "conditional_limit"})
+
+    assert response.status_code == 422
+    assert "entry_price" in str(response.json()["detail"])
+
+
+def test_a_partial_edit_can_clear_a_field_that_may_be_empty(
+    client: TestClient, saved_futures_bot
+):
+    bot_id = saved_futures_bot["id"]
+    assert client.put(f"/bot/{bot_id}", json={"signal_id": 7}).status_code == 200
+
+    response = client.put(f"/bot/{bot_id}", json={"signal_id": None})
+
+    assert response.status_code == 200
+    assert client.get(f"/bot/{bot_id}").json()["data"]["signal_id"] is None
