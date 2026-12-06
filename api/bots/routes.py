@@ -27,7 +27,7 @@ from pybinbot import (
     BotModel,
     ErrorsRequestBody,
 )
-from api.databases.crud.bot_crud import BotTableCrud
+from api.databases.crud.bot_crud import BotEditRejected, BotTableCrud
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.crud.grid_ladder_crud import GridLadderCrud
 from api.databases.utils import get_session
@@ -310,44 +310,15 @@ def edit_bot(
     caller that sends only some fields no longer resets the rest to defaults.
     """
     crud = BotTableCrud(session)
-    bot_row = crud.get_one(bot_id=bot_id)
-    sent = set(bot_item.model_fields_set)
-    if (
-        "recovery_params" in sent
-        and bot_item.recovery_params is not None
-        and bot_row.deal.position_size_order is not None
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="Recovery cannot be enabled while a position sizing order is unsettled",
-        )
-    entry_fields = {"entry_mode", "entry_price", "entry_expires_at"}
-    if bot_row.deal.entry_client_oid is not None or bot_row.orders:
-        if any(
-            field in sent and getattr(bot_item, field) != getattr(bot_row, field)
-            for field in entry_fields
-        ):
-            raise HTTPException(
-                status_code=422,
-                detail="Entry settings cannot change after order submission",
-            )
-    # Validate the bot as it will be saved, so rules that span fields (dynamic
-    # sizing, conditional entry) still apply to a partial edit.
-    saved = BotModel.dump_from_table(bot_row).model_dump()
     try:
-        merged = BotBase.model_validate({**saved, **bot_item.model_dump(include=sent)})
+        updated_row = crud.update_configuration(bot_id, bot_item)
     except ValidationError as error:
+        # A rule that spans fields, checked on the bot as it would be saved.
         raise HTTPException(
             status_code=422, detail=json.loads(error.json(include_url=False))
         ) from None
-    bot_row.sqlmodel_update(
-        {field: getattr(merged, field) for field in sent - {"recovery_params"}}
-    )
-    updated_row = crud.save(
-        bot_row,
-        recovery_params_submitted="recovery_params" in sent,
-        recovery_params=merged.recovery_params,
-    )
+    except BotEditRejected as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
     bot_model = BotModel.dump_from_table(updated_row)
     return BotResponse(message="Successfully edited bot.", data=bot_model)
 

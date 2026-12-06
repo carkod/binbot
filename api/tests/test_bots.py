@@ -2,7 +2,15 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from pytest import fixture, mark, raises
-from pybinbot import ExchangeId, GridLadderStatus, MarketType, QuoteAssets, Status
+from pybinbot import (
+    BinbotErrors,
+    BotModel,
+    ExchangeId,
+    GridLadderStatus,
+    MarketType,
+    QuoteAssets,
+    Status,
+)
 from sqlmodel import Session, select
 from sqlalchemy.exc import IntegrityError
 from tests.fixtures.mock_bot_table import (
@@ -893,3 +901,97 @@ def test_a_partial_edit_can_clear_a_field_that_may_be_empty(
 
     assert response.status_code == 200
     assert client.get(f"/bot/{bot_id}").json()["data"]["signal_id"] is None
+
+
+# What streaming persists before it submits a scale-in order to the exchange.
+SIZING_INTENT = {
+    "client_oid": "pending-sizing-1",
+    "submission_phase": "submitting",
+    "not_found_count": 0,
+    "not_found_since_ms": 0,
+    "reducing": False,
+    "quantity_before": 24.0,
+    "entry_price_before": 100.0,
+    "requested_qty": 6.0,
+    "signal_price": 100.5,
+}
+
+
+@mark.parametrize("body", ["partial", "whole"])
+def test_an_edit_does_not_overwrite_a_deal_change_committed_while_it_runs(
+    client: TestClient, create_test_tables, saved_futures_bot, monkeypatch, body
+):
+    """Streaming records a sizing order's client id after the edit read the bot.
+
+    The edit used to copy the whole deal from its earlier read and erase it.
+    """
+    bot_id = saved_futures_bot["id"]
+    original = BotModel.dump_from_table.__func__  # type: ignore[attr-defined]
+    fired: list[int] = []
+
+    def streaming_commits_first(cls, row):
+        if not fired:
+            fired.append(1)
+            with Session(create_test_tables) as session:
+                stored = session.get(BotTable, UUID(bot_id))
+                assert stored is not None
+                stored.deal.position_size_order = SIZING_INTENT
+                session.add(stored)
+                session.commit()
+        return original(cls, row)
+
+    monkeypatch.setattr(
+        BotModel, "dump_from_table", classmethod(streaming_commits_first)
+    )
+    payload = (
+        {"stop_loss": 2.5}
+        if body == "partial"
+        else {**saved_futures_bot, "stop_loss": 2.5}
+    )
+
+    response = client.put(f"/bot/{bot_id}", json=payload)
+
+    assert response.status_code == 200 and fired
+    with Session(create_test_tables) as session:
+        stored = session.get(BotTable, UUID(bot_id))
+        assert stored is not None
+        assert stored.stop_loss == 2.5
+        assert stored.deal.position_size_order == SIZING_INTENT
+
+
+def test_an_edit_never_rewrites_the_deal_or_the_orders(
+    client: TestClient, create_test_tables, saved_futures_bot
+):
+    bot_id = saved_futures_bot["id"]
+    with Session(create_test_tables) as session:
+        stored = session.get(BotTable, UUID(bot_id))
+        assert stored is not None
+        stored.deal.opening_price = 101.5
+        stored.deal.entry_client_oid = None
+        session.add(stored)
+        session.commit()
+
+    assert client.put(f"/bot/{bot_id}", json={"stop_loss": 1.5}).status_code == 200
+
+    with Session(create_test_tables) as session:
+        stored = session.get(BotTable, UUID(bot_id))
+        assert stored is not None
+        assert stored.deal.opening_price == 101.5 and stored.stop_loss == 1.5
+
+
+def test_editing_a_missing_or_closed_bot_is_not_found(
+    client: TestClient, create_test_tables, saved_futures_bot
+):
+    """The same error `get_one` raised before, which excludes closed bots."""
+    with raises(BinbotErrors, match="Bot not found"):
+        client.put(f"/bot/{uuid4()}", json={"stop_loss": 2})
+    bot_id = saved_futures_bot["id"]
+    with Session(create_test_tables) as session:
+        stored = session.get(BotTable, UUID(bot_id))
+        assert stored is not None
+        stored.status = Status.closed
+        session.add(stored)
+        session.commit()
+
+    with raises(BinbotErrors, match="Bot not found"):
+        client.put(f"/bot/{bot_id}", json={"stop_loss": 2})

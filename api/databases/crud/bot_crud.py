@@ -7,6 +7,7 @@ from pybinbot import (
     BinbotErrors,
     BotBase,
     BotModel,
+    BotUpdate,
     MarketType,
     OrderModel,
     Position,
@@ -32,6 +33,10 @@ BOT_DEAL_REL = cast(QueryableAttribute[Any], BotTable.deal)
 BOT_ORDERS_REL = cast(QueryableAttribute[Any], BotTable.orders)
 BOT_RECOVERY_REL = cast(QueryableAttribute[Any], BotTable.recovery_params)
 ACTIVE_BOT_STATUSES = (Status.active, Status.pending)
+
+
+class BotEditRejected(ValueError):
+    """A configuration edit the bot's current state does not allow."""
 
 
 class BotTableCrud:
@@ -323,24 +328,7 @@ class BotTableCrud:
                     setattr(bot_row, field_name, getattr(data_table, field_name))
 
             if recovery_params_submitted:
-                if recovery_params is None:
-                    recovery_row = bot_row.recovery_params
-                    bot_row.recovery_params = None
-                    bot_row.recovery_mode_id = None
-                    if recovery_row is not None:
-                        s.delete(recovery_row)
-                elif bot_row.recovery_params is None:
-                    bot_row.recovery_params = RecoveryBotTable(
-                        **recovery_params.model_dump()
-                    )
-                else:
-                    for field_name in RecoveryParams.model_fields:
-                        setattr(
-                            bot_row.recovery_params,
-                            field_name,
-                            getattr(recovery_params, field_name),
-                        )
-                    bot_row.recovery_params.updated_at = timestamp()
+                self._apply_recovery_params(s, bot_row, recovery_params)
 
             # Update deal fields (preserve existing deal.id)
             for field_name in DealTable.model_fields.keys():
@@ -372,6 +360,83 @@ class BotTableCrud:
             s.refresh(bot_row)
             detach_bot_graph(s, bot_row)
 
+            return bot_row
+
+    @staticmethod
+    def _apply_recovery_params(
+        s: Session, bot_row: BotTable, recovery_params: RecoveryParams | None
+    ) -> None:
+        if recovery_params is None:
+            recovery_row = bot_row.recovery_params
+            bot_row.recovery_params = None
+            bot_row.recovery_mode_id = None
+            if recovery_row is not None:
+                s.delete(recovery_row)
+        elif bot_row.recovery_params is None:
+            bot_row.recovery_params = RecoveryBotTable(**recovery_params.model_dump())
+        else:
+            for field_name in RecoveryParams.model_fields:
+                setattr(
+                    bot_row.recovery_params,
+                    field_name,
+                    getattr(recovery_params, field_name),
+                )
+            bot_row.recovery_params.updated_at = timestamp()
+
+    def update_configuration(self, bot_id: str, update: BotUpdate) -> BotTable:
+        """Write only the submitted configuration fields of a bot.
+
+        `save` copies the whole bot, including its deal and orders, from a copy
+        loaded earlier; a deal change committed in between (streaming recording
+        a sizing order's client id) would be overwritten. This reads the bot and
+        writes the submitted columns in one transaction and never touches the
+        deal or orders, so a concurrent deal write survives. The rules that
+        span fields are checked on the merged bot, from this same read.
+        """
+        sent = set(update.model_fields_set)
+        with get_db_session(self._external_session) as s:
+            bot_row = s.exec(
+                select(BotTable)
+                .where(BotTable.id == UUID(bot_id))
+                .options(
+                    selectinload(BOT_DEAL_REL),
+                    selectinload(BOT_ORDERS_REL),
+                    selectinload(BOT_RECOVERY_REL),
+                )
+            ).first()
+            if bot_row is None or bot_row.status == Status.closed:
+                raise BinbotErrors("Bot not found")
+            if (
+                "recovery_params" in sent
+                and update.recovery_params is not None
+                and bot_row.deal.position_size_order is not None
+            ):
+                raise BotEditRejected(
+                    "Recovery cannot be enabled while a position sizing order is unsettled"
+                )
+            entry_fields = {"entry_mode", "entry_price", "entry_expires_at"}
+            if bot_row.deal.entry_client_oid is not None or bot_row.orders:
+                if any(
+                    field in sent and getattr(update, field) != getattr(bot_row, field)
+                    for field in entry_fields
+                ):
+                    raise BotEditRejected(
+                        "Entry settings cannot change after order submission"
+                    )
+            saved = BotModel.dump_from_table(bot_row).model_dump()
+            merged = BotBase.model_validate(
+                {**saved, **update.model_dump(include=sent)}
+            )
+            for field in sent - {"recovery_params"}:
+                setattr(bot_row, field, getattr(merged, field))
+            if "recovery_params" in sent:
+                self._apply_recovery_params(s, bot_row, merged.recovery_params)
+            s.add(bot_row)
+            s.flush()
+            if self._commit:
+                s.commit()
+            s.refresh(bot_row)
+            detach_bot_graph(s, bot_row)
             return bot_row
 
     def complete_with_recovery(self, source: BotModel, recovery: BotBase) -> BotTable:
