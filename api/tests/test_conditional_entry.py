@@ -46,6 +46,7 @@ def conditional_deal(monkeypatch):
     bot.status = Status.pending
     execution.fiat = "USDT"
     execution.kucoin_symbol_data.tick_size = 0.1
+    execution.tick_size = 0.1
     execution.controller = SimpleNamespace(
         save=Mock(), delete=Mock(), update_logs=Mock()
     )

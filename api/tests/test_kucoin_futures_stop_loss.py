@@ -56,6 +56,7 @@ def _make_deal(
     deal.price_precision = 2
     deal.kucoin_symbol = "BEATUSDTM"
     deal.kucoin_symbol_data = types.SimpleNamespace(tick_size=0.01, multiplier=1)
+    deal.tick_size = 0.01
     deal.symbol_info = types.SimpleNamespace(futures_leverage=1, qty_precision=0)
     deal.active_bot = BotModel(
         pair="BEATUSDT",
@@ -151,6 +152,7 @@ def test_place_stop_loss_for_margin_short_uses_price_above_entry():
     deal.price_precision = 4
     deal.kucoin_symbol = "BEATUSDTM"
     deal.kucoin_symbol_data = types.SimpleNamespace(tick_size=0.0001, multiplier=1)
+    deal.tick_size = 0.0001
     deal.symbol_info = types.SimpleNamespace(futures_leverage=1)
     deal.kucoin_futures_api = types.SimpleNamespace(
         place_futures_order=fake_place_futures_order
@@ -1075,6 +1077,7 @@ def test_top_gainer_short_low_price_stop_is_not_widened():
     deal.execution.active_bot.deal.opening_price = 0.04
     deal.execution.price_precision = 5
     deal.execution.kucoin_symbol_data.tick_size = 0.00001
+    deal.execution.tick_size = 0.00001
     deal.klines = None
 
     Lifecycle.exit(deal, 0.04)

@@ -13,12 +13,14 @@ from tests.fixtures.mock_bot_table import (
     make_mock_bot_active_model,
     make_mock_bot_superusdt_model,
 )
+from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.crud.grid_ladder_crud import GridLadderCrud
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
 from api.databases.tables.grid_ladder_table import GridLadderTable
 from api.databases.tables.recovery_bot_table import RecoveryBotTable
 from api.databases.tables.signals_table import SignalsTable
+from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
 from uuid import UUID, uuid4
 
@@ -443,6 +445,100 @@ def test_create_bot_rejects_active_grid_ladder_for_same_symbol_and_logs(
         ladder = GridLadderCrud(session).get(ladder_id)
         assert ladder is not None
         assert any("Rejected bot create" in log for log in ladder.logs)
+
+
+INACTIVE_REASON = "KuCoin scheduled delisting at 2026-12-07T07:00:00Z"
+
+
+def add_symbol(engine, pair: str, active: bool) -> None:
+    with Session(engine) as session:
+        session.add(
+            SymbolTable(
+                id=pair,
+                active=active,
+                blacklist_reason="" if active else INACTIVE_REASON,
+            )
+        )
+        exchange_id = AutotradeCrud(session).get_settings().exchange_id
+        session.add(SymbolExchangeTable(symbol_id=pair, exchange_id=exchange_id))
+        session.commit()
+
+
+def set_symbol_active(engine, pair: str, active: bool) -> None:
+    with Session(engine) as session:
+        symbol = session.get(SymbolTable, pair)
+        assert symbol is not None
+        symbol.active = active
+        symbol.blacklist_reason = "" if active else INACTIVE_REASON
+        session.add(symbol)
+        session.commit()
+
+
+def test_inactive_symbol_cannot_create_a_new_bot(
+    client: TestClient, create_test_tables
+):
+    pair = "DELISTEDUSDTM"
+    add_symbol(create_test_tables, pair, active=False)
+
+    response = client.post(
+        "/bot", json={"pair": pair, "fiat": "USDT", "market_type": "FUTURES"}
+    )
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "not an active symbol" in detail
+    assert INACTIVE_REASON in detail
+    with Session(create_test_tables) as session:
+        assert not session.exec(select(BotTable).where(BotTable.pair == pair)).all()
+
+
+@mark.parametrize("status", [Status.inactive, Status.completed, Status.error])
+def test_inactive_symbol_refuses_activation_that_opens_a_new_trade(
+    client: TestClient, create_test_tables, mock_deal_gateway, status
+):
+    pair = f"DELIST{status.value.upper()}USDTM"
+    add_symbol(create_test_tables, pair, active=True)
+    created = client.post(
+        "/bot", json={"pair": pair, "fiat": "USDC", "market_type": "FUTURES"}
+    )
+    bot_id = created.json()["data"]["id"]
+    with Session(create_test_tables) as session:
+        row = session.get(BotTable, UUID(bot_id))
+        assert row is not None
+        row.status = status
+        session.add(row)
+        session.commit()
+    set_symbol_active(create_test_tables, pair, active=False)
+
+    response = client.post(f"/bot/activate/{bot_id}")
+
+    assert response.json()["error"] == 1
+    assert "not an active symbol" in response.json()["message"]
+    mock_deal_gateway["open"].assert_not_called()
+
+
+@mark.parametrize("status", [Status.active, Status.pending])
+def test_inactive_symbol_still_lets_an_open_trade_be_managed(
+    client: TestClient, create_test_tables, mock_deal_gateway, status
+):
+    pair = f"OPEN{status.value.upper()}USDTM"
+    add_symbol(create_test_tables, pair, active=True)
+    created = client.post(
+        "/bot", json={"pair": pair, "fiat": "USDC", "market_type": "FUTURES"}
+    )
+    bot_id = created.json()["data"]["id"]
+    with Session(create_test_tables) as session:
+        row = session.get(BotTable, UUID(bot_id))
+        assert row is not None
+        row.status = status
+        session.add(row)
+        session.commit()
+    set_symbol_active(create_test_tables, pair, active=False)
+
+    response = client.post(f"/bot/activate/{bot_id}")
+
+    assert response.json()["error"] == 0
+    mock_deal_gateway["open"].assert_called_once()
 
 
 def test_edit_bot(client: TestClient):

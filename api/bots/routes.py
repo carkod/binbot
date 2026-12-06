@@ -32,12 +32,30 @@ from api.databases.utils import get_session
 from api.deals.gateway import DealGateway
 from api.deals.conditional_entry import ConditionalEntryClosed
 from api.databases.tables.bot_table import BotTable
+from api.databases.tables.symbol_table import SymbolTable
 from api.exchange_apis.kucoin.futures.entry_pricing import EntryLiquidityError
 from kucoin_universal_sdk.model.common import RestError
 from api.user.services.auth import get_current_user
 from uuid import UUID
 
 bot_blueprint = APIRouter()
+
+
+def inactive_symbol_message(session: Session, pair: str) -> str | None:
+    """
+    Explain why a symbol cannot take a new trade, or None if it can.
+
+    Re-ingestion deactivates delisted, scheduled-for-delisting, pre-market and
+    closed contracts. Positions already open on them keep running; only new
+    entries are refused.
+    """
+    symbol = session.get(SymbolTable, pair)
+    if symbol is None or symbol.active:
+        return None
+    reason = f": {symbol.blacklist_reason}" if symbol.blacklist_reason else ""
+    return f"{pair} is not an active symbol and cannot open a new trade{reason}"
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -251,6 +269,9 @@ def create_bot(
             status_code=422,
             detail="Conditional entry currently requires KuCoin futures",
         )
+    inactive_reason = inactive_symbol_message(session, bot_item.pair)
+    if inactive_reason:
+        raise HTTPException(status_code=400, detail=inactive_reason)
     crud = BotTableCrud(session)
     grid_ladder_crud = GridLadderCrud(session)
     active_ladder = grid_ladder_crud.get_active_for_symbol(bot_item.pair)
@@ -337,10 +358,18 @@ def activate_bot(
     bot_row = crud.get_one(bot_id=bot_id)
     bot_model = BotModel.dump_from_table(bot_row)
     deal_gateway = DealGateway(bot_model, db_table=BotTable)
+    # Activating an active or pending bot updates the trade it already has;
+    # any other status opens a new one, which an inactive symbol refuses.
+    inactive_reason = None
+    if bot_row.status not in (Status.active, Status.pending):
+        inactive_reason = inactive_symbol_message(session, bot_row.pair)
 
     def run(progress: Callable[[int, str], None] | None = None) -> BotResponse:
         if progress:
             progress(20, "Bot loaded; preparing activation")
+        if inactive_reason:
+            deal_gateway.update_logs(inactive_reason)
+            return BotResponse(message=inactive_reason, data=bot_model, error=1)
         try:
             activated_bot = deal_gateway.open_deal(progress=progress)
             message = "Successfully activated bot."

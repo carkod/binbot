@@ -41,6 +41,7 @@ def replacement(request):
     engine.kucoin_symbol = "APLDUSDTM"
     engine.price_precision = 2
     engine.kucoin_symbol_data = SimpleNamespace(tick_size=0.01, multiplier=1)
+    engine.tick_size = 0.01
     engine.symbol_info = SimpleNamespace(qty_precision=0)
     engine.active_bot.deal.opening_price = 100
     engine.active_bot.deal.opening_qty = 18

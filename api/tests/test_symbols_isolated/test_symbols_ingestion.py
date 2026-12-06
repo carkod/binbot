@@ -791,3 +791,155 @@ def test_a_mostly_not_open_listing_is_not_trusted(
     )
 
     assert all(_row(engine, s).active for s in symbols)
+
+
+def _spot_pair(
+    symbol: str, *, enable_trading: bool = True, st: bool = False, quote="USDT"
+):
+    base, _, _ = symbol.partition("-")
+    return SimpleNamespace(
+        symbol=symbol,
+        enable_trading=enable_trading,
+        st=st,
+        price_increment="0.001",
+        base_increment="0.01",
+        min_funds="0.1",
+        quote_min_size="0.1",
+        quote_currency=quote,
+        base_currency=base,
+        is_margin_enabled=False,
+    )
+
+
+def _spot_listing(pairs):
+    return SimpleNamespace(data=pairs)
+
+
+def _store_spot(engine, symbol, *, active=True, reason="", exchange=ExchangeId.KUCOIN):
+    with Session(engine) as session:
+        session.add(
+            SymbolTable(
+                id=symbol,
+                quote_asset="USDT",
+                base_asset=symbol.removesuffix("USDT"),
+                active=active,
+                blacklist_reason=reason,
+            )
+        )
+        session.add(SymbolExchangeTable(symbol_id=symbol, exchange_id=exchange))
+        session.commit()
+
+
+@pytest.fixture
+def spot_etl(create_symbol_test_tables):
+    """A USDT spot ingester over a database with no USDT spot pairs."""
+    with Session(create_symbol_test_tables) as session:
+        for row in session.exec(
+            select(SymbolTable).where(SymbolTable.id.endswith("USDT"))
+        ).all():
+            session.delete(row)
+        session.commit()
+    etl = SymbolDataEtl()
+    etl.fiat = "USDT"
+    return etl
+
+
+def test_spot_pairs_kucoin_no_longer_lists_are_deactivated_and_return_when_relisted(
+    create_symbol_test_tables, spot_etl
+):
+    engine = create_symbol_test_tables
+    _store_spot(engine, "GONEUSDT")
+    _store_spot(engine, "LIVEUSDT")
+
+    spot_etl.ingest_spot_data(_spot_listing([_spot_pair("LIVE-USDT")]))
+
+    assert _row(engine, "GONEUSDT").active is False
+    assert _row(engine, "GONEUSDT").blacklist_reason == "Delisted from KuCoin spot"
+    assert _row(engine, "LIVEUSDT").active is True
+
+    spot_etl.ingest_spot_data(
+        _spot_listing([_spot_pair("LIVE-USDT"), _spot_pair("GONE-USDT")])
+    )
+
+    assert _row(engine, "GONEUSDT").active is True
+    assert _row(engine, "GONEUSDT").blacklist_reason == ""
+
+
+def test_spot_pairs_with_trading_disabled_are_deactivated(
+    create_symbol_test_tables, spot_etl
+):
+    engine = create_symbol_test_tables
+    _store_spot(engine, "HALTUSDT")
+    _store_spot(engine, "LIVEUSDT")
+
+    spot_etl.ingest_spot_data(
+        _spot_listing(
+            [_spot_pair("HALT-USDT", enable_trading=False), _spot_pair("LIVE-USDT")]
+        )
+    )
+
+    assert _row(engine, "HALTUSDT").active is False
+    assert _row(engine, "HALTUSDT").blacklist_reason == "KuCoin spot trading disabled"
+    assert _row(engine, "LIVEUSDT").active is True
+
+
+def test_spot_pairs_at_risk_are_deactivated_and_reactivated_once_cleared(
+    create_symbol_test_tables, spot_etl
+):
+    """KuCoin's `st` flag blocks new trades, including on a pair seen first
+    while flagged, and lifting the flag lets the pair trade again."""
+    engine = create_symbol_test_tables
+    _store_spot(engine, "RISKUSDT")
+
+    spot_etl.ingest_spot_data(
+        _spot_listing(
+            [_spot_pair("RISK-USDT", st=True), _spot_pair("NEW-USDT", st=True)]
+        )
+    )
+
+    for symbol in ("RISKUSDT", "NEWUSDT"):
+        assert _row(engine, symbol).active is False
+        assert _row(engine, symbol).blacklist_reason == "At risk to be delisted soon"
+    assert _link(engine, "NEWUSDT").tick_size == 0.001
+
+    spot_etl.ingest_spot_data(
+        _spot_listing([_spot_pair("RISK-USDT"), _spot_pair("NEW-USDT")])
+    )
+
+    for symbol in ("RISKUSDT", "NEWUSDT"):
+        assert _row(engine, symbol).active is True
+        assert _row(engine, symbol).blacklist_reason == ""
+
+
+def test_spot_sync_leaves_manual_blacklists_and_pairs_kucoin_does_not_judge(
+    create_symbol_test_tables, spot_etl
+):
+    """Only the configured fiat's KuCoin pairs are compared with the listing."""
+    engine = create_symbol_test_tables
+    _store_spot(engine, "LIVEUSDT")
+    _store_spot(engine, "MANUALUSDT", active=False, reason="Manual blacklist")
+    _store_spot(engine, "QUIETUSDT", active=False)
+    _store_spot(engine, "LEGACYUSDT", exchange=ExchangeId.BINANCE)
+    _store_spot(engine, "LIVEBTC")
+
+    spot_etl.ingest_spot_data(_spot_listing([_spot_pair("LIVE-USDT")]))
+
+    assert _row(engine, "MANUALUSDT").blacklist_reason == "Manual blacklist"
+    assert _row(engine, "QUIETUSDT").active is False
+    assert _row(engine, "QUIETUSDT").blacklist_reason == ""
+    assert _row(engine, "LEGACYUSDT").active is True
+    assert _row(engine, "LIVEBTC").active is True
+
+
+@pytest.mark.parametrize("listing", [[], ["ONE-USDT"]])
+def test_an_empty_or_shrunken_spot_listing_deactivates_nothing(
+    create_symbol_test_tables, spot_etl, listing
+):
+    engine = create_symbol_test_tables
+    for symbol in ("ONEUSDT", "TWOUSDT", "THREEUSDT"):
+        _store_spot(engine, symbol)
+
+    spot_etl.ingest_spot_data(_spot_listing([_spot_pair(s) for s in listing]))
+
+    for symbol in ("ONEUSDT", "TWOUSDT", "THREEUSDT"):
+        assert _row(engine, symbol).active is True

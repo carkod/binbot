@@ -45,6 +45,7 @@ def execution(*, position=Position.long):
     engine.price_precision = 4
     engine.kucoin_symbol = "TESTUSDTM"
     engine.kucoin_symbol_data = SimpleNamespace(tick_size=0.0001, multiplier=1)
+    engine.tick_size = 0.0001
     engine.controller = Mock()
     engine.kucoin_futures_api = Mock()
     engine.matching_exchange_fill_timestamp = lambda order, **kwargs: kwargs.get(
@@ -462,6 +463,7 @@ def test_persisted_full_fill_respects_recovery_policy_after_worker_restart(
         assert engine.active_bot.deal.closing_price == 98
 
         engine.kucoin_symbol_data = SimpleNamespace(tick_size=0.0001, multiplier=1)
+        engine.tick_size = 0.0001
         lifecycle = Lifecycle(
             engine,
             cast(
@@ -617,6 +619,7 @@ def test_confirmed_native_close_creates_opposite_pending_bot_then_uses_normal_en
         ]
         engine.controller = crud
         engine.kucoin_symbol_data = SimpleNamespace(tick_size=0.0001, multiplier=1)
+        engine.tick_size = 0.0001
         lifecycle = Lifecycle(
             engine,
             cast(
