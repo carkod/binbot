@@ -18,6 +18,7 @@ from pybinbot import (
     BinbotErrors,
     BotModel,
     DealType,
+    EntryMode,
     OrderBase,
     OrderModel,
     OrderStatus,
@@ -28,8 +29,12 @@ from pybinbot import (
 )
 
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
-from api.exchange_apis.kucoin.futures.entry_pricing import normalize_entry_klines
+from api.exchange_apis.kucoin.futures.entry_pricing import (
+    EntryLiquidityError,
+    normalize_entry_klines,
+)
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.tools.price_grid import protective_stop_price
 from streaming.futures_position import FuturesPosition
 
 
@@ -1755,3 +1760,125 @@ def test_market_only_close_skips_ioc_and_market_closes_whole_live_position(short
     assert result.deal.current_position_qty == 0
     assert result.deal.closing_qty == 37
     assert result.orders[-1].deal_type == DealType.algorithmic_close
+
+
+def test_planned_entry_price_anchors_the_candle_band(monkeypatch):
+    """An explicit entry price replaces the candle anchor; ATR still sizes the band."""
+    deal = prepare_recovery_entry_deal(
+        monkeypatch,
+        position=Position.long,
+        previous_close=0.00616,
+        current_open=0.00619,
+        candle_range=0.000135,
+    )
+    deal.active_bot.recovery_params = None
+    deal.active_bot.entry_price = 0.00610
+
+    limit_price = deal.body_capped_entry_limit_price()
+
+    assert deal._entry_reference_price == 0.00610
+    assert limit_price == 0.00616
+    assert any("Planned-price entry" in log for log in deal.active_bot.logs)
+
+
+@pytest.mark.parametrize(
+    "position,bids,asks",
+    [
+        (Position.long, [[97.9, 100]], [[98.1, 100]]),
+        (Position.short, [[101.9, 100]], [[102.1, 100]]),
+    ],
+)
+def test_planned_entry_is_rejected_once_the_book_crosses_invalidation(
+    position, bids, asks
+):
+    """A 2% stop from a planned 100 entry invalidates at 98 (long) or 102 (short)."""
+    deal = make_sizing_deal(multiplier=1, stop_loss=2)
+    deal.active_bot.position = position
+    deal.active_bot.entry_price = 100
+    attach_order_book(deal, bids=bids, asks=asks)
+
+    with pytest.raises(EntryLiquidityError, match="crossed the planned invalidation"):
+        deal.prepare_entry_limit_price(100)
+    assert deal.active_bot.status == Status.error
+
+
+def test_planned_entry_is_submitted_while_the_book_is_above_invalidation():
+    deal = make_sizing_deal(multiplier=1, stop_loss=2)
+    deal.active_bot.position = Position.long
+    deal.active_bot.entry_price = 100
+    attach_order_book(deal, bids=[[98.1, 100]], asks=[[98.3, 100]])
+
+    assert deal.prepare_entry_limit_price(100) == 100
+    assert deal.active_bot.status != Status.error
+
+
+def make_planned_entry_position(entry_mode: EntryMode = EntryMode.immediate) -> Any:
+    position = cast(Any, FuturesPosition.__new__(FuturesPosition))
+    execution = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
+    execution.active_bot = BotModel(
+        pair="KATUSDTM",
+        name="agent",
+        status=Status.pending,
+        market_type="FUTURES",
+        position=Position.long,
+        entry_mode=entry_mode,
+        entry_price=100,
+        stop_loss=2,
+    )
+    execution.open_deal = lambda: execution.active_bot
+    execution.controller = Mock()
+    position.execution = execution
+    return position
+
+
+def filled_entry_order(price: float) -> OrderModel:
+    return OrderModel(
+        order_id="planned-entry",
+        order_type="limit",
+        pair="KATUSDTM",
+        timestamp=1,
+        order_side="buy",
+        qty=10,
+        price=price,
+        status=OrderStatus.FILLED,
+        time_in_force="GTC",
+        deal_type=DealType.base_order,
+    )
+
+
+@pytest.mark.parametrize("fill_price", [100.5, 99.5])
+def test_first_fill_keeps_the_stop_at_the_planned_invalidation(fill_price):
+    """Entry 100 with a 2% stop plans invalidation at 98, whatever the fill."""
+    position = make_planned_entry_position()
+
+    position._activate_filled_base_order(filled_entry_order(fill_price))
+
+    bot = position.execution.active_bot
+    assert bot.stop_loss == pytest.approx((fill_price - 98) / fill_price * 100)
+    assert protective_stop_price(fill_price, bot.stop_loss, 1, 0.01) == 98
+
+
+def test_stop_is_re_anchored_only_on_the_first_fill():
+    position = make_planned_entry_position()
+    position._activate_filled_base_order(filled_entry_order(100.5))
+    stop_loss = position.execution.active_bot.stop_loss
+
+    position._activate_filled_base_order(filled_entry_order(101))
+
+    assert position.execution.active_bot.stop_loss == stop_loss
+
+
+def test_fill_beyond_planned_invalidation_keeps_a_protective_stop():
+    position = make_planned_entry_position()
+
+    position._activate_filled_base_order(filled_entry_order(97.5))
+
+    assert position.execution.active_bot.stop_loss == 2
+
+
+def test_conditional_entry_stop_stays_relative_to_its_fill():
+    position = make_planned_entry_position(EntryMode.conditional_limit)
+
+    position._activate_filled_base_order(filled_entry_order(99.5))
+
+    assert position.execution.active_bot.stop_loss == 2

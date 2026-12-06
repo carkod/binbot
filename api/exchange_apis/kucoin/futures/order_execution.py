@@ -26,7 +26,6 @@ from pybinbot import (
     floor_price_to_tick,
     resolve_tick_size,
     round_numbers,
-    round_timestamp,
     stop_limit_price,
 )
 
@@ -1017,64 +1016,6 @@ class OrderExecution(KucoinBaseBalance):
     def last_trailing_stop_replace_ts_ms(self) -> int | None:
         _, ts, _ = self._bot_known_trailing_stop_loss()
         return ts
-
-    def take_profit_order(self) -> BotModel:
-        """
-        Futures take profit:
-        - Closes the current futures position with a reduce-only order
-          (SELL for longs, BUY for shorts).
-        """
-        deal_buy_price = self.active_bot.deal.opening_price
-        take_profit_pct = self.active_bot.take_profit / 100
-        take_profit_multiplier = (
-            1 - take_profit_pct
-            if self.active_bot.position == Position.short
-            else 1 + take_profit_pct
-        )
-        self.active_bot.deal.take_profit_price = take_profit_multiplier * deal_buy_price
-
-        position = self.kucoin_futures_api.get_futures_position(self.kucoin_symbol)
-        if not position or float(position.current_qty) == 0:
-            self.active_bot = self.backfill_position_from_fills()
-            return self.active_bot
-
-        qty = round_numbers(abs(float(position.current_qty)), 8)
-        side = (
-            AddOrderReq.SideEnum.BUY
-            if self.active_bot.position == Position.short
-            else AddOrderReq.SideEnum.SELL
-        )
-        self.controller.update_logs(
-            f"Dispatching futures {side.value} order for take profit...",
-            self.active_bot,
-        )
-        order_base = self.kucoin_futures_api.place_futures_order(
-            symbol=self.kucoin_symbol,
-            side=side,
-            size=qty,
-            order_type=OrderType.market,
-            reduce_only=True,
-            leverage=self.active_bot.futures_leverage,
-        )
-
-        order_base.deal_type = DealType.take_profit
-        # Convert OrderBase to OrderModel using model_dump/model_construct
-        order_data = OrderModel.model_construct(**order_base.model_dump())
-
-        self.active_bot.orders.append(order_data)
-        self.active_bot.deal.closing_price = float(order_data.price)
-        self.active_bot.deal.closing_qty = float(order_data.qty)
-        self.active_bot.deal.closing_timestamp = round_timestamp(order_data.timestamp)
-        self.active_bot.deal.current_position_qty = 0
-        self.active_bot.status = Status.completed
-
-        if order_data.status == OrderStatus.FILLED:
-            self._cleanup_native_protection_after_close()
-
-        self.active_bot.add_log("Completed futures take profit.")
-        self.controller.save(self.active_bot)
-
-        return self.active_bot
 
     def place_trailing_stop_loss(
         self, repurchase_multiplier: float = 1, *, position_qty: float | None = None

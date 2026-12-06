@@ -1463,6 +1463,7 @@ class TestPositionManager:
             bot_crud=types.SimpleNamespace(),
             cancel_current_sl=lambda: canceled.append("cancel_current_sl"),
             _actual_fill=lambda order: (1, 0.67318),
+            anchor_stop_loss_to_planned_invalidation=lambda fill_price: None,
             open_deal=open_deal,
         )
 

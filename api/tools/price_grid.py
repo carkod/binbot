@@ -46,6 +46,30 @@ def protective_stop_price(
     return float(ticks * tick)
 
 
+def take_profit_price(
+    anchor: float, distance_pct: float, direction: int, tick_size: float
+) -> float:
+    """The take-profit trigger `distance_pct` beyond `anchor`, on the tick grid.
+
+    A long (`direction` 1) takes profit above the anchor and rounds up; a short
+    (-1) below it and rounds down. Rounding moves away from the entry, so the
+    take profit never triggers short of the configured percentage.
+
+    Returns 0.0 when no take profit applies: a non-positive anchor, distance or
+    tick, or a short target at or below zero.
+    """
+    anchor_d, tick = to_decimal(anchor), to_decimal(tick_size)
+    distance = to_decimal(distance_pct)
+    if anchor_d <= 0 or distance <= 0 or tick <= 0:
+        return 0.0
+    target = anchor_d + anchor_d * distance / 100 * direction
+    if target <= 0:
+        return 0.0
+    rounding = ROUND_CEILING if direction > 0 else ROUND_FLOOR
+    ticks = (target / tick).to_integral_value(rounding=rounding)
+    return float(ticks * tick) if ticks > 0 else 0.0
+
+
 def ceil_decimal(value: Decimal, places: int) -> Decimal:
     return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_CEILING)
 

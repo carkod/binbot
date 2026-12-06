@@ -5,7 +5,7 @@ import pytest
 from pybinbot import BotModel, DealModel, Position, Status
 
 from api.exchange_apis.kucoin.deals.margin_deal import MarginDeal
-from api.tools.price_grid import protective_stop_price
+from api.tools.price_grid import protective_stop_price, take_profit_price
 from api.tests.test_kucoin_futures_stop_loss import _make_lifecycle
 from streaming.lifecycle import Lifecycle, calculate_trailing_stop_price
 
@@ -249,3 +249,55 @@ def test_recovery_trailing_percentages_respect_the_cap_and_gap():
 
     assert trailing_profit == lifecycle.RECOVERY_TRAILING_PROFIT_CAP_PCT == 6.0
     assert trailing_deviation == 5.65  # capped at profit minus the 0.35 gap
+
+
+@pytest.mark.parametrize(
+    "anchor,pct,direction,tick,expected",
+    [
+        # 0.14 * 1.05 is 0.14700000000000002 as a float; the exact target 0.147
+        # is already on the tick and must not move up to 0.1471.
+        (0.14, 5.0, 1, 0.0001, 0.147),
+        (0.14, 5.0, -1, 0.0001, 0.133),
+        # Off-grid targets round away from the entry: up for a long, down for
+        # a short, so the take profit never fires short of the percentage.
+        (1.2346, 2.0, 1, 0.0001, 1.2593),  # 1.259292 -> up
+        (1.2346, 2.0, -1, 0.0001, 1.2099),  # 1.209908 -> down
+        (100.03, 1.5, 1, 0.05, 101.55),  # 101.53045 -> next 0.05 tick
+        (100.03, 1.5, -1, 0.05, 98.5),  # 98.52955 -> previous 0.05 tick
+    ],
+)
+def test_take_profit_target_rounds_away_from_the_entry_onto_the_tick(
+    anchor, pct, direction, tick, expected
+):
+    assert take_profit_price(anchor, pct, direction, tick) == expected
+
+
+@pytest.mark.parametrize(
+    "anchor,pct,direction",
+    [(100.0, 0, 1), (0.0, 2.0, 1), (100.0, 100.0, -1), (100.0, 150.0, -1)],
+)
+def test_take_profit_without_a_valid_target_is_disabled(anchor, pct, direction):
+    assert take_profit_price(anchor, pct, direction, 0.01) == 0.0
+
+
+@pytest.mark.parametrize(
+    "position,expected", [(Position.long, 102.4), (Position.short, 97.6)]
+)
+def test_opening_a_deal_stores_its_take_profit_target(position, expected):
+    """The terminal shows deal.take_profit_price; it used to stay 0."""
+    execution = _make_lifecycle(position=position).execution
+    execution.active_bot.take_profit = 2.4
+
+    execution.recompute_derived_prices()
+
+    assert execution.active_bot.deal.take_profit_price == expected
+
+
+def test_trailing_mode_stores_no_fixed_take_profit_target():
+    execution = _make_lifecycle(position=Position.long).execution
+    execution.active_bot.take_profit = 2.4
+    execution.active_bot.trailing = True
+
+    execution.recompute_derived_prices()
+
+    assert execution.active_bot.deal.take_profit_price == 0

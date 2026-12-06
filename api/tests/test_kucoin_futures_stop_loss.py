@@ -1,4 +1,5 @@
 import types
+from unittest.mock import Mock
 from time import time
 from typing import Any, cast
 from uuid import uuid4
@@ -110,24 +111,77 @@ def _make_lifecycle(*, interval_ms: int = 15 * 60 * 1000, **kwargs) -> Lifecycle
     )
 
 
-def test_fixed_take_profit_closes_futures_short_at_target() -> None:
-    deal = _make_lifecycle(position=Position.short)
+@pytest.mark.parametrize(
+    "position,price,target,closes",
+    [
+        (Position.short, 97.5, 97.6, True),
+        (Position.short, 97.7, 97.6, False),
+        (Position.long, 102.4, 102.4, True),
+        (Position.long, 102.39, 102.4, False),
+    ],
+)
+def test_take_profit_closes_the_whole_position_once_price_reaches_target(
+    position, price, target, closes
+) -> None:
+    """Production never stored deal.take_profit_price, so the target is derived
+    from take_profit and the entry, and the close goes through close_all."""
+    deal = _make_lifecycle(position=position)
     deal.klines = []
     deal.btc_klines = []
     deal.execution.active_bot.take_profit = 2.4
-    deal.execution.active_bot.deal.stop_loss_price = 102.0
-    deal.execution.active_bot.deal.take_profit_price = 97.6
-    exit_calls: list[str] = []
+    deal.execution.active_bot.deal.stop_loss_price = (
+        102.0 if position == Position.short else 98.0
+    )
+    assert deal.execution.active_bot.deal.take_profit_price == 0
+    close_all = Mock(return_value=deal.execution.active_bot)
+    cast(Any, deal.execution).close_all = close_all
 
-    def take_profit_order() -> BotModel:
-        exit_calls.append("take_profit")
-        return deal.execution.active_bot
+    Lifecycle.exit(deal, close_price=price)
 
-    cast(Any, deal.execution).take_profit_order = take_profit_order
+    assert deal.execution.active_bot.deal.take_profit_price == target
+    if closes:
+        close_all.assert_called_once_with(deal_type=DealType.take_profit)
+    else:
+        close_all.assert_not_called()
 
-    Lifecycle.exit(deal, close_price=97.5)
 
-    assert exit_calls == ["take_profit"]
+@pytest.mark.parametrize("position", [Position.long, Position.short])
+def test_trailing_mode_ignores_a_retained_fixed_take_profit(position) -> None:
+    """The terminal keeps the fixed 2.3% when trailing is switched on; the bot
+    must keep trailing to 3% instead of closing at 2.3%."""
+    deal = _make_lifecycle(position=position)
+    deal.klines = []
+    deal.btc_klines = []
+    bot = deal.execution.active_bot
+    bot.dynamic_position_sizing = False
+    bot.trailing = True
+    bot.trailing_profit = 3.0
+    bot.trailing_deviation = 1.0
+    bot.take_profit = 2.3
+    bot.deal.stop_loss_price = 98.0 if position == Position.long else 102.0
+    close_all = Mock(return_value=bot)
+    cast(Any, deal.execution).close_all = close_all
+
+    # Beyond the 2.3% fixed target, short of the 3% trailing trigger.
+    Lifecycle.exit(deal, close_price=102.5 if position == Position.long else 97.5)
+
+    close_all.assert_not_called()
+    assert bot.deal.take_profit_price == 0
+
+
+def test_disabled_take_profit_never_closes() -> None:
+    deal = _make_lifecycle(position=Position.long)
+    deal.klines = []
+    deal.btc_klines = []
+    deal.execution.active_bot.take_profit = 0
+    deal.execution.active_bot.deal.stop_loss_price = 98.0
+    close_all = Mock(return_value=deal.execution.active_bot)
+    cast(Any, deal.execution).close_all = close_all
+
+    Lifecycle.exit(deal, close_price=150.0)
+
+    close_all.assert_not_called()
+    assert deal.execution.active_bot.deal.take_profit_price == 0
 
 
 def test_place_stop_loss_for_margin_short_uses_price_above_entry():

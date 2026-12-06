@@ -140,8 +140,10 @@ any tighter stop price. Restarting at the same price cannot repeat the increase.
 The sizing class checks wallet affordability with `required_margin_for_contracts`
 and the bot's persisted leverage. An unaffordable increase or a quantity below
 one exchange lot disables sizing and clears fixed take profit while preserving
-trailing protection. Fixed take-profit exits are bypassed while trailing-based
-sizing remains enabled; `take_profit` does not define a separate sizing trigger.
+trailing protection. A fixed take profit applies only when trailing is off: the
+terminal keeps the fixed percentage when trailing is switched on, so the
+lifecycle ignores it then and the position keeps trailing. `take_profit` does
+not define a separate sizing trigger.
 
 `deal.position_size_order` persists an intent before submission. Recovery looks
 up the original client ID, retains active orders until their terminal fills,
