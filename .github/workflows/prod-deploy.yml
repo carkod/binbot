@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Image tag to deploy, default: latest"
+        description: "Existing image tag to deploy without building (e.g. rollback). Leave empty to build and deploy the current commit"
         required: false
         default: ""
         type: string
@@ -20,8 +20,45 @@ env:
   CRONJOBS_IMAGE: carloswufei/binbot_cronjobs
 
 jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    if: ${{ inputs.image_tag == '' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: API
+            image: carloswufei/binbot
+            dockerfile: api/Dockerfile
+          - name: Terminal
+            image: carloswufei/binbot_nginx
+            dockerfile: Dockerfile
+          - name: Streaming
+            image: carloswufei/binbot_streaming
+            dockerfile: streaming/Dockerfile
+          - name: Cronjobs
+            image: carloswufei/binbot_cronjobs
+            dockerfile: cronjobs/Dockerfile
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7.0.1
+      - name: Build image
+        run: |
+          docker build \
+            -t ${{ matrix.image }}:${{ github.sha }} \
+            -t ${{ matrix.image }}:latest \
+            -f ${{ matrix.dockerfile }} .
+      - name: Push to Docker Hub
+        run: |
+          echo "${{ secrets.DOCKER_PASSWORD }}" | docker login -u ${{ secrets.DOCKER_USERNAME }} --password-stdin
+          docker push ${{ matrix.image }}:${{ github.sha }}
+          docker push ${{ matrix.image }}:latest
+
   deploy:
     name: Release new production version
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -30,13 +67,14 @@ jobs:
         shell: bash
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
+          BUILT_TAG: ${{ github.sha }}
         run: |
           normalize_image_tag() {
             local image_tag
             image_tag="$(printf '%s' "$1" | xargs)"
 
             if [ -z "$image_tag" ]; then
-              image_tag="latest"
+              image_tag="$BUILT_TAG"
             fi
 
             printf '%s\n' "$image_tag"
