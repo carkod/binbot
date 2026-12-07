@@ -248,7 +248,7 @@ export const BotsPage: FC<{}> = () => {
                 size="xl"
                 h={36}
                 leftSection={
-                  <i className="fa-solid fa-robot" aria-hidden="true" />
+                  <i className="fa-solid fa-piggy-bank" aria-hidden="true" />
                 }
                 title="Sum of the profit shown on each bot card in this list"
                 color={data.totalProfit > 0 ? "success" : "danger"}
