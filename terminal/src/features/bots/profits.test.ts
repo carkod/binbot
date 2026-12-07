@@ -63,12 +63,14 @@ describe("bot profits", () => {
     expect(getProfit(100, 110)).toBe(10);
   });
 
-  it("averages closed price returns and changes when a closed bot is removed", () => {
+  it("sums every bot card profit regardless of position size", () => {
     const winner = makeBot({
       id: "winner",
+      fiat_order_size: 1000,
       position: BotPosition.LONG,
       deal: {
         ...singleBot.deal!,
+        base_order_size: 1000,
         opening_price: 100,
         closing_price: 110,
       },
@@ -76,9 +78,11 @@ describe("bot profits", () => {
 
     const loser = makeBot({
       id: "loser",
+      fiat_order_size: 10,
       position: BotPosition.SHORT,
       deal: {
         ...singleBot.deal!,
+        base_order_size: 10,
         opening_price: 200,
         closing_price: 210,
       },
@@ -89,12 +93,13 @@ describe("bot profits", () => {
       deal: {
         ...singleBot.deal!,
         opening_price: 100,
-        current_price: 200,
+        current_price: 120,
       },
     });
 
-    expect(computeTotalProfit([winner, loser, openBot])).toBe(2.5);
-    expect(computeTotalProfit([loser, openBot])).toBe(-5);
-    expect(computeTotalProfit([openBot])).toBe(0);
+    expect(computeTotalProfit([winner, loser])).toBe(5);
+    expect(computeTotalProfit([winner, loser, openBot])).toBe(25);
+    expect(computeTotalProfit([loser])).toBe(-5);
+    expect(computeTotalProfit([])).toBe(0);
   });
 });

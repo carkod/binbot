@@ -247,10 +247,13 @@ export const BotsPage: FC<{}> = () => {
               <Badge
                 size="xl"
                 h={36}
-                title="Average price return of closed bots in this list"
+                leftSection={
+                  <i className="fa-solid fa-robot" aria-hidden="true" />
+                }
+                title="Sum of the profit shown on each bot card in this list"
                 color={data.totalProfit > 0 ? "success" : "danger"}
               >
-                <VisuallyHidden>Average closed-bot return</VisuallyHidden>
+                <VisuallyHidden>Total bot profit</VisuallyHidden>
                 {(data.totalProfit || 0) + "%"}
               </Badge>
             )}
