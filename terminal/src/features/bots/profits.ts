@@ -101,28 +101,12 @@ export function computeSingleBotProfit(
   return roundDecimals(profitChange, 2);
 }
 
-/** Average directional price return for bots with recorded opening and closing prices. */
+/** Sum of each bot's card profit (`computeSingleBotProfit`), ignoring position size. */
 export function computeTotalProfit(bots: Bot[] = []) {
-  let closedBots = 0;
+  const totalProfit = bots.reduce(
+    (accumulator, bot) => accumulator + computeSingleBotProfit(bot),
+    0,
+  );
 
-  const totalProfit = bots.reduce((accumulator, bot) => {
-    const openingPrice = bot?.deal?.opening_price ?? 0;
-
-    const closingPrice = bot?.deal?.closing_price ?? 0;
-
-    if (closingPrice <= 0 || openingPrice <= 0) {
-      return accumulator;
-    }
-
-    closedBots += 1;
-
-    const direction = bot.position === BotPosition.SHORT ? -1 : 1;
-
-    const profit =
-      ((closingPrice - openingPrice) / openingPrice) * 100 * direction;
-
-    return accumulator + profit;
-  }, 0);
-
-  return closedBots > 0 ? roundDecimals(totalProfit / closedBots, 2) : 0;
+  return roundDecimals(totalProfit, 2);
 }
