@@ -1,0 +1,360 @@
+{
+  "report_date": "2026-12-06",
+  "exchange": "KuCoin Futures",
+  "contract_type": "USDT-margined perpetual",
+  "currency": "USD",
+  "minimum_24h_turnover_usd": 1000000,
+  "notes": [
+    "This is the 6 December report converted to JSON, not a live market refresh.",
+    "Spot prices and futures metrics are snapshots from different feeds and are not simultaneous.",
+    "Funding values are percentages per reported interval, not annualised. A value of 0.003 means 0.003%.",
+    "Upside ranges are favourable scenarios, not expected returns. Holding horizons refer to the underlying tokens, not perpetual positions.",
+    "Futures availability is an eligibility filter, not a leverage recommendation. This is high-risk research, not personalised financial advice."
+  ],
+  "assets": [
+    {
+      "rank": 1,
+      "category": "stronger_candidate",
+      "name": "PancakeSwap",
+      "ticker": "CAKE",
+      "contract_symbol": "CAKEUSDTM",
+      "trading_status": "active",
+      "spot_price_usd": 1.29,
+      "circulating_market_cap_usd": 461000000,
+      "fdv_usd": 517000000,
+      "fdv_basis": "maximum_supply",
+      "circulating_pct_of_total_supply": 97,
+      "circulating_pct_of_max_supply": 89,
+      "verdict": "Attractive now",
+      "holding_horizon_years": [
+        3,
+        5
+      ],
+      "favourable_upside_multiple": [
+        2,
+        4
+      ],
+      "thesis": "An established DEX with fee-funded token buybacks and burns.",
+      "recent_development": "A tracker recorded roughly 642,000 CAKE net burned in the 30 days through 4 December. The fee redesign increases the share paid to liquidity providers.",
+      "catalyst": "Higher swap volume offsets the smaller treasury fee share and sustains net burns.",
+      "principal_risks": [
+        "BNB Chain concentration",
+        "DEX competition",
+        "Smart-contract risk"
+      ],
+      "upcoming_unlocks": "No major vesting cliff tracked; farming emissions continue.",
+      "futures": {
+        "turnover_24h_usd": 20810000,
+        "open_interest_usd": 2500000,
+        "funding_rate_pct": 0.003,
+        "funding_status": "reported",
+        "risk_note": "Among the lowest open interest on the shortlist; order-book depth was not verified."
+      },
+      "valuation_scenarios_usd_bn": {
+        "3x": {
+          "circulating_market_cap": 1.38,
+          "fdv": 1.55
+        },
+        "5x": {
+          "circulating_market_cap": 2.3,
+          "fdv": 2.59
+        },
+        "10x": {
+          "circulating_market_cap": 4.61,
+          "fdv": 5.17
+        }
+      }
+    },
+    {
+      "rank": 2,
+      "category": "stronger_candidate",
+      "name": "Sui",
+      "ticker": "SUI",
+      "contract_symbol": "SUIUSDTM",
+      "trading_status": "active",
+      "spot_price_usd": 0.57,
+      "circulating_market_cap_usd": 2360000000,
+      "fdv_usd": 5660000000,
+      "fdv_basis": "maximum_supply",
+      "circulating_pct_of_total_supply": 42,
+      "verdict": "Accumulate only on weakness",
+      "holding_horizon_years": [
+        3,
+        5
+      ],
+      "favourable_upside_multiple": [
+        2,
+        3
+      ],
+      "thesis": "Move-based L1 with a differentiated developer stack and potential in DeFi and payments.",
+      "recent_development": "Hashi launched in November, expanding Bitcoin-backed finance on Sui. Foundation buybacks are redistributed, not burned.",
+      "catalyst": "Sustained fee-paying DeFi and payments activity.",
+      "principal_risks": [
+        "Dilution",
+        "L1 competition",
+        "Bridge security"
+      ],
+      "upcoming_unlocks": "About 19.7M SUI across tracked releases from 30 December to 1 January, including staking subsidies and reserve allocations.",
+      "futures": {
+        "turnover_24h_usd": 20600000,
+        "open_interest_usd": 23160000,
+        "funding_rate_pct": 0.006,
+        "funding_status": "reported"
+      },
+      "valuation_scenarios_usd_bn": {
+        "3x": {
+          "circulating_market_cap": 7.07,
+          "fdv": 16.98
+        },
+        "5x": {
+          "circulating_market_cap": 11.78,
+          "fdv": 28.3
+        },
+        "10x": {
+          "circulating_market_cap": 23.55,
+          "fdv": 56.6
+        }
+      }
+    },
+    {
+      "rank": 3,
+      "category": "stronger_candidate",
+      "name": "NEAR Protocol",
+      "ticker": "NEAR",
+      "contract_symbol": "NEARUSDTM",
+      "trading_status": "active",
+      "spot_price_usd": 2.84,
+      "circulating_market_cap_usd": 3740000000,
+      "fdv_usd": 3740000000,
+      "fdv_basis": "current_total_supply_uncapped",
+      "circulating_pct_of_total_supply": 100,
+      "verdict": "Accumulate only on weakness",
+      "holding_horizon_years": [
+        3,
+        5
+      ],
+      "favourable_upside_multiple": [
+        2,
+        3
+      ],
+      "thesis": "NEAR Intents has measurable cross-chain usage and a mechanism linking retained fees to token buybacks.",
+      "recent_development": "The 6 December revenue dashboard showed around $149M in confidential-pool TVL and traced revenue to a buyback wallet.",
+      "catalyst": "Retained Intents revenue grows enough to meaningfully offset token issuance.",
+      "principal_risks": [
+        "Routing and solver competition",
+        "Insufficient retained revenue after partner fees",
+        "Ongoing issuance"
+      ],
+      "upcoming_unlocks": "No large cliff identified. Maximum annual issuance is scheduled to phase down from 2.5% to 1.6% over 24 months.",
+      "futures": {
+        "turnover_24h_usd": 28810000,
+        "open_interest_usd": 36940000,
+        "funding_rate_pct": -0.003,
+        "funding_status": "reported"
+      },
+      "valuation_scenarios_usd_bn": {
+        "3x": {
+          "circulating_market_cap": 11.21,
+          "fdv": 11.21
+        },
+        "5x": {
+          "circulating_market_cap": 18.68,
+          "fdv": 18.68
+        },
+        "10x": {
+          "circulating_market_cap": 37.36,
+          "fdv": 37.36
+        }
+      }
+    },
+    {
+      "rank": 4,
+      "category": "stronger_candidate",
+      "name": "Avalanche",
+      "ticker": "AVAX",
+      "contract_symbol": "AVAXUSDTM",
+      "trading_status": "active",
+      "spot_price_usd": 5.44,
+      "circulating_market_cap_usd": 2430000000,
+      "fdv_usd": 3910000000,
+      "fdv_basis": "maximum_supply",
+      "circulating_pct_of_total_supply": 95,
+      "circulating_pct_of_max_supply": 62,
+      "verdict": "Accumulate only on weakness",
+      "holding_horizon_years": [
+        3,
+        5
+      ],
+      "favourable_upside_multiple": [
+        2,
+        3
+      ],
+      "thesis": "AVAX has direct gas and staking utility, with transaction fee burns.",
+      "recent_development": "The September Helicon upgrade changed execution, gas pricing and staking. November Aave activity provided evidence of Avalanche DeFi usage.",
+      "catalyst": "More network activity generates fees and sustained demand for AVAX.",
+      "principal_risks": [
+        "Custom-chain activity may generate limited AVAX demand",
+        "Staking emissions can outweigh burns",
+        "L1 competition"
+      ],
+      "upcoming_unlocks": "Staking emissions continue. DefiLlama projects 1.67M AVAX for the Foundation on 24 January; another tracker flags 21 December, so timing remains unresolved.",
+      "futures": {
+        "turnover_24h_usd": 16680000,
+        "open_interest_usd": 6950000,
+        "funding_rate_pct": 0.01,
+        "funding_status": "reported"
+      },
+      "valuation_scenarios_usd_bn": {
+        "3x": {
+          "circulating_market_cap": 7.29,
+          "fdv": 11.73
+        },
+        "5x": {
+          "circulating_market_cap": 12.15,
+          "fdv": 19.55
+        },
+        "10x": {
+          "circulating_market_cap": 24.29,
+          "fdv": 39.1
+        }
+      }
+    },
+    {
+      "rank": 5,
+      "category": "very_speculative",
+      "name": "Optimism",
+      "ticker": "OP",
+      "contract_symbol": "OPUSDTM",
+      "trading_status": "active",
+      "spot_price_usd": 0.062,
+      "circulating_market_cap_usd": 141000000,
+      "fdv_usd": 265000000,
+      "fdv_basis": "reported_total_supply",
+      "circulating_pct_of_total_supply": 53,
+      "verdict": "Watchlist",
+      "holding_horizon_years": [
+        3,
+        5
+      ],
+      "favourable_upside_multiple": [
+        3,
+        5
+      ],
+      "thesis": "OP Stack adoption is established; recurring Superchain revenue-funded buybacks could translate that usage into token demand.",
+      "recent_development": "The Foundation reported a 4.94M OP buyback on 12 November.",
+      "catalyst": "Renewal and consistent execution of the 12-month buyback programme.",
+      "principal_risks": [
+        "OP Stack adoption may not generate equivalent OP demand",
+        "Buybacks are not guaranteed",
+        "Future distributions"
+      ],
+      "upcoming_unlocks": "6,600 OP on 9 December in one identified governance grant; this is not a complete distribution schedule.",
+      "futures": {
+        "turnover_24h_usd": 11490000,
+        "open_interest_usd": 2640000,
+        "funding_rate_pct": -0.0261,
+        "funding_status": "settled",
+        "funding_settled_at_utc": "2026-12-06T04:00:00Z",
+        "observed_basis_pct": -0.17,
+        "risk_note": "Traded below its index in one snapshot. Negative funding does not establish that a squeeze is imminent."
+      },
+      "valuation_scenarios_usd_bn": {
+        "3x": {
+          "circulating_market_cap": 0.42,
+          "fdv": 0.8
+        },
+        "5x": {
+          "circulating_market_cap": 0.71,
+          "fdv": 1.33
+        },
+        "10x": {
+          "circulating_market_cap": 1.41,
+          "fdv": 2.65
+        }
+      }
+    },
+    {
+      "rank": 6,
+      "category": "very_speculative",
+      "name": "Ethena",
+      "ticker": "ENA",
+      "contract_symbol": "ENAUSDTM",
+      "trading_status": "active",
+      "spot_price_usd": 0.089,
+      "circulating_market_cap_usd": 1210000000,
+      "fdv_usd": 1340000000,
+      "fdv_basis": "maximum_supply",
+      "circulating_pct_of_total_supply": 91,
+      "verdict": "Watchlist",
+      "holding_horizon_years": [
+        3,
+        5
+      ],
+      "favourable_upside_multiple": [
+        2,
+        4
+      ],
+      "thesis": "ENA is the governance token, not the USDe stablecoin. USDe adoption could support ENA if the approved fee switch delivers measurable value to holders.",
+      "recent_development": "Avalanche reported over $100M in USDe deposits on Aave V4 on 25 November.",
+      "catalyst": "Verifiable, sustained token value capture following the fee-switch vote.",
+      "principal_risks": [
+        "USDe depeg",
+        "Hedge-counterparty risk",
+        "Regulatory risk",
+        "Fee-switch execution uncertainty"
+      ],
+      "upcoming_unlocks": "CoinGecko lists 40.63M ENA for the Foundation on 2 January; trackers disagree, so this is not treated as the full January release.",
+      "futures": {
+        "turnover_24h_usd": 20050000,
+        "open_interest_usd": 10000000,
+        "funding_rate_pct": 0.01,
+        "funding_status": "reported"
+      },
+      "valuation_scenarios_usd_bn": {
+        "3x": {
+          "circulating_market_cap": 3.63,
+          "fdv": 4.01
+        },
+        "5x": {
+          "circulating_market_cap": 6.05,
+          "fdv": 6.68
+        },
+        "10x": {
+          "circulating_market_cap": 12.1,
+          "fdv": 13.35
+        }
+      }
+    }
+  ],
+  "week_over_week": {
+    "comparison_date": "2026-11-29",
+    "additions": [],
+    "removals": [],
+    "removals_due_to_futures_eligibility_or_liquidity": [],
+    "verdict_changes": [],
+    "thesis_updates": {
+      "CAKE": "Circulating market cap fell from about $535M to $461M. Fresh burn data reinforced the importance of tracking net supply rather than gross burns.",
+      "NEAR": "The revenue dashboard strengthened evidence linking usage to buybacks, but did not justify a verdict upgrade.",
+      "OP": "Still needs evidence that buybacks can continue beyond the current programme.",
+      "ENA": "Still needs evidence that product adoption translates into sustained value for ENA holders."
+    }
+  },
+  "concentration_flags": [
+    "SUI, NEAR and AVAX share smart-contract platform exposure; OP adds another bet on on-chain activity.",
+    "CAKE and ENA both depend on healthy DeFi liquidity.",
+    "ENA's Avalanche integration creates direct overlap with AVAX."
+  ],
+  "valuation_context": {
+    "circulating_scenarios_hold_supply_constant": true,
+    "comparables_usd_bn": {
+      "UNI": 2.33,
+      "SOL": 34.9
+    },
+    "interpretation": "5x CAKE would approach Uniswap's circulating market cap; 10x NEAR would exceed Solana's. No asset has 10x as a base case."
+  },
+  "data_limitations": [
+    "Comparable live order-book depth and KuCoin liquidation totals were not verified across all six contracts.",
+    "Basis was not verified on a matched-time basis across all contracts.",
+    "NEAR's current-supply FDV excludes future issuance."
+  ]
+}

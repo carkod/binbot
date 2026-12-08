@@ -1,5 +1,5 @@
 import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from pybinbot import StandardResponse
 
 
@@ -96,3 +96,111 @@ class CvdAggregateResponse(BaseModel):
 
 class CvdSymbolResponse(CvdAggregateResponse):
     symbol: str
+
+
+class WeeklyReportModel(BaseModel):
+    """
+    Reject fields outside the agreed shape, so a changed report generator
+    fails loudly instead of losing data silently.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class WeeklyReportFutures(WeeklyReportModel):
+    turnover_24h_usd: float
+    open_interest_usd: float
+    funding_rate_pct: float = Field(
+        description="Percent per funding interval, not annualised: 0.003 means 0.003%."
+    )
+    funding_status: str = Field(description="reported|settled")
+    funding_settled_at_utc: datetime.datetime | None = None
+    observed_basis_pct: float | None = None
+    risk_note: str | None = None
+
+
+class WeeklyReportValuationScenario(WeeklyReportModel):
+    circulating_market_cap: float
+    fdv: float
+
+
+class WeeklyReportAsset(WeeklyReportModel):
+    rank: int = Field(ge=1)
+    category: str = Field(description="stronger_candidate|very_speculative")
+    name: str
+    ticker: str
+    contract_symbol: str = Field(description="KuCoin futures contract, e.g. CAKEUSDTM")
+    trading_status: str
+    spot_price_usd: float
+    circulating_market_cap_usd: float
+    fdv_usd: float
+    fdv_basis: str
+    circulating_pct_of_total_supply: float
+    circulating_pct_of_max_supply: float | None = None
+    verdict: str
+    holding_horizon_years: tuple[float, float]
+    favourable_upside_multiple: tuple[float, float]
+    thesis: str
+    recent_development: str
+    catalyst: str
+    principal_risks: list[str] = Field(default_factory=list)
+    upcoming_unlocks: str
+    futures: WeeklyReportFutures
+    valuation_scenarios_usd_bn: dict[str, WeeklyReportValuationScenario] = Field(
+        default_factory=dict,
+        description="Keyed by multiple, e.g. 3x, 5x, 10x; values in USD billions.",
+    )
+
+
+class WeeklyReportVerdictChange(WeeklyReportModel):
+    ticker: str
+    previous_verdict: str
+    verdict: str
+    reason: str | None = None
+
+
+class WeeklyReportWeekOverWeek(WeeklyReportModel):
+    comparison_date: datetime.date
+    additions: list[str] = Field(default_factory=list)
+    removals: list[str] = Field(default_factory=list)
+    removals_due_to_futures_eligibility_or_liquidity: list[str] = Field(
+        default_factory=list
+    )
+    verdict_changes: list[WeeklyReportVerdictChange] = Field(default_factory=list)
+    thesis_updates: dict[str, str] = Field(
+        default_factory=dict, description="Keyed by ticker."
+    )
+
+
+class WeeklyReportValuationContext(WeeklyReportModel):
+    circulating_scenarios_hold_supply_constant: bool
+    comparables_usd_bn: dict[str, float] = Field(default_factory=dict)
+    interpretation: str
+
+
+class WeeklyReport(WeeklyReportModel):
+    """Weekly KuCoin futures research shortlist, one per report date."""
+
+    report_date: datetime.date
+    exchange: str
+    contract_type: str
+    currency: str
+    minimum_24h_turnover_usd: float
+    notes: list[str] = Field(default_factory=list)
+    assets: list[WeeklyReportAsset]
+    week_over_week: WeeklyReportWeekOverWeek | None = None
+    concentration_flags: list[str] = Field(default_factory=list)
+    valuation_context: WeeklyReportValuationContext | None = None
+    data_limitations: list[str] = Field(default_factory=list)
+
+
+class StoredWeeklyReport(WeeklyReport):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+
+
+class WeeklyReportResponse(StandardResponse):
+    data: StoredWeeklyReport

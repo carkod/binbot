@@ -1,6 +1,8 @@
+from datetime import date
 from time import time
 from api.charts.models import CvdAggregateResponse, CvdSymbolResponse
 from api.databases.crud.cvd_crud import query_cvd_aggregate, query_cvd_symbol
+from api.databases.crud.weekly_report_crud import WeeklyReportCrud
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlmodel import Session
 from api.databases.crud.top_gainers_losers_series_crud import (
@@ -16,6 +18,9 @@ from api.charts.models import (
     FastestMoversResponse,
     GainersLosersAggregateResponse,
     GainersLosersSeriesResponse,
+    StoredWeeklyReport,
+    WeeklyReport,
+    WeeklyReportResponse,
 )
 from pybinbot import FuturesMarketSnapshot, MarketBreadthSeriesResponse, MarketType
 from api.exchange_apis.kucoin.futures.market_context import futures_market_snapshot
@@ -244,3 +249,48 @@ def get_cvd_symbol(
             detail="CVD data not available: only KuCoin USDTM futures are supported",
         )
     return query_cvd_symbol(session, symbol.upper(), limit, time())
+
+
+@charts_blueprint.post(
+    "/weekly-report",
+    tags=["charts"],
+    summary="Store the weekly KuCoin futures research report (no auth)",
+    description="""
+    Validate and store one weekly research report. There is one report per
+    `report_date`: posting the same date again replaces the stored report, so
+    the scheduled job can retry or correct it. Unknown fields are rejected with
+    HTTP 422.
+    """,
+    response_model=WeeklyReportResponse,
+)
+def create_weekly_report(
+    payload: WeeklyReport, session: Session = Depends(get_session)
+):
+    row = WeeklyReportCrud(session=session).save_report(payload)
+    return {
+        "data": StoredWeeklyReport.model_validate(row.model_dump()),
+        "message": f"Successfully stored the {payload.report_date} weekly report.",
+        "error": 0,
+    }
+
+
+@charts_blueprint.get(
+    "/weekly-report",
+    tags=["charts"],
+    summary="Latest weekly research report, or the one for a report date (no auth)",
+    response_model=WeeklyReportResponse,
+)
+def get_weekly_report(
+    report_date: date | None = Query(
+        default=None, description="Report date (YYYY-MM-DD). Omit for the latest."
+    ),
+    session: Session = Depends(get_session),
+):
+    row = WeeklyReportCrud(session=session).get_report(report_date)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Weekly report not found")
+    return {
+        "data": StoredWeeklyReport.model_validate(row.model_dump()),
+        "message": "Successfully retrieved the weekly report.",
+        "error": 0,
+    }
