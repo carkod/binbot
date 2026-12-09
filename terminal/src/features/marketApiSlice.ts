@@ -42,8 +42,8 @@ export const marketApiSlice = userApiSlice.injectEndpoints({
         params: { symbol, limit: 15 },
       }),
     }),
-    cvdAggregate: build.query<CvdAggregate, void>({
-      query: () => ({ url: "/charts/cvd-aggregate?limit=672" }),
+    btcChop: build.query<BtcChop, void>({
+      query: () => ({ url: "/charts/btc-chop?limit=672" }),
     }),
     fastestMovers: build.query<FastestMoversSnapshot, void>({
       query: () => ({ url: "/charts/fastest_movers?limit=10" }),
@@ -63,7 +63,7 @@ export const marketApiSlice = userApiSlice.injectEndpoints({
 export const {
   useFastestMoversQuery,
   useGainersLosersAggregateQuery,
-  useCvdAggregateQuery,
+  useBtcChopQuery,
   useCvdSymbolQuery,
 } = marketApiSlice;
 
@@ -81,8 +81,9 @@ export interface CvdPoint {
   universe_changed: boolean;
 }
 
-export interface CvdAggregate {
+export interface CvdSymbol {
   source: string;
+  symbol: string;
   data: CvdPoint[];
   reset_at: string;
   updated_at: string | null;
@@ -90,6 +91,34 @@ export interface CvdAggregate {
   partial: boolean;
 }
 
-export interface CvdSymbol extends CvdAggregate {
+export interface BtcChopPoint {
+  /** Candle close time. */
+  timestamp: string;
+  close: number;
+  crossings: number;
+  efficiency: number | null;
+  atr_pct: number;
+  atr_percentile: number;
+  change_6h_pct: number;
+  raw_chop: boolean;
+  /** Raw chop on this bar and the previous one. */
+  chop: boolean;
+}
+
+export interface BtcChopThresholds {
+  window_bars: number;
+  min_crossings: number;
+  max_efficiency: number;
+  min_atr_percentile: number;
+  crossing_buffer_atr: number;
+  percentile_bars: number;
+  persistence_bars: number;
+}
+
+export interface BtcChop {
   symbol: string;
+  interval: string;
+  as_of: string;
+  thresholds: BtcChopThresholds;
+  data: BtcChopPoint[];
 }

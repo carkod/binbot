@@ -13,26 +13,28 @@ minus sell USDT notional
 1. Run `uv run alembic upgrade head`, then deploy the updated API.
 2. Restart the existing streaming service. Keep one replica per database and
    allow 30 seconds for graceful shutdown (`stop_grace_period: 30s`).
-3. Check checkpoint logs and `GET /charts/cvd-aggregate?limit=672`: expected versus
-   covered symbols, acknowledged subscriptions, freshness, rejected payloads and
-   disconnect/flush errors. Allow two minutes after a minute closes to finalize.
+3. Check checkpoint logs and `GET /charts/cvd-symbol?symbol=XBTUSDTM`: expected
+   versus covered symbols, acknowledged subscriptions, freshness, rejected
+   payloads and disconnect/flush errors. Allow two minutes after a minute closes
+   to finalize.
 
-Deploy terminal after the schema and API. The Dashboard card shows seven days
-with 15-minute points and 60-second polling. Futures bot detail uses the same
-stored symbol buckets (15 minutes, one-minute points, 30-second polling). Both
-handle empty history while collection starts.
+Deploy terminal after the schema and API. Futures bot detail shows the stored
+symbol buckets (15 minutes, one-minute points, 30-second polling) and handles
+empty history while collection starts. There is no market-wide CVD: it was
+almost always flat, so the rollup table and its endpoint were removed.
 
 Endpoint parameters, reset semantics, coverage and gap fields are documented in
-FastAPI Swagger at `/docs` under **charts** (`/charts/cvd-aggregate` and
-`/charts/cvd-symbol`). Chart requests read Postgres only. Symbol requests must use
-a USDTM contract ID; spot IDs and other settlement currencies return HTTP 404
-with `CVD data not available`. Both endpoints default to `market_type=FUTURES`
-and return the same error for `market_type=SPOT` or `MARGIN`.
+FastAPI Swagger at `/docs` under **charts** (`/charts/cvd-symbol`). Chart requests
+read Postgres only. Symbol requests must use a USDTM contract ID; spot IDs and
+other settlement currencies return HTTP 404 with `CVD data not available`. The
+endpoint defaults to `market_type=FUTURES` and returns the same error for
+`market_type=SPOT` or `MARGIN`.
 
 ## Storage and recovery
 
-- Save absolute per-symbol minute buckets and market rollups atomically every ten
-  seconds. Retain seven days: about 1.12 million symbol rows/day for 780 symbols.
+- Save absolute per-symbol minute buckets atomically every ten seconds. Each row
+  carries `finalized` (its late-arrival window had passed) and `updated_at` (its
+  checkpoint time). Retain seven days: about 1.12 million symbol rows/day for 780 symbols.
   Provision Postgres disk, autovacuum and I/O accordingly.
 - In memory, retain exact execution IDs grouped by exchange minute and symbol;
   release them only after a successful checkpoint and expiry of the two-minute

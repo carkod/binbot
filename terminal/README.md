@@ -75,14 +75,14 @@ Keep the animated element mounted when data refreshes, so polling updates do not
 replay the entrance.
 
 Use [LivePlotlyChart](./src/app/components/LivePlotlyChart.tsx) for updating
-microstructure and aggregate CVD charts. It applies the shared reveal and Plotly
+microstructure and symbol CVD charts. It applies the shared reveal and Plotly
 transition settings while preserving legend selections across refreshes. Supply
 stable point IDs and explicit nulls for gaps; keep data and layout memoized so
 unrelated renders do not restart transitions.
 
 Futures bot detail uses centrally stored per-symbol CVD: one-minute points over
-a rolling 15-minute window, refreshed every 30 seconds. It shares the collector hosted by
-the existing streaming worker with the Dashboard's aggregate card. See [CVD operations](../docs/market-cvd.md)
+a rolling 15-minute window, refreshed every 30 seconds, from the collector hosted by
+the existing streaming worker. See [CVD operations](../docs/market-cvd.md)
 for deployment, coverage and history limits.
 
 ## Deployment

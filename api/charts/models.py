@@ -71,7 +71,37 @@ class MarketBreadthSample(BaseModel):
     strength_index: float
 
 
-class CvdAggregatePoint(BaseModel):
+class BtcChopPoint(BaseModel):
+    timestamp: datetime.datetime
+    close: float
+    crossings: int
+    efficiency: float | None
+    atr_pct: float
+    atr_percentile: float
+    change_6h_pct: float
+    raw_chop: bool
+    chop: bool
+
+
+class BtcChopThresholds(BaseModel):
+    window_bars: int
+    min_crossings: int
+    max_efficiency: float
+    min_atr_percentile: float
+    crossing_buffer_atr: float
+    percentile_bars: int
+    persistence_bars: int
+
+
+class BtcChopResponse(BaseModel):
+    symbol: str
+    interval: str
+    as_of: datetime.datetime
+    thresholds: BtcChopThresholds
+    data: list[BtcChopPoint]
+
+
+class CvdPoint(BaseModel):
     timestamp: datetime.datetime
     buy: float | None
     sell: float | None
@@ -85,17 +115,14 @@ class CvdAggregatePoint(BaseModel):
     universe_changed: bool
 
 
-class CvdAggregateResponse(BaseModel):
+class CvdSymbolResponse(BaseModel):
     source: str
-    data: list[CvdAggregatePoint]
+    symbol: str
+    data: list[CvdPoint]
     reset_at: datetime.datetime
     updated_at: datetime.datetime | None
     stale: bool
     partial: bool
-
-
-class CvdSymbolResponse(CvdAggregateResponse):
-    symbol: str
 
 
 class WeeklyReportModel(BaseModel):

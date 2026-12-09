@@ -1,9 +1,7 @@
-"""Execution notionals, frozen minute universes, deduplication and coverage."""
+"""Execution notionals, frozen minute contract sets, deduplication and coverage."""
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from hashlib import sha256
-import json
 import math
 import time
 
@@ -25,7 +23,6 @@ class Bucket:
 @dataclass
 class Minute:
     symbols: dict[str, Bucket]
-    universe: str
 
 
 @dataclass
@@ -46,9 +43,6 @@ class Flow:
 
     def ensure_minute(self, minute: int) -> None:
         if minute not in self.minutes:
-            universe = sha256(
-                json.dumps(sorted(self.contracts.items())).encode()
-            ).hexdigest()
             self.minutes[minute] = Minute(
                 {
                     symbol: Bucket(
@@ -56,8 +50,7 @@ class Flow:
                         covered=self.acknowledged.get(symbol, math.inf) <= minute,
                     )
                     for symbol, multiplier in self.contracts.items()
-                },
-                universe,
+                }
             )
 
     def tick(self, now: float) -> None:
@@ -142,36 +135,24 @@ class Flow:
         self.trades += 1
         return True
 
-    def snapshot(self, now: float) -> tuple[list[dict], list[dict]]:
-        buckets, minutes = [], []
-        for minute, state in self.minutes.items():
-            for symbol, bucket in state.symbols.items():
-                buckets.append(
-                    {
-                        "source": SOURCE,
-                        "symbol": symbol,
-                        "minute": minute,
-                        "buy": bucket.buy,
-                        "sell": bucket.sell,
-                        "multiplier": bucket.multiplier,
-                        "covered": bucket.covered,
-                        "last_trade_ns": bucket.last_trade_ns,
-                    }
-                )
-            minutes.append(
-                {
-                    "source": SOURCE,
-                    "minute": minute,
-                    "buy": sum(b.buy for b in state.symbols.values()),
-                    "sell": sum(b.sell for b in state.symbols.values()),
-                    "expected_symbols": len(state.symbols),
-                    "covered_symbols": sum(b.covered for b in state.symbols.values()),
-                    "universe": state.universe,
-                    "finalized": now >= minute + 60 + LATE_SECONDS,
-                    "updated_at": datetime.fromtimestamp(now, timezone.utc),
-                }
-            )
-        return buckets, minutes
+    def snapshot(self, now: float) -> list[dict]:
+        updated_at = datetime.fromtimestamp(now, timezone.utc)
+        return [
+            {
+                "source": SOURCE,
+                "symbol": symbol,
+                "minute": minute,
+                "buy": bucket.buy,
+                "sell": bucket.sell,
+                "multiplier": bucket.multiplier,
+                "covered": bucket.covered,
+                "last_trade_ns": bucket.last_trade_ns,
+                "finalized": now >= minute + 60 + LATE_SECONDS,
+                "updated_at": updated_at,
+            }
+            for minute, state in self.minutes.items()
+            for symbol, bucket in state.symbols.items()
+        ]
 
     def prune(self, now: float) -> None:
         # Only after successful persistence; late arrivals can no longer target these.
