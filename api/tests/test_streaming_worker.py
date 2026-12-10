@@ -163,15 +163,21 @@ async def test_embedded_collector_uses_worker_shutdown_and_flushes_final_checkpo
         loop.call_soon_threadsafe(stop.set)
 
     monkeypatch.setattr(collector, "owner_connection", owner)
-    monkeypatch.setattr(collector, "load_contracts", lambda: {})
+
+    async def stream(symbols, stop_event, on_message, on_disconnect):
+        await stop_event.wait()
+
+    monkeypatch.setattr(collector, "load_contracts", lambda: {"SOLUSDTM": 0.1})
+    monkeypatch.setattr(collector, "stream_executions", stream)
     monkeypatch.setattr(collector, "restore", Mock())
     monkeypatch.setattr(collector, "persist", persist)
 
     await asyncio.wait_for(cvd.run(stop), 2)
 
     assert len(persisted) == 2  # Regular flush, then graceful final checkpoint.
-    assert persisted[0][1][0]["covered_symbols"] == 0
-    assert persisted[1][1][0]["finalized"] is False
+    assert persisted[0][0]["symbol"] == "SOLUSDTM"
+    assert persisted[0][0]["covered"] is False  # Never acknowledged.
+    assert persisted[1][0]["finalized"] is False
 
 
 @pytest.mark.asyncio

@@ -29,7 +29,7 @@ from api.databases.tables.account_balances import (  # noqa
     ConsolidatedBalancesTable,
 )
 
-from api.databases.tables.cvd_table import CvdBucketTable, CvdMinuteTable  # noqa
+from api.databases.tables.cvd_table import CvdBucketTable  # noqa
 from api.databases.tables.weekly_report_table import WeeklyReportTable  # noqa
 
 target_metadata = SQLModel.metadata

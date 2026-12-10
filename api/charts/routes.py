@@ -1,7 +1,19 @@
 from datetime import date
 from time import time
-from api.charts.models import CvdAggregateResponse, CvdSymbolResponse
-from api.databases.crud.cvd_crud import query_cvd_aggregate, query_cvd_symbol
+from api.charts.btc_chop import (
+    CROSSING_BUFFER_ATR,
+    MAX_EFFICIENCY,
+    MAX_POINTS,
+    MIN_ATR_PERCENTILE,
+    MIN_CROSSINGS,
+    PERCENTILE_BARS,
+    SYMBOL,
+    WINDOW_BARS,
+    IncompleteCandles,
+    btc_chop_series,
+)
+from api.charts.models import BtcChopResponse, CvdSymbolResponse
+from api.databases.crud.cvd_crud import query_cvd_symbol
 from api.databases.crud.weekly_report_crud import WeeklyReportCrud
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlmodel import Session
@@ -147,50 +159,55 @@ def get_gainers_losers_series(
 
 
 @charts_blueprint.get(
-    "/cvd-aggregate",
+    "/btc-chop",
+    response_model=BtcChopResponse,
     tags=["charts"],
-    summary="Market-wide KuCoin Futures CVD from stored executions",
+    summary="BTC vertical-chop regime from completed 15m candles",
     description="""
-    Read Postgres-only **15-minute UTC buckets**, oldest first, ending with the
-    current interval. The population is active, registered linear USDTM contracts,
-    independent of the autotrade quote. Spot CVD is unavailable (HTTP 404);
-    buy/sell values are aggressive taker notionals (`price × contracts × multiplier`).
+    Oldest-first XBTUSDTM 15m bars, timestamped at candle close. Each bar has
+    three six-hour measurements: midpoint `crossings` (closes moving between the
+    upper and lower halves of the range, beyond a 0.25 × ATR buffer),
+    directional `efficiency` (net move ÷ total close-to-close travel), and the
+    ATR(14) % `atr_percentile` against the trailing thirty days.
 
-    CVD accumulates observed buy minus sell from zero at `reset_at`, the selected
-    window's start, and rebases as the window advances. Partial observations
-    contribute; missing trades are never estimated or backfilled. History begins
-    at collector startup and is retained for seven days. No observations in the
-    requested range returns an empty `data` list; otherwise missing intervals
-    have null buy/sell/CVD and unknown expected-symbol counts.
-
-    `expected_symbols` is the maximum and `covered_symbols` the minimum across
-    observed minutes. `complete` requires all 15 minutes finalized, full coverage
-    and an unchanged nonempty universe; `gap` means incomplete. `current` marks
-    the open interval. Finalization waits two minutes for late arrivals.
-    `universe_changed` identifies membership or multiplier changes, including
-    changes within an interval. Clients should break chart lines at gaps and
-    population changes. A covered quiet market contributes zero, not a gap.
-
-    `source` identifies the feed, `updated_at` the latest saved checkpoint,
-    `stale` means no checkpoint or one older than 90 seconds, and `partial`
-    indicates any incomplete interval or universe change in the selected window.
+    `raw_chop` needs at least 3 crossings, efficiency ≤ 0.25 and ATR percentile
+    ≥ 70. `chop` also needs the previous bar to be `raw_chop`. Computed from
+    completed candles only and cached per API process until the next candle
+    closes. Missing or non-contiguous candles return HTTP 503 instead of a
+    partial result. Nothing is stored.
     """,
-    response_model=CvdAggregateResponse,
-    response_description="USDT notionals and rebased CVD with coverage and freshness",
 )
-def get_cvd_aggregate(
+def get_btc_chop(
     limit: int = Query(
-        default=672, ge=1, le=672, description="Number of 15-minute UTC buckets."
+        default=MAX_POINTS, ge=1, le=MAX_POINTS, description="Number of 15m bars."
     ),
-    market_type: MarketType = Query(default=MarketType.FUTURES),
-    session: Session = Depends(get_session),
+    _: UserTokenData = Depends(get_current_user),
 ):
-    if market_type != MarketType.FUTURES:
+    try:
+        points = btc_chop_series(int(time() * 1000))
+    except IncompleteCandles as error:
+        raise HTTPException(status_code=503, detail=str(error))
+    except Exception as error:
         raise HTTPException(
-            status_code=404,
-            detail="CVD data not available: only KuCoin USDTM futures are supported",
+            status_code=503,
+            detail=f"BTC candles unavailable: {type(error).__name__}",
         )
-    return query_cvd_aggregate(session, limit, time())
+    data = points[-limit:]
+    return {
+        "symbol": SYMBOL,
+        "interval": "15m",
+        "as_of": data[-1]["timestamp"],
+        "thresholds": {
+            "window_bars": WINDOW_BARS,
+            "min_crossings": MIN_CROSSINGS,
+            "max_efficiency": MAX_EFFICIENCY,
+            "min_atr_percentile": MIN_ATR_PERCENTILE,
+            "crossing_buffer_atr": CROSSING_BUFFER_ATR,
+            "percentile_bars": PERCENTILE_BARS,
+            "persistence_bars": 2,
+        },
+        "data": data,
+    }
 
 
 @charts_blueprint.get(
@@ -199,8 +216,8 @@ def get_cvd_aggregate(
     summary="Individual KuCoin Futures contract CVD from stored executions",
     description="""
     Read one contract's stored **one-minute UTC buckets**, oldest first, ending
-    with the current minute. Uses the same collector as market-wide CVD, with
-    no exchange calls. Only USDTM futures contracts are supported; spot and other
+    with the current minute. Reads the stored collector output, with no
+    exchange calls. Only USDTM futures contracts are supported; spot and other
     settlement currencies return HTTP 404 (CVD data not available).
     Historical inactive/delisted USDTM contracts remain readable
     until seven-day retention expires.

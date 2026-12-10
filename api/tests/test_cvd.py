@@ -17,8 +17,8 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session
 
 from api.charts.routes import charts_blueprint
-from api.databases.crud.cvd_crud import query_cvd_aggregate, query_cvd_symbol
-from api.databases.tables.cvd_table import SOURCE, CvdBucketTable, CvdMinuteTable
+from api.databases.crud.cvd_crud import query_cvd_symbol
+from api.databases.tables.cvd_table import SOURCE, CvdBucketTable
 from api.databases.tables.autotrade_table import AutotradeTable
 from pybinbot import ExchangeId
 from api.databases.utils import get_session
@@ -132,9 +132,8 @@ def test_minute_boundary_late_arrival_and_finalization():
     assert flow.minutes[START + 60].symbols["SOLUSDTM"].buy > 0
     assert flow.minutes[START].symbols["SOLUSDTM"].buy > 0
     assert not flow.trade(execution(trade_id="too-late", second=1), START + 122)
-    _, snapshots = flow.snapshot(START + 179)
-    assert not snapshots[0]["finalized"]
-    assert flow.snapshot(START + 180)[1][0]["finalized"]
+    assert not flow.snapshot(START + 179)[0]["finalized"]
+    assert flow.snapshot(START + 180)[0]["finalized"]
     flow.prune(START + 181)
     assert START not in flow.seen
 
@@ -142,10 +141,9 @@ def test_minute_boundary_late_arrival_and_finalization():
 def test_quiet_acknowledged_market_differs_from_disconnected_market():
     flow = flow_at_start({"A": 0.1, "B": 0.01})
     flow.disconnect(["B"], START + 20)
-    minute = flow.snapshot(START + 40)[1][0]
-    assert minute["buy"] == minute["sell"] == 0
-    assert minute["expected_symbols"] == 2
-    assert minute["covered_symbols"] == 1
+    rows = {row["symbol"]: row for row in flow.snapshot(START + 40)}
+    assert rows["A"]["buy"] == rows["A"]["sell"] == 0
+    assert rows["A"]["covered"] and not rows["B"]["covered"]
     flow.acknowledged["B"] = START + 30
     for second in range(10, 81, 10):
         flow.tick(START + second)
@@ -178,9 +176,12 @@ def test_scheduler_stall_marks_gaps_and_recovers_future_coverage(
     recovered = flow.minutes[START + next_minute]
     assert recovered.symbols["A"].covered
     assert recovered.symbols["B"].covered == (not disconnected)
-    snapshots = {row["minute"]: row for row in flow.snapshot(START + next_minute)[1]}
-    expected_covered = 1 if disconnected else 2
-    assert snapshots[START + next_minute]["covered_symbols"] == expected_covered
+    covered = {
+        row["symbol"]
+        for row in flow.snapshot(START + next_minute)
+        if row["minute"] == START + next_minute and row["covered"]
+    }
+    assert covered == ({"A"} if disconnected else {"A", "B"})
 
 
 def test_acknowledgement_and_invalid_payload_coverage():
@@ -222,7 +223,6 @@ def test_metadata_change_is_effective_next_minute_and_freezes_multiplier():
     assert flow.minutes[START + 60].symbols["SOLUSDTM"].buy == pytest.approx(
         2 * flow.minutes[START].symbols["SOLUSDTM"].buy
     )
-    assert flow.minutes[START].universe != flow.minutes[START + 60].universe
 
 
 def test_cvd_universe_contains_only_active_registered_linear_usdtm_contracts():
@@ -295,8 +295,7 @@ def cvd_engine():
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
-    for model in (CvdBucketTable, CvdMinuteTable):
-        getattr(model, "__table__").create(engine)
+    getattr(CvdBucketTable, "__table__").create(engine)
     yield engine
     engine.dispose()
 
@@ -309,10 +308,7 @@ def test_restart_fences_saved_future_minutes_per_symbol_and_allows_new_late_trad
     assert flow.trade(execution(trade_id="future", second=60), START + 58)
     assert flow.trade(execution(symbol="OTHERUSDTM", second=57), START + 58)
     with Session(cvd_engine) as session:
-        for model, rows in zip(
-            (CvdBucketTable, CvdMinuteTable), flow.snapshot(START + 58)
-        ):
-            session.add_all(model(**row) for row in rows)
+        session.add_all(CvdBucketTable(**row) for row in flow.snapshot(START + 58))
         session.commit()
     restarted = Flow(flow.contracts, (START + 59) * 10**9)
     with cvd_engine.connect() as connection:
@@ -365,90 +361,64 @@ def test_migration_replays_on_new_and_partially_migrated_schemas():
         engine.dispose()
 
 
-def test_aggregate_arithmetic_gaps_fixed_window_and_universe_history(cvd_engine):
-    start = START // 900 * 900
-    now = start + 3 * 900 + 30
-    with Session(cvd_engine) as session:
-        for minute in range(start, start + 900, 60):
-            session.add(
-                CvdMinuteTable(
-                    source=SOURCE,
-                    minute=minute,
-                    buy=100,
-                    sell=20,
-                    expected_symbols=2,
-                    covered_symbols=2,
-                    universe="first",
-                    finalized=True,
-                    updated_at=datetime.fromtimestamp(now, timezone.utc),
+@pytest.mark.parametrize("schema", ["pre_migration", "partial", "migrated"])
+def test_dropping_market_rollup_keeps_symbol_finalization_and_freshness(schema):
+    previous = import_module("api.alembic.versions.c8d71b9e204f_add_cvd_buckets")
+    migration = import_module(
+        "api.alembic.versions.031e8a292d22_drop_cvd_minute_aggregate"
+    )
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        with Operations.context(MigrationContext.configure(connection)):
+            previous.upgrade()
+            connection.execute(
+                text(
+                    "INSERT INTO cvd_bucket (source, symbol, minute, buy, sell, multiplier) "
+                    "VALUES ('kucoin_futures', 'SOLUSDTM', 60, 5, 1, 0.1), "
+                    "('kucoin_futures', 'SOLUSDTM', 120, 2, 0, 0.1)"
                 )
             )
-        session.add(
-            CvdMinuteTable(
-                source=SOURCE,
-                minute=start + 1800,
-                buy=30,
-                sell=10,
-                expected_symbols=3,
-                covered_symbols=1,
-                universe="new",
-                finalized=False,
-                updated_at=datetime.fromtimestamp(now, timezone.utc),
-            )
-        )
-        session.commit()
-        result = query_cvd_aggregate(session, 4, now)
-    first, outage, changed, current = result["data"]
-    assert first["buy"] == 1500
-    assert first["sell"] == 300
-    assert first["cvd"] == 1200
-    assert first["complete"]
-    assert outage["gap"] and outage["cvd"] is None
-    assert changed["cvd"] == 1220 and changed["universe_changed"]
-    assert current["current"] and current["gap"]
-    assert result["reset_at"].timestamp() == start
-    assert result["partial"] and not result["stale"]
-
-
-def test_api_bounds_empty_and_staleness(cvd_engine):
-    app = FastAPI()
-    app.include_router(charts_blueprint, prefix="/charts")
-
-    def session():
-        with Session(cvd_engine) as db:
-            yield db
-
-    app.dependency_overrides[get_session] = session
-    with patch("api.charts.routes.time", return_value=START) as clock:
-        client = TestClient(app)
-        for suffix in ("limit=0", "limit=673", "limit=bad"):
-            assert client.get("/charts/cvd-aggregate?" + suffix).status_code == 422
-        assert clock.call_count == 0
-        response = client.get("/charts/cvd-aggregate?limit=1")
-        assert response.status_code == 200
-        assert response.json()["stale"] and response.json()["data"] == []
-        with Session(cvd_engine) as db:
-            db.add(
-                CvdMinuteTable(
-                    source=SOURCE,
-                    minute=START,
-                    buy=42,
-                    sell=2,
-                    expected_symbols=717,
-                    covered_symbols=700,
-                    universe="one",
-                    finalized=False,
-                    updated_at=datetime.fromtimestamp(START - 91, timezone.utc),
+            connection.execute(
+                text(
+                    "INSERT INTO cvd_minute (source, minute, finalized, updated_at) "
+                    "VALUES ('kucoin_futures', 60, 1, '2026-12-09 10:00:00+00:00')"
                 )
             )
-            db.commit()
-        response = client.get("/charts/cvd-aggregate?limit=1")
-        assert response.status_code == 200
-        point = response.json()["data"][0]
-        assert point["cvd"] == 40
-        assert point["expected_symbols"] == 717
-        assert point["covered_symbols"] == 700
-        assert point["gap"] and response.json()["stale"]
+            if schema == "migrated":
+                migration.upgrade()
+            elif schema == "partial":
+                # Columns exist, but the rollup was never copied or dropped.
+                connection.execute(
+                    text(
+                        "ALTER TABLE cvd_bucket ADD COLUMN finalized BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE cvd_bucket ADD COLUMN updated_at DATETIME NOT NULL "
+                        "DEFAULT '1970-01-01 00:00:00+00:00'"
+                    )
+                )
+            migration.upgrade()
+            migration.upgrade()
+            assert not inspect(connection).has_table("cvd_minute")
+            rows = connection.execute(
+                text(
+                    "SELECT minute, finalized, updated_at FROM cvd_bucket ORDER BY minute"
+                )
+            ).all()
+            # A minute with a rollup row keeps its state; one without stays stale.
+            assert [tuple(row) for row in rows] == [
+                (60, 1, "2026-12-09 10:00:00+00:00"),
+                (120, 0, "1970-01-01 00:00:00+00:00"),
+            ]
+            migration.downgrade()
+            migration.downgrade()
+            assert inspect(connection).has_table("cvd_minute")
+            assert {
+                c["name"] for c in inspect(connection).get_columns("cvd_bucket")
+            }.isdisjoint({"finalized", "updated_at"})
+    engine.dispose()
 
 
 def test_representative_execution_load_stays_bounded():
@@ -457,7 +427,7 @@ def test_representative_execution_load_stays_bounded():
     for i in range(50_000):
         assert flow.trade(execution(symbol=f"S{i % 780}", trade_id=str(i)), START + 2)
     assert flow.trades == 50_000
-    assert len(flow.snapshot(START + 2)[0]) == 780
+    assert len(flow.snapshot(START + 2)) == 780
     # A generous budget detects accidental per-execution I/O or quadratic dedup.
     assert perf_counter() - started < 10
     flow.prune(START + 181)
@@ -472,8 +442,7 @@ def test_representative_execution_load_stays_bounded():
 def test_postgres_owner_snapshot_retry_and_restart(saved_second):
 
     engine = create_engine(os.environ["CVD_TEST_POSTGRES_URL"])
-    for model in (CvdBucketTable, CvdMinuteTable):
-        getattr(model, "__table__").create(engine, checkfirst=True)
+    getattr(CvdBucketTable, "__table__").create(engine, checkfirst=True)
     with engine.connect() as owner, engine.connect() as other:
         acquire_owner(owner)
         with pytest.raises(RuntimeError, match="Another"):
@@ -494,7 +463,10 @@ def test_postgres_owner_snapshot_retry_and_restart(saved_second):
         assert restarted.trade(execution(trade_id="after", second=5), START + 5)
         persist(owner, restarted.snapshot(START + 5), START + 5)
         assert owner.execute(
-            text("SELECT buy FROM cvd_minute WHERE minute=:minute"), {"minute": START}
+            text(
+                "SELECT buy FROM cvd_bucket WHERE symbol='SOLUSDTM' AND minute=:minute"
+            ),
+            {"minute": START},
         ).scalar_one() == pytest.approx(57.3904)
         owner.rollback()
         owner.invalidate()
@@ -595,7 +567,7 @@ async def test_websocket_ack_ping_and_reconnect_gap(monkeypatch, trade_count):
                     break
                 await asyncio.sleep(0.01)
             assert "SOLUSDTM" not in flow.acknowledged
-            assert not flow.snapshot(time.time())[1][0]["covered_symbols"]
+            assert not any(row["covered"] for row in flow.snapshot(time.time()))
         finally:
             stop.set()
             task.cancel()
@@ -651,7 +623,7 @@ async def test_missing_ack_or_pong_invalidates_subscription(monkeypatch, missing
             await asyncio.wait_for(closed.wait(), 3)
             await asyncio.sleep(0.01)
             assert not flow.acknowledged
-            assert not flow.snapshot(time.time())[1][0]["covered_symbols"]
+            assert not any(row["covered"] for row in flow.snapshot(time.time()))
         finally:
             stop.set()
             task.cancel()
@@ -670,8 +642,6 @@ def save_symbol_minute(
     finalized=True,
     multiplier=0.1,
     updated_at=None,
-    universe="all",
-    market_covered=717,
 ):
     session.add(
         CvdBucketTable(
@@ -682,24 +652,12 @@ def save_symbol_minute(
             sell=sell,
             covered=covered,
             multiplier=multiplier,
+            finalized=finalized,
+            updated_at=datetime.fromtimestamp(
+                updated_at if updated_at is not None else minute, timezone.utc
+            ),
         )
     )
-    if session.get(CvdMinuteTable, (source, minute)) is None:
-        session.add(
-            CvdMinuteTable(
-                source=source,
-                minute=minute,
-                buy=99999,
-                sell=999,
-                expected_symbols=717,
-                covered_symbols=market_covered,
-                universe=universe,
-                finalized=finalized,
-                updated_at=datetime.fromtimestamp(
-                    updated_at if updated_at is not None else minute, timezone.utc
-                ),
-            )
-        )
     session.commit()
 
 
@@ -708,9 +666,8 @@ def test_symbol_cvd_uses_own_notional_coverage_and_multiplier_history(cvd_engine
     with Session(cvd_engine) as session:
         save_symbol_minute(session, START - 60, buy=999)
         save_symbol_minute(session, START, buy=100, sell=20)
-        # A quiet covered market stays complete despite other markets' outages
-        # or changes to the registered universe.
-        save_symbol_minute(session, START + 60, universe="changed", market_covered=1)
+        # A quiet covered market stays complete.
+        save_symbol_minute(session, START + 60)
         save_symbol_minute(session, START + 180, buy=7, sell=10, covered=False)
         save_symbol_minute(
             session, START + 240, buy=20, multiplier=0.2, finalized=False
@@ -833,29 +790,6 @@ def test_symbol_cvd_reports_data_unavailable_for_unsupported_markets(cvd_engine,
     client = TestClient(app)
 
     response = client.get("/charts/cvd-symbol?" + query)
-
-    assert response.status_code == 404
-    assert (
-        response.json()["detail"]
-        == "CVD data not available: only KuCoin USDTM futures are supported"
-    )
-
-
-@pytest.mark.parametrize("market_type", ["SPOT", "MARGIN"])
-def test_aggregate_cvd_reports_data_unavailable_for_unsupported_markets(
-    cvd_engine, market_type
-):
-    app = FastAPI()
-    app.include_router(charts_blueprint, prefix="/charts")
-
-    def session():
-        with Session(cvd_engine) as db:
-            yield db
-
-    app.dependency_overrides[get_session] = session
-    client = TestClient(app)
-
-    response = client.get(f"/charts/cvd-aggregate?market_type={market_type}")
 
     assert response.status_code == 404
     assert (

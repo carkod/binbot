@@ -125,8 +125,8 @@ vi.mock("../../components/BitcoinPriceCard", () => ({
   default: () => <div>BitcoinPriceCard</div>,
 }));
 
-vi.mock("../../components/AggregateCvdCard", () => ({
-  default: () => <div>AggregateCvdCard</div>,
+vi.mock("../../components/BtcChopCard", () => ({
+  default: () => <div>BtcChopCard</div>,
 }));
 
 describe("Dashboard page", () => {
@@ -153,22 +153,18 @@ describe("Dashboard page", () => {
       rtlScreen.getByText("GainersLosersHistoryCard"),
     );
     expect(market).toContainElement(rtlScreen.getByText("BitcoinPriceCard"));
-    for (const name of [
-      "Account overview",
-      "Market analysis",
-      "Order book aggregation",
-    ]) {
+    for (const name of ["Account overview", "Market analysis", "BTC regime"]) {
       expect(
         rtlScreen.getByRole("heading", { name, level: 2 }).parentElement,
       ).toHaveAttribute("aria-labelledby");
     }
   });
 
-  it("shows market CVD in the order book aggregation section", () => {
+  it("shows BTC chop in the BTC regime section", () => {
     renderDashboard();
     expect(
-      rtlScreen.getByRole("region", { name: "Order book aggregation" }),
-    ).toContainElement(rtlScreen.getByText("AggregateCvdCard"));
+      rtlScreen.getByRole("region", { name: "BTC regime" }),
+    ).toContainElement(rtlScreen.getByText("BtcChopCard"));
   });
 
   it("renders BTC sharpe in the risk efficiency section", () => {

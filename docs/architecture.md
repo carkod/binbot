@@ -125,6 +125,6 @@ brochure site, and shared `pybinbot` client are listed below:
 | `symbol`, `symbol_exchange`, `autotrade` | Exchange symbol metadata and trading settings. |
 | `consolidated_balances`, `balances` | Scheduled balance snapshots and portfolio history. |
 | `market_breadth`, `top_gainers_losers_series`, `futures_price_sample` | Market breadth for binquant strategies; hourly ranking timestamps and full registered-futures price snapshots for the dashboard's seven-day gain/loss trend; price samples also support fastest movers. |
-| `cvd_bucket`, `cvd_minute` | See [market-wide CVD storage and coverage](market-cvd.md#universe-buckets-and-gaps). |
+| `cvd_bucket` | Per-contract CVD minutes. See [stored CVD](market-cvd.md#storage-and-recovery). |
 | `binbot_user`, `inquirytable` | Authentication and brochure site contact inquiries. |
 | `alembic_version` | Alembic migration state; it must be retained. |

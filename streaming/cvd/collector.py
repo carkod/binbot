@@ -81,12 +81,13 @@ async def run(stop: asyncio.Event) -> None:
                     )
                     raise
                 flow.prune(now)
+                latest = max((row["minute"] for row in snapshot), default=None)
                 log.info(
                     "checkpoint=%s expected=%s acknowledged=%s covered=%s last_trade_ns=%s trades=%s dedup_entries=%s rejected=%s",
                     int(now),
                     len(flow.contracts),
                     len(flow.acknowledged),
-                    snapshot[1][-1]["covered_symbols"] if snapshot[1] else 0,
+                    sum(row["covered"] for row in snapshot if row["minute"] == latest),
                     flow.last_trade_ns,
                     flow.trades,
                     flow.seen_count,

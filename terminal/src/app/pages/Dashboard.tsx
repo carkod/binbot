@@ -22,8 +22,8 @@ import {
 import { BotStatus, MarketType } from "../../utils/enums";
 import { roundDecimals } from "../../utils/math";
 import { chartRevealVariants } from "../../utils/motion";
-import AggregateCvdCard from "../components/AggregateCvdCard";
 import BitcoinPriceCard from "../components/BitcoinPriceCard";
+import BtcChopCard from "../components/BtcChopCard";
 import CardLoadingSpinner from "../components/CardLoadingSpinner";
 import FastestMovers from "../components/FastestMovers";
 import GainersLosers from "../components/GainersLosers";
@@ -382,23 +382,19 @@ export const DashboardPage: FC<{}> = () => {
           </Box>
         </SimpleGrid>
       </Box>
-      <Box
-        aria-labelledby="order-book-aggregation-heading"
-        mb={48}
-        component="section"
-      >
+      <Box aria-labelledby="btc-regime-heading" mb={48} component="section">
         <Title
-          id="order-book-aggregation-heading"
+          id="btc-regime-heading"
           order={2}
           mt={0}
           mb={24}
           c="dimmed"
           size="h4"
         >
-          Order book aggregation
+          BTC regime
         </Title>
         <Box className="dashboard-trend">
-          <AggregateCvdCard />
+          <BtcChopCard />
         </Box>
       </Box>
     </div>
