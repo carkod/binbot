@@ -118,7 +118,6 @@ def test_top_gainer_short_tightens_existing_stop_to_maximum(stop_loss) -> None:
     assert signal.parameter_update.stop_loss == 2.5
     assert signal.parameter_update.trailing_profit == context.bot.trailing_profit
     assert signal.parameter_update.trailing_deviation == context.bot.trailing_deviation
-    assert signal.parameter_update.allow_stop_loss_widening is False
 
 
 pytest.mark.parametrize("stop_loss", [0.0, 2.0, 2.5])
@@ -187,7 +186,6 @@ def test_top_gainer_short_arms_native_trail_at_recent_refined_swing() -> None:
         (97 / 95 - 1) * 100
     )
     assert signal.parameter_update.trailing_profit == 4.5
-    assert not signal.parameter_update.allow_stop_loss_widening
 
 
 pytest.mark.parametrize("stop", [100.0, 102.0, 94.0])
@@ -265,7 +263,7 @@ def test_top_gainer_short_places_refined_stop_through_native_exchange_path():
         )
     )
     assert context.bot.deal.trailing_stop_loss_price == 97.0
-    update.assert_called_once_with(allow_stop_loss_widening=False)
+    update.assert_called_once_with()
     place.assert_called_once_with()
     save.assert_called_once_with(
         context.bot, configuration_fields={"trailing_deviation"}

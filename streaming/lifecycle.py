@@ -179,11 +179,7 @@ class Lifecycle:
             update.trailing_stop_price is not None
             and update.trailing_stop_price != bot.deal.trailing_stop_loss_price
         )
-        if (
-            not parameters_changed
-            and not update.allow_stop_loss_widening
-            and not stop_price_changed
-        ):
+        if not parameters_changed and not stop_price_changed:
             if signal.log_messages:
                 self.execution.controller.save(bot)
             return
@@ -191,10 +187,8 @@ class Lifecycle:
         bot.stop_loss = update.stop_loss
         bot.trailing_profit = update.trailing_profit
         bot.trailing_deviation = update.trailing_deviation
-        if parameters_changed or update.allow_stop_loss_widening:
-            self.execution.active_bot = self.execution.update_parameters(
-                allow_stop_loss_widening=update.allow_stop_loss_widening,
-            )
+        if parameters_changed:
+            self.execution.active_bot = self.execution.update_parameters()
         if stop_price_changed and update.trailing_stop_price is not None:
             self.execution.active_bot.deal.trailing_stop_loss_price = (
                 update.trailing_stop_price

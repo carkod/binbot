@@ -523,15 +523,14 @@ class OrderExecution(KucoinBaseBalance):
         new_stop_price: float,
         last_replace_ts_ms: int | None = None,
         cooldown_ms: int | None = None,
-        allow_widening: bool = False,
     ) -> bool:
         """
         Decide whether the on-exchange SL needs replacing.
 
         Replace only when:
           - we have a meaningful new price, and
-          - either there's no current SL, the new one is *better*, or the
-            caller has explicitly allowed favorable-trend widening, and
+          - either there's no current SL or the new one is *better* (a stop
+            only ever moves toward the market), and
           - the move exceeds the min-move threshold, and
           - the cooldown since the last replace has elapsed.
         """
@@ -543,7 +542,7 @@ class OrderExecution(KucoinBaseBalance):
 
         direction = self._direction_multiplier()
         directional_move = (new_stop_price - current_stop_price) * direction
-        if directional_move == 0 or (directional_move < 0 and not allow_widening):
+        if directional_move <= 0:
             return False
 
         min_replace_move = max(
@@ -565,9 +564,7 @@ class OrderExecution(KucoinBaseBalance):
 
         return True
 
-    def reconcile_exchange_sl(
-        self, *, allow_widening: bool = False, position_qty: float | None = None
-    ) -> None:
+    def reconcile_exchange_sl(self, *, position_qty: float | None = None) -> None:
         """
         Reconcile the on-exchange emergency stop loss with what the bot
         thinks should be there.
@@ -580,8 +577,6 @@ class OrderExecution(KucoinBaseBalance):
              it manually) and only replace if it's now unsafe.
           3. Bot wants to ratchet SL closer to entry — only replace if the
              move is material and the cooldown has elapsed.
-          4. A favorable-trend strategy explicitly permits widening — use
-             the same material-move and cooldown protection before replacing.
 
         Skipped when:
           - trailing has armed (trailing_stop_loss_price != 0); in that mode
@@ -687,13 +682,7 @@ class OrderExecution(KucoinBaseBalance):
             current_stop_price=exchange_price,
             new_stop_price=ratcheted_target,
             last_replace_ts_ms=last_replace_ts_ms,
-            allow_widening=allow_widening,
         ):
-            if (ratcheted_target - exchange_price) * self._direction_multiplier() < 0:
-                self.active_bot.add_log(
-                    "Favorable-trend volatility expansion widened the exchange "
-                    f"stop from {exchange_price} to {ratcheted_target}."
-                )
             self.cancel_current_sl()
             self.place_stop_loss()
         else:
@@ -1030,7 +1019,7 @@ class OrderExecution(KucoinBaseBalance):
             and order.status not in self.TERMINAL_STOP_ORDER_STATUSES
         ]
 
-    def place_take_profit(self, position_qty: float | None = None) -> None:
+    def place_take_profit(self, qty: float) -> None:
         """Place the native fixed take profit: a reduce-only conditional limit.
 
         It triggers when the trade price reaches ``deal.take_profit_price`` and
@@ -1040,26 +1029,11 @@ class OrderExecution(KucoinBaseBalance):
         The clientOid is derived from the bot, the number of take profit orders
         it has already placed, the size and the target. A lost acknowledgement
         therefore finds the same order on the next attempt, and a replacement
-        never reuses the identity of a cancelled order.
+        never reuses the identity of a cancelled order. Only
+        ``reconcile_take_profit`` calls this, after deciding a new order is due.
         """
         bot = self.active_bot
         target = bot.deal.take_profit_price
-        if (
-            bot.trailing
-            or bot.take_profit <= 0
-            or target <= 0
-            or self.awaiting_close_confirmation()
-            or self.open_take_profit_orders()
-        ):
-            return
-        qty = (
-            position_qty
-            if position_qty is not None and position_qty > 0
-            else self.current_position_quantity()
-        )
-        if qty <= 0:
-            return
-
         short = bot.position == Position.short
         placed_before = sum(
             1 for order in bot.orders if order.deal_type == DealType.take_profit
@@ -1114,7 +1088,7 @@ class OrderExecution(KucoinBaseBalance):
         bot.add_log(f"Take profit set @ {target} for {qty} contracts")
         self.controller.save(bot)
 
-    def reconcile_take_profit(self, *, position_qty: float | None = None) -> None:
+    def reconcile_take_profit(self) -> None:
         """Keep exactly one native take profit matching what the bot expects.
 
         A fixed take profit applies only while trailing is off. Otherwise, or
@@ -1141,15 +1115,11 @@ class OrderExecution(KucoinBaseBalance):
                 self.cancel_current_sl(deal_type=DealType.take_profit)
             return
 
-        qty = (
-            position_qty
-            if position_qty is not None
-            else self.current_position_quantity()
-        )
+        qty = self.current_position_quantity()
         if qty <= 0:
             return
         if not open_orders:
-            self.place_take_profit(position_qty=qty)
+            self.place_take_profit(qty)
             return
 
         order = open_orders[-1]
@@ -1173,7 +1143,7 @@ class OrderExecution(KucoinBaseBalance):
             bot.add_log("Exchange take profit missing; placing it again.")
             order.status = OrderStatus.CANCELED
             self.controller.save(bot)
-            self.place_take_profit(position_qty=qty)
+            self.place_take_profit(qty)
             return
 
         if abs(exchange_price - bot.deal.take_profit_price) > self.tick_size or (
@@ -1185,7 +1155,7 @@ class OrderExecution(KucoinBaseBalance):
                 "replacing."
             )
             self.cancel_current_sl(deal_type=DealType.take_profit)
-            self.place_take_profit(position_qty=qty)
+            self.place_take_profit(qty)
 
     def should_refresh_trailing_stop_loss(
         self,

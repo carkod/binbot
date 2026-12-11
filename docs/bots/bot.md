@@ -164,9 +164,12 @@ trailing stop keep their own missed-candle close. That close is not part of
 
 ### How the order is kept correct
 
-- `reconcile_take_profit` runs with the stop-loss reconciler. It places the
-  order, places it again if the exchange removed it, and replaces it if the price
-  or size changed (for example after a partial close).
+- `reconcile_take_profit` runs in `update_parameters`, next to the stop-loss
+  reconciler. That happens when the deal opens or is activated again (for
+  example after a save in the terminal or the agent), and when a strategy changes
+  exit parameters. It does not run every tick. Each run places the order, places
+  it again if the exchange removed it, and replaces it if the price or size
+  changed.
 - A triggered order leaves the exchange stop list while its limit order rests.
   The bot does not treat this as a missing order.
 - The order has no stored intent. Its client ID comes from the bot ID, the number

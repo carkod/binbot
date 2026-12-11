@@ -447,7 +447,7 @@ class KucoinPositionDeal(EntryPricing):
 
         return self.active_bot
 
-    def update_parameters(self, *, allow_stop_loss_widening: bool = False) -> BotModel:
+    def update_parameters(self) -> BotModel:
         """
         Update derived prices in-memory and reconcile the on-exchange
         emergency SL with what the bot now expects. The two halves are
@@ -460,7 +460,7 @@ class KucoinPositionDeal(EntryPricing):
             while trailing is off, and cancels it otherwise.
         """
         self.recompute_derived_prices()
-        self.reconcile_exchange_sl(allow_widening=allow_stop_loss_widening)
+        self.reconcile_exchange_sl()
         self.reconcile_take_profit()
         return self.active_bot
 

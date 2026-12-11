@@ -152,8 +152,10 @@ fills at the target or better. It has no persisted intent: its clientOid is
 derived from the bot, the number of take profit orders already placed, the size
 and the target, so a lost acknowledgement adopts the same order and a
 replacement never reuses a cancelled identity. `reconcile_take_profit` runs
-with the stop-loss reconciler: it places, re-places and resizes the order, and
-cancels it when trailing turns on or the position closes. Any native fill
+in `update_parameters`, next to the stop-loss reconciler. That happens when the
+deal opens or is activated again, and when a strategy changes exit parameters;
+it does not run every tick. It places, re-places and resizes the order, and
+cancels it when trailing is on. Any native fill
 cancels the other protective order. Nothing else closes a position at the take
 profit: the streaming lifecycle does not watch the price, and it does not close
 at market if a candle settles beyond the target. See "Take profit" in

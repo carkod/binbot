@@ -91,7 +91,7 @@ def test_native_take_profit_is_a_reduce_only_conditional_limit_at_the_target(
 
     deal.kucoin_futures_api.place_futures_order = place_futures_order
 
-    deal.place_take_profit()
+    deal.place_take_profit(10)
 
     target = TARGETS[position]
     assert len(placed) == 1
@@ -132,7 +132,7 @@ def test_a_lost_acknowledgement_adopts_the_order_instead_of_duplicating_it() -> 
     )
     deal.kucoin_futures_api.place_futures_order = Mock()
 
-    deal.place_take_profit()
+    deal.place_take_profit(10)
 
     deal.kucoin_futures_api.place_futures_order.assert_not_called()
     assert [row.order_id for row in deal.active_bot.orders] == ["tp-lost"]
@@ -147,9 +147,9 @@ def test_a_replacement_take_profit_never_reuses_a_cancelled_order_identity() -> 
         return _placed_response()
 
     deal.kucoin_futures_api.place_futures_order = place_futures_order
-    deal.place_take_profit()
+    deal.place_take_profit(10)
     deal.active_bot.orders[0].status = OrderStatus.CANCELED
-    deal.place_take_profit()
+    deal.place_take_profit(10)
 
     assert len(set(oids)) == 2
 
@@ -175,7 +175,7 @@ def test_reconcile_replaces_a_take_profit_whose_size_drifted() -> None:
     cancelled: list[Any] = []
     placed: list[Any] = []
     deal.cancel_current_sl = lambda **kwargs: cancelled.append(kwargs)
-    deal.place_take_profit = lambda position_qty=None: placed.append(position_qty)
+    deal.place_take_profit = lambda qty: placed.append(qty)
 
     deal.reconcile_take_profit()
 
@@ -213,7 +213,7 @@ def test_reconcile_places_a_take_profit_the_exchange_cancelled() -> None:
     deal.reconcile_take_profit()
 
     assert row.status == OrderStatus.CANCELED
-    deal.place_take_profit.assert_called_once_with(position_qty=10)
+    deal.place_take_profit.assert_called_once_with(10)
 
 
 def test_stop_loss_reconciliation_ignores_the_take_profit_stop_order() -> None:
