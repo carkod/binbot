@@ -35,7 +35,6 @@ from api.tools.price_grid import (
     ceil_decimal,
     floor_decimal,
     protective_stop_price,
-    take_profit_price,
     to_decimal,
 )
 from api.exchange_apis.kucoin.futures.position_sizing import DynamicPositionSizing
@@ -809,33 +808,6 @@ class Lifecycle:
                     DynamicPositionSizing(self.execution).process(
                         current_price, trailing_profit_reached=True
                     )
-
-        # A fixed take profit and trailing are alternative exit modes. The
-        # terminal keeps the fixed percentage when trailing is switched on, so
-        # it must be ignored then or it would close before trailing arms.
-        if (
-            not self.execution.active_bot.trailing
-            and self.execution.active_bot.take_profit > 0
-            and self.execution.active_bot.deal.opening_price > 0
-        ):
-            # Derive the target every tick: bots opened before it was stored
-            # have deal.take_profit_price == 0 and would otherwise never close.
-            target = take_profit_price(
-                self.execution.active_bot.deal.opening_price,
-                self.execution.active_bot.take_profit,
-                direction,
-                self.execution.tick_size,
-            )
-            self.execution.active_bot.deal.take_profit_price = target
-            if target > 0 and (current_price - target) * direction >= 0:
-                self.execution.controller.update_logs(
-                    f"Take profit reached: price {current_price} at target {target}; "
-                    "closing the position.",
-                    self.execution.active_bot,
-                )
-                # close_all confirms the whole position is closed and cancels
-                # the native stops, like every other managed close.
-                return self.execution.close_all(deal_type=DealType.take_profit)
 
         exit_intent = evaluation.signal.exit_intent
         if (

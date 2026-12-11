@@ -1,10 +1,13 @@
 from time import sleep, time
-from uuid import uuid4
+from uuid import NAMESPACE_OID, uuid4, uuid5
 
 from pybinbot.models.deal import ConditionalCloseOrder
-from typing import Any, Callable, Type
+from typing import Callable, Type
 
-from kucoin_universal_sdk.generate.futures.order import GetTradeHistoryReq
+from kucoin_universal_sdk.generate.futures.order import (
+    GetStopOrderListItems,
+    GetTradeHistoryReq,
+)
 from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
 from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
@@ -183,18 +186,20 @@ class OrderExecution(KucoinBaseBalance):
             for order in self.active_bot.orders
         )
 
-    def _cleanup_native_protection_after_close(self) -> None:
-        """Remove exchange-native protection after a confirmed bot-side close."""
+    def cleanup_native_protection_after_close(self) -> None:
+        """Remove exchange-native protection after a confirmed close."""
 
-        try:
-            self.cancel_current_sl()
-        except Exception as exc:
-            # The position is already confirmed closed. A stale reduce-only
-            # stop cannot reopen it, so cleanup failure is safe to retry later.
-            self.active_bot.add_log(
-                "Could not clean up exchange-native protection after the "
-                f"confirmed bot-side close ({exc})."
-            )
+        for deal_type in (None, DealType.take_profit):
+            try:
+                self.cancel_current_sl(deal_type=deal_type)
+            except Exception as exc:
+                # The position is already confirmed closed. A stale reduce-only
+                # order cannot reopen it, so cleanup failure is safe to retry
+                # later.
+                self.active_bot.add_log(
+                    "Could not clean up exchange-native protection after the "
+                    f"confirmed close ({exc})."
+                )
 
     def backfill_position_from_fills(self) -> BotModel:
         self.active_bot.add_log(
@@ -278,11 +283,25 @@ class OrderExecution(KucoinBaseBalance):
         return self.active_bot
 
     def cancel_current_sl(self, *, deal_type: DealType | None = None) -> None:
-        """Cancel only this bot's protection, retaining execution history."""
+        """Cancel only this bot's protection, retaining execution history.
+
+        Without ``deal_type`` it cancels the stop loss and trailing stop, and
+        the persisted conditional-close identity that belongs to them. The
+        native take profit has its own order and is cancelled only when asked
+        for with ``deal_type=DealType.take_profit``.
+        """
+        owns_stop_intent = deal_type != DealType.take_profit
+        cancellable = (
+            {DealType.take_profit}
+            if deal_type == DealType.take_profit
+            else {DealType.stop_loss, DealType.trailing_profit}
+        )
         # A replacement target can have been tightened in memory. Persist it
         # before cancelling protection so a delayed lookup cannot roll it back.
         self.controller.save(self.active_bot)
-        intent = self.active_bot.deal.conditional_close_order
+        intent = (
+            self.active_bot.deal.conditional_close_order if owns_stop_intent else None
+        )
         if intent is not None and intent.order_id is None:
             details = self.kucoin_futures_api.retrieve_order_by_client_oid(
                 intent.client_oid
@@ -291,7 +310,7 @@ class OrderExecution(KucoinBaseBalance):
         owned: dict[str, OrderModel | None] = {
             str(order.order_id): order
             for order in self.active_bot.orders
-            if order.deal_type in {DealType.stop_loss, DealType.trailing_profit}
+            if order.deal_type in cancellable
             and (deal_type is None or order.deal_type == deal_type)
             and order.status not in self.TERMINAL_STOP_ORDER_STATUSES
         }
@@ -310,7 +329,8 @@ class OrderExecution(KucoinBaseBalance):
             ):
                 owned.setdefault(intent.order_id, recorded)
         if not owned:
-            self.active_bot.deal.conditional_close_order = None
+            if owns_stop_intent:
+                self.active_bot.deal.conditional_close_order = None
             return
         untriggered = {
             str(order.id)
@@ -392,8 +412,23 @@ class OrderExecution(KucoinBaseBalance):
                 if recorded_filled_quantity == 0:
                     local_order.qty = 0
                     local_order.price = 0
-        self.active_bot.deal.conditional_close_order = None
+        if owns_stop_intent:
+            self.active_bot.deal.conditional_close_order = None
         self.controller.save(self.active_bot)
+
+    def _is_take_profit_stop(self, order: GetStopOrderListItems) -> bool:
+        """The exchange stop order triggers on the take profit side of the price.
+
+        A long's stop loss triggers downward and its take profit upward; a short
+        is the reverse. Orders that do not report a direction are never the
+        take profit.
+        """
+        take_profit_direction = (
+            GetStopOrderListItems.StopEnum.DOWN
+            if self.active_bot.position == Position.short
+            else GetStopOrderListItems.StopEnum.UP
+        )
+        return order.stop == take_profit_direction
 
     def _bot_known_stop_order(
         self,
@@ -461,7 +496,11 @@ class OrderExecution(KucoinBaseBalance):
         if not stop_orders:
             return True, None, None
 
-        matching_orders: list[Any] = stop_orders
+        # The take profit is a stop order too, on the opposite side of the
+        # price. Without an id, only the stop loss side is wanted.
+        matching_orders: list[GetStopOrderListItems] = [
+            order for order in stop_orders if not self._is_take_profit_stop(order)
+        ]
         if order_id is not None:
             matching_orders = [
                 order for order in stop_orders if str(order.id or "") == order_id
@@ -905,6 +944,8 @@ class OrderExecution(KucoinBaseBalance):
             exchange_qty = (
                 abs(float(raw_exchange_qty)) if raw_exchange_qty is not None else None
             )
+            if self._is_take_profit_stop(exchange_order):
+                continue
             if abs(exchange_price - stop_price) > self.tick_size:
                 continue
             # An explicit fill quantity must not adopt a stop whose size the
@@ -980,6 +1021,171 @@ class OrderExecution(KucoinBaseBalance):
             bot=self.active_bot,
             log_message=f"Stop-limit set @ {stop_price}, limit {limit_price}",
         )
+
+    def open_take_profit_orders(self) -> list[OrderModel]:
+        return [
+            order
+            for order in self.active_bot.orders
+            if order.deal_type == DealType.take_profit
+            and order.status not in self.TERMINAL_STOP_ORDER_STATUSES
+        ]
+
+    def place_take_profit(self, position_qty: float | None = None) -> None:
+        """Place the native fixed take profit: a reduce-only conditional limit.
+
+        It triggers when the trade price reaches ``deal.take_profit_price`` and
+        then rests as a limit order at that price, so it fills at the target or
+        better. Only used when trailing is off.
+
+        The clientOid is derived from the bot, the number of take profit orders
+        it has already placed, the size and the target. A lost acknowledgement
+        therefore finds the same order on the next attempt, and a replacement
+        never reuses the identity of a cancelled order.
+        """
+        bot = self.active_bot
+        target = bot.deal.take_profit_price
+        if (
+            bot.trailing
+            or bot.take_profit <= 0
+            or target <= 0
+            or self.awaiting_close_confirmation()
+            or self.open_take_profit_orders()
+        ):
+            return
+        qty = (
+            position_qty
+            if position_qty is not None and position_qty > 0
+            else self.current_position_quantity()
+        )
+        if qty <= 0:
+            return
+
+        short = bot.position == Position.short
+        placed_before = sum(
+            1 for order in bot.orders if order.deal_type == DealType.take_profit
+        )
+        client_oid = str(
+            uuid5(NAMESPACE_OID, f"{bot.id}:take_profit:{placed_before}:{qty}:{target}")
+        )
+        try:
+            details = self.kucoin_futures_api.retrieve_order_by_client_oid(client_oid)
+        except RestError as exc:
+            if not is_order_not_found(exc):
+                raise
+            details = None
+
+        if details is None:
+            response = self.kucoin_futures_api.place_futures_order(
+                symbol=self.kucoin_symbol,
+                side=AddOrderReq.SideEnum.BUY if short else AddOrderReq.SideEnum.SELL,
+                order_type=OrderType.limit,
+                price=target,
+                size=qty,
+                leverage=bot.futures_leverage,
+                stop=AddOrderReq.StopEnum.DOWN if short else AddOrderReq.StopEnum.UP,
+                stop_price=target,
+                stop_price_type=AddOrderReq.StopPriceTypeEnum.TRADE_PRICE,
+                reduce_only=True,
+                client_oid=client_oid,
+            )
+        else:
+            response = OrderBase(
+                order_id=str(details.id),
+                pair=self.kucoin_symbol,
+                order_type=OrderType.limit,
+                time_in_force="GTC",
+                order_side="buy" if short else "sell",
+                price=float(details.avg_deal_price or 0),
+                qty=float(details.filled_size or 0),
+                timestamp=int(details.created_at or 0),
+                status=OrderStatus.map_from_kucoin_status(details.status.value),
+                deal_type=DealType.take_profit,
+            )
+        response.deal_type = DealType.take_profit
+        response.client_oid = client_oid
+        response.requested_qty = qty
+        response.stop_price = target
+        if response.status == OrderStatus.FILLED and response.qty <= 0:
+            response.status = OrderStatus.CANCELED
+        order = OrderModel(**response.model_dump())
+        bot.orders = [
+            row for row in bot.orders if str(row.order_id) != str(order.order_id)
+        ] + [order]
+        bot.add_log(f"Take profit set @ {target} for {qty} contracts")
+        self.controller.save(bot)
+
+    def reconcile_take_profit(self, *, position_qty: float | None = None) -> None:
+        """Keep exactly one native take profit matching what the bot expects.
+
+        A fixed take profit applies only while trailing is off. Otherwise, or
+        once the position is gone, any resting take profit is cancelled. While
+        it applies:
+          1. no live order: place one;
+          2. the order is gone from the exchange without a fill: place again;
+          3. its price or size drifted (a scale-in, a partial close): replace it.
+        A triggered order leaves the stop list while its limit rests, so
+        absence from the list alone is never read as missing protection.
+        """
+        bot = self.active_bot
+        open_orders = self.open_take_profit_orders()
+        wanted = (
+            bot.status == Status.active
+            and not bot.trailing
+            and bot.take_profit > 0
+            and bot.deal.take_profit_price > 0
+            and not self.awaiting_close_confirmation()
+            and not (bot.deal.closing_qty > 0 and bot.deal.current_position_qty == 0)
+        )
+        if not wanted:
+            if open_orders:
+                self.cancel_current_sl(deal_type=DealType.take_profit)
+            return
+
+        qty = (
+            position_qty
+            if position_qty is not None
+            else self.current_position_quantity()
+        )
+        if qty <= 0:
+            return
+        if not open_orders:
+            self.place_take_profit(position_qty=qty)
+            return
+
+        order = open_orders[-1]
+        exchange_ok, exchange_price, exchange_qty = self._exchange_stop_loss_details(
+            str(order.order_id)
+        )
+        if not exchange_ok:
+            return
+        if exchange_price is None:
+            try:
+                details = self.kucoin_futures_api.retrieve_order(str(order.order_id))
+            except RestError as exc:
+                if not is_order_not_found(exc):
+                    raise
+                details = None
+            if details is not None and (
+                details.is_active or float(details.filled_size or 0) > 0
+            ):
+                # Triggered and resting, or filled: order_updates owns it.
+                return
+            bot.add_log("Exchange take profit missing; placing it again.")
+            order.status = OrderStatus.CANCELED
+            self.controller.save(bot)
+            self.place_take_profit(position_qty=qty)
+            return
+
+        if abs(exchange_price - bot.deal.take_profit_price) > self.tick_size or (
+            exchange_qty is not None and exchange_qty != qty
+        ):
+            bot.add_log(
+                f"Take profit drift detected: exchange {exchange_price} x "
+                f"{exchange_qty}, expected {bot.deal.take_profit_price} x {qty}; "
+                "replacing."
+            )
+            self.cancel_current_sl(deal_type=DealType.take_profit)
+            self.place_take_profit(position_qty=qty)
 
     def should_refresh_trailing_stop_loss(
         self,
@@ -1347,6 +1553,8 @@ class OrderExecution(KucoinBaseBalance):
         ):
             self.active_bot.deal.recovery_cancelled = True
             self.controller.save(self.active_bot)
+        if self.open_take_profit_orders():
+            self.cancel_current_sl(deal_type=DealType.take_profit)
         intent = self.active_bot.deal.conditional_close_order
         conditional_order_id = intent.order_id if intent is not None else None
         if self.active_bot.deal.conditional_close_order is not None or any(
@@ -1440,7 +1648,7 @@ class OrderExecution(KucoinBaseBalance):
                 and self.recovery_source_enabled()
             ):
                 self.active_bot.status = Status.completed
-            self._cleanup_native_protection_after_close()
+            self.cleanup_native_protection_after_close()
             self.controller.update_logs(
                 bot=self.active_bot,
                 log_message=f"Futures position closed successfully ({deal_type.value})",
@@ -1452,7 +1660,7 @@ class OrderExecution(KucoinBaseBalance):
         ):
             # A native stop already recorded the close; do not aggregate old
             # partial reductions into it when retiring a pending increase.
-            self._cleanup_native_protection_after_close()
+            self.cleanup_native_protection_after_close()
         elif (
             not self.active_bot.orders
             and self.active_bot.deal.opening_timestamp == 0

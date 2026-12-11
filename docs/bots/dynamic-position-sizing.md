@@ -49,7 +49,7 @@ approximately 0.06035. At 0.06028 it arms a trailing stop near 0.06208 and adds
 25 percent and resume sizing.
 
 When an increase is unaffordable or below one exchange lot, sizing disables
-itself, leaves trailing enabled, and clears fixed take profit. The armed
+itself and leaves trailing enabled. The armed
 trailing stop is preserved. Normal strategy evaluation and protective exits
 run whether or not sizing is enabled.
 

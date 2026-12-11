@@ -139,11 +139,25 @@ any tighter stop price. Restarting at the same price cannot repeat the increase.
 
 The sizing class checks wallet affordability with `required_margin_for_contracts`
 and the bot's persisted leverage. An unaffordable increase or a quantity below
-one exchange lot disables sizing and clears fixed take profit while preserving
-trailing protection. A fixed take profit applies only when trailing is off: the
-terminal keeps the fixed percentage when trailing is switched on, so the
-lifecycle ignores it then and the position keeps trailing. `take_profit` does
-not define a separate sizing trigger.
+one exchange lot disables sizing while preserving trailing protection. A fixed
+take profit applies only when trailing is off: the terminal keeps the fixed
+percentage when trailing is switched on, so no take profit order is placed then
+and the position keeps trailing. `take_profit` does not define a separate sizing
+trigger.
+
+The fixed take profit is a KuCoin-native reduce-only conditional limit order,
+like the stop loss. It triggers on the trade price at `deal.take_profit_price`
+(up for a long, down for a short) and then rests as a limit at that price, so it
+fills at the target or better. It has no persisted intent: its clientOid is
+derived from the bot, the number of take profit orders already placed, the size
+and the target, so a lost acknowledgement adopts the same order and a
+replacement never reuses a cancelled identity. `reconcile_take_profit` runs
+with the stop-loss reconciler: it places, re-places and resizes the order, and
+cancels it when trailing turns on or the position closes. Any native fill
+cancels the other protective order. Nothing else closes a position at the take
+profit: the streaming lifecycle does not watch the price, and it does not close
+at market if a candle settles beyond the target. See "Take profit" in
+[bots/bot.md](bots/bot.md).
 
 `deal.position_size_order` persists an intent before submission. Recovery looks
 up the original client ID, retains active orders until their terminal fills,

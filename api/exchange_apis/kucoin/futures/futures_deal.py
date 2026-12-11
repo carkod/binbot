@@ -456,9 +456,12 @@ class KucoinPositionDeal(EntryPricing):
           - recompute_derived_prices() is pure and tick-safe.
           - reconcile_exchange_sl() touches the exchange and is gated by
             drift detection + min-move + cooldown to avoid order churn.
+          - reconcile_take_profit() keeps the native fixed take profit in step
+            while trailing is off, and cancels it otherwise.
         """
         self.recompute_derived_prices()
         self.reconcile_exchange_sl(allow_widening=allow_stop_loss_widening)
+        self.reconcile_take_profit()
         return self.active_bot
 
     def open_deal(

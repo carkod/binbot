@@ -523,6 +523,7 @@ class TestPositionManager:
                 self.price_precision = 4
                 self.symbol_info = types.SimpleNamespace(qty_precision=4)
                 self.cancel_current_sl = lambda: None
+                self.cleanup_native_protection_after_close = lambda: None
                 self.matching_exchange_fill_timestamp = lambda order, **kwargs: (
                     order.timestamp
                 )
@@ -698,6 +699,7 @@ class TestPositionManager:
             controller=base.bot_controller,
             bot_crud=types.SimpleNamespace(delete_order=lambda **kwargs: None),
             backfill_position_from_fills=lambda: bot,
+            cleanup_native_protection_after_close=lambda: None,
             matching_exchange_fill_timestamp=lambda order, **kwargs: filled_at,
         )
 

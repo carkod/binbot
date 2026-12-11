@@ -120,6 +120,66 @@ refreshed every 30 seconds. The existing streaming worker collects CVD for the
 registered futures universe regardless of which bot or browser is open. See
 [stored CVD coverage and history limits](../market-cvd.md).
 
+## Take profit (KuCoin futures)
+
+`take_profit` is a percentage from the opening price. For a KuCoin futures bot,
+it becomes a native conditional limit order on the exchange, and nothing else.
+Any source can set it: a strategy, the agent, or a manual save in the terminal.
+Binbot places the order and does not change the value.
+
+The order is reduce-only. It triggers when the trade price reaches
+`deal.take_profit_price` (up for a long, down for a short). It then rests as a
+limit order at that same price.
+
+### Why a limit order
+
+The bot must close at the price that the user set. A limit order fills at the
+target price or at a better price. It does not accept a worse price, so slippage
+cannot lower the profit that was set.
+
+Do not use `take_profit` to protect against risk. If the concern is slippage, or
+the price moving in the opposite direction, use `panic_close`. `panic_close`
+accepts the market price to leave the position. `take_profit` does not.
+
+### No missed-candle behavior
+
+`take_profit` has no fallback. There is no price check in binbot, and there is no
+market close when a candle settles at or beyond the target. If the limit order
+does not fill, it stays on the exchange until it fills, is replaced, or is
+cancelled. The streaming lifecycle does not look at the take profit price.
+
+This is deliberate. A market close would accept slippage, which is the thing that
+`take_profit` must not accept. It also lets the agent or another service manage
+`take_profit` later without binbot changing the result. The stop loss and the
+trailing stop keep their own missed-candle close. That close is not part of
+`take_profit`.
+
+### When it applies
+
+- Only while `trailing` is off. A fixed take profit and trailing are alternative
+  exits. The terminal keeps the `take_profit` value when trailing is switched on.
+  No order is placed then, and any resting take profit order is cancelled.
+- Only while the bot is `active` and holds a position.
+- A bot with `take_profit` set to `0` has no take profit order.
+
+### How the order is kept correct
+
+- `reconcile_take_profit` runs with the stop-loss reconciler. It places the
+  order, places it again if the exchange removed it, and replaces it if the price
+  or size changed (for example after a partial close).
+- A triggered order leaves the exchange stop list while its limit order rests.
+  The bot does not treat this as a missing order.
+- The order has no stored intent. Its client ID comes from the bot ID, the number
+  of take profit orders already placed, the size, and the target price. After a
+  lost response, the bot finds the same order. A replacement order never uses the
+  ID of a cancelled order.
+- The take profit and the stop loss are both stop orders on the same symbol. The
+  stop-loss code ignores the take profit side, and the reverse. Cancelling one
+  does not change the other.
+- When one of the two orders fills, the other is cancelled.
+- A fill is recorded by `order_updates` as a `take_profit` deal type, in the same
+  way as a stop-loss fill.
+
 ## Conditional LIMIT entries (KuCoin futures)
 
 In the dashboard, focusing the stop-loss, trailing-profit, trailing-deviation, or

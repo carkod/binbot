@@ -189,7 +189,6 @@ def test_insufficient_funds_returns_control_to_trailing_without_fixed_tp():
     bot = engine.active_bot
     assert not bot.dynamic_position_sizing
     assert bot.trailing
-    assert bot.take_profit == 0
     assert any("insufficient futures funds" in log for log in bot.logs)
     engine.kucoin_futures_api.futures_order_api.add_order.assert_not_called()
     engine.reconcile_exchange_sl.assert_called_once()

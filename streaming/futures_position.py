@@ -790,6 +790,9 @@ class FuturesPosition(PositionMarket):
                     and self.execution.recovery_source_enabled()
                 ):
                     self.execution.active_bot.status = Status.completed
+                # A native fill ends the position; a stop-loss fill leaves the
+                # take profit resting and a take-profit fill leaves the stop.
+                self.execution.cleanup_native_protection_after_close()
 
     def order_updates(self) -> BotModel:
         """
