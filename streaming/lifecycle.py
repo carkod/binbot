@@ -188,7 +188,8 @@ class Lifecycle:
         bot.trailing_profit = update.trailing_profit
         bot.trailing_deviation = update.trailing_deviation
         if parameters_changed:
-            self.execution.active_bot = self.execution.update_parameters()
+            # Same path as a terminal or agent save: activate the deal again.
+            self.execution.active_bot = self.execution.open_deal()
         if stop_price_changed and update.trailing_stop_price is not None:
             self.execution.active_bot.deal.trailing_stop_loss_price = (
                 update.trailing_stop_price

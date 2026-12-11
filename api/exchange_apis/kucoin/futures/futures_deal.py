@@ -447,23 +447,6 @@ class KucoinPositionDeal(EntryPricing):
 
         return self.active_bot
 
-    def update_parameters(self) -> BotModel:
-        """
-        Update derived prices in-memory and reconcile the on-exchange
-        emergency SL with what the bot now expects. The two halves are
-        deliberately separated:
-
-          - recompute_derived_prices() is pure and tick-safe.
-          - reconcile_exchange_sl() touches the exchange and is gated by
-            drift detection + min-move + cooldown to avoid order churn.
-          - reconcile_take_profit() keeps the native fixed take profit in step
-            while trailing is off, and cancels it otherwise.
-        """
-        self.recompute_derived_prices()
-        self.reconcile_exchange_sl()
-        self.reconcile_take_profit()
-        return self.active_bot
-
     def open_deal(
         self,
         progress: Callable[[int, str], None] | None = None,
@@ -525,10 +508,14 @@ class KucoinPositionDeal(EntryPricing):
                 progress(95, "Waiting for the exchange fill")
             return self.active_bot
 
-        # Entry is filled (opening_price > 0): activate / reactivate.
-        # Disarm any stale trail — parameters may have changed (e.g. Update Deal).
+        # Entry is filled (opening_price > 0): activate / reactivate. This is the
+        # one path for every parameter change: terminal or agent saves and
+        # streaming strategy updates. Disarm any stale trail, recompute derived
+        # prices, then bring the exchange stop loss and take profit in line.
         self.active_bot.deal.trailing_stop_loss_price = 0
-        self.active_bot = self.update_parameters()
+        self.recompute_derived_prices()
+        self.reconcile_exchange_sl()
+        self.reconcile_take_profit()
         if self.active_bot.status != Status.completed:
             self.active_bot.status = Status.active
         self.controller.save(self.active_bot)

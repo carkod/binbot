@@ -425,7 +425,9 @@ def test_open_deal_does_not_reactivate_an_immediately_filled_stop_loss():
         deal.active_bot.deal.closing_timestamp = 2
         return deal.active_bot
 
-    deal.update_parameters = complete_during_parameter_update
+    deal.recompute_derived_prices = lambda: deal.active_bot
+    deal.reconcile_exchange_sl = complete_during_parameter_update
+    deal.reconcile_take_profit = lambda: None
     deal.controller = types.SimpleNamespace(
         save=lambda bot: saved_statuses.append(bot.status),
     )

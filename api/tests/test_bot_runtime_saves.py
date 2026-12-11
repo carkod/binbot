@@ -126,7 +126,7 @@ def test_strategy_save_writes_only_the_configuration_it_changes(
     execution = SimpleNamespace(
         active_bot=bot,
         controller=controller,
-        update_parameters=Mock(return_value=bot),
+        open_deal=Mock(return_value=bot),
     )
     lifecycle = Lifecycle(
         cast(Any, execution),

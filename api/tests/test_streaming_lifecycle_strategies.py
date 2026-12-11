@@ -253,7 +253,7 @@ def test_top_gainer_short_places_refined_stop_through_native_exchange_path():
     lifecycle = cast(Any, Lifecycle.__new__(Lifecycle))
     lifecycle.execution = types.SimpleNamespace(
         active_bot=context.bot,
-        update_parameters=update,
+        open_deal=update,
         place_trailing_stop_loss=place,
         controller=types.SimpleNamespace(save=save),
     )
