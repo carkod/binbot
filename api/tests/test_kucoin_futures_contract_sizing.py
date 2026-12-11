@@ -1693,7 +1693,7 @@ def test_trailing_exit_cancels_pending_increase_and_closes_all_live_contracts(sh
         status=OrderStatus.FILLED,
     )
     deal._close_with_market_fallback = Mock(return_value=[(order, 37, order.price)])
-    deal._cleanup_native_protection_after_close = Mock()
+    deal.cleanup_native_protection_after_close = Mock()
     deal.controller = types.SimpleNamespace(
         save=Mock(side_effect=lambda bot, **kwargs: events.append("save")),
         update_logs=lambda **kwargs: None,
@@ -1744,7 +1744,7 @@ def test_market_only_close_skips_ioc_and_market_closes_whole_live_position(short
         futures_market_api=types.SimpleNamespace(get_full_order_book=order_book),
         place_futures_order=place,
     )
-    deal._cleanup_native_protection_after_close = Mock()
+    deal.cleanup_native_protection_after_close = Mock()
     deal.controller = types.SimpleNamespace(
         save=lambda bot: bot, update_logs=lambda **kwargs: None
     )

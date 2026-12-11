@@ -46,10 +46,6 @@ class DynamicPositionSizing:
         bot = self.execution.active_bot
         bot.dynamic_position_sizing = False
         bot.trailing = True
-        # A fixed TP must not close the position on the very tick that the
-        # failed scale-in hands control back to trailing profit.
-        bot.take_profit = 0
-        bot.deal.take_profit_price = 0
         bot.deal.position_size_reference_price = 0
         bot.add_log(
             f"Dynamic position sizing disabled: {reason}. Using normal trailing profit."
@@ -57,7 +53,7 @@ class DynamicPositionSizing:
         self.execution.recompute_derived_prices()
         self.execution.controller.save(
             bot,
-            configuration_fields={"dynamic_position_sizing", "trailing", "take_profit"},
+            configuration_fields={"dynamic_position_sizing", "trailing"},
         )
         self.execution.reconcile_exchange_sl()
 

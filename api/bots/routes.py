@@ -1,11 +1,8 @@
-import asyncio
 import json
-import logging
-from collections.abc import AsyncIterator, Callable
 from time import time
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlmodel import Session
 from pybinbot import (
@@ -56,54 +53,6 @@ def inactive_symbol_message(session: Session, pair: str) -> str | None:
         return None
     reason = f": {symbol.blacklist_reason}" if symbol.blacklist_reason else ""
     return f"{pair} is not an active symbol and cannot open a new trade{reason}"
-
-
-logger = logging.getLogger(__name__)
-
-
-async def stream_bot_operation(
-    operation: Callable[[Callable[[int, str], None]], BotResponse],
-) -> AsyncIterator[str]:
-    """Run the trade once while sending progress on the same POST response."""
-    loop = asyncio.get_running_loop()
-    updates: asyncio.Queue[tuple[str, dict]] = asyncio.Queue()
-
-    def report(percent: int, message: str) -> None:
-        loop.call_soon_threadsafe(
-            updates.put_nowait,
-            ("progress", {"percent": percent, "message": message}),
-        )
-
-    def run() -> None:
-        try:
-            result = operation(report)
-            loop.call_soon_threadsafe(
-                updates.put_nowait,
-                ("result", {"percent": 100, "response": jsonable_encoder(result)}),
-            )
-        except Exception:
-            logger.exception("Bot operation failed after streaming started")
-            loop.call_soon_threadsafe(
-                updates.put_nowait,
-                (
-                    "error",
-                    {
-                        "message": "Bot operation failed; refresh the bot before retrying."
-                    },
-                ),
-            )
-
-    # An exchange call must finish even if the browser closes the stream.
-    loop.run_in_executor(None, run)
-    while True:
-        try:
-            event, data = await asyncio.wait_for(updates.get(), timeout=15)
-        except TimeoutError:
-            yield ": keepalive\n\n"
-            continue
-        yield f"event: {event}\ndata: {json.dumps(data)}\n\n"
-        if event in {"result", "error"}:
-            return
 
 
 @bot_blueprint.get("/bot", response_model=BotListResponse, tags=["bots"])
@@ -337,7 +286,6 @@ def delete_bots(
 @bot_blueprint.post("/bot/activate/{bot_id}", response_model=BotResponse, tags=["bots"])
 def activate_bot(
     bot_id: str,
-    request: Request,
     session: Session = Depends(get_session),
     _: UserTokenData = Depends(get_current_user),
 ):
@@ -345,52 +293,42 @@ def activate_bot(
     bot_row = crud.get_one(bot_id=bot_id)
     bot_model = BotModel.dump_from_table(bot_row)
     deal_gateway = DealGateway(bot_model, db_table=BotTable)
+    # Bots are ephemeral: a completed trade is never reopened.
+    if bot_row.status == Status.completed:
+        return BotResponse(
+            message="Completed bots can't be reactivated; create a new bot.",
+            data=bot_model,
+            error=1,
+        )
     # Activating an active or pending bot updates the trade it already has;
     # any other status opens a new one, which an inactive symbol refuses.
-    inactive_reason = None
     if bot_row.status not in (Status.active, Status.pending):
         inactive_reason = inactive_symbol_message(session, bot_row.pair)
-
-    def run(progress: Callable[[int, str], None] | None = None) -> BotResponse:
-        if progress:
-            progress(20, "Bot loaded; preparing activation")
         if inactive_reason:
             deal_gateway.update_logs(inactive_reason)
             return BotResponse(message=inactive_reason, data=bot_model, error=1)
-        try:
-            activated_bot = deal_gateway.open_deal(progress=progress)
-            message = "Successfully activated bot."
-            if activated_bot.status == Status.pending:
-                message = "Entry order submitted; bot pending exchange fill."
-            elif bot_row.status == Status.active:
-                message = "Successfully updated bot."
-            return BotResponse(message=message, data=activated_bot)
-        except ConditionalEntryClosed as e:
-            return BotResponse(
-                message=str(e), data=deal_gateway.deal.active_bot, error=1
-            )
-        except EntryLiquidityError as e:
-            updated_bot = BotModel.dump_from_table(
-                BotTableCrud().get_one(bot_id=bot_id)
-            )
-            return BotResponse(message=str(e), data=updated_bot, error=1)
-        except (BinbotErrors, BinanceErrors, RestError) as e:
-            if bot_model.entry_mode == EntryMode.conditional_limit:
-                current_bot = deal_gateway.deal.active_bot
-                if current_bot.logs and current_bot.logs[-1].partition("] ")[2] == (
-                    f"Conditional entry deferred: {e}"
-                ):
-                    return BotResponse(message=str(e), data=current_bot, error=1)
-            deal_gateway.update_logs(str(e))
-            return BotResponse(message=str(e), data=bot_model, error=1)
-
-    if "text/event-stream" in request.headers.get("accept", ""):
-        return StreamingResponse(
-            stream_bot_operation(run),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
-    return run()
+    try:
+        activated_bot = deal_gateway.open_deal()
+        message = "Successfully activated bot."
+        if activated_bot.status == Status.pending:
+            message = "Entry order submitted; bot pending exchange fill."
+        elif bot_row.status == Status.active:
+            message = "Successfully updated bot."
+        return BotResponse(message=message, data=activated_bot)
+    except ConditionalEntryClosed as e:
+        return BotResponse(message=str(e), data=deal_gateway.deal.active_bot, error=1)
+    except EntryLiquidityError as e:
+        updated_bot = BotModel.dump_from_table(BotTableCrud().get_one(bot_id=bot_id))
+        return BotResponse(message=str(e), data=updated_bot, error=1)
+    except (BinbotErrors, BinanceErrors, RestError) as e:
+        if bot_model.entry_mode == EntryMode.conditional_limit:
+            current_bot = deal_gateway.deal.active_bot
+            if current_bot.logs and current_bot.logs[-1].partition("] ")[2] == (
+                f"Conditional entry deferred: {e}"
+            ):
+                return BotResponse(message=str(e), data=current_bot, error=1)
+        deal_gateway.update_logs(str(e))
+        return BotResponse(message=str(e), data=bot_model, error=1)
 
 
 @bot_blueprint.post(
@@ -398,7 +336,6 @@ def activate_bot(
 )
 def deactivate_bot(
     bot_id: str,
-    request: Request,
     algorithmic_close: bool = False,
     session: Session = Depends(get_session),
     _: UserTokenData = Depends(get_current_user),
@@ -418,28 +355,14 @@ def deactivate_bot(
 
     bot_model = BotModel.dump_from_table(bot_row)
     deal_gateway = DealGateway(bot_model, db_table=BotTable)
-
-    def run(progress: Callable[[int, str], None] | None = None) -> BotResponse:
-        if progress:
-            progress(20, "Bot loaded; preparing close")
-        try:
-            deactivated_bot = deal_gateway.deactivation(
-                algorithmic_close=algorithmic_close, progress=progress
-            )
-            return BotResponse(
-                message="Successfully triggered panic sell! Bot deactivated.",
-                data=deactivated_bot,
-            )
-        except BinbotErrors as e:
-            return BotResponse(message=e.message, data=bot_model, error=1)
-
-    if "text/event-stream" in request.headers.get("accept", ""):
-        return StreamingResponse(
-            stream_bot_operation(run),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    try:
+        deactivated_bot = deal_gateway.deactivation(algorithmic_close=algorithmic_close)
+        return BotResponse(
+            message="Successfully triggered panic sell! Bot deactivated.",
+            data=deactivated_bot,
         )
-    return run()
+    except BinbotErrors as e:
+        return BotResponse(message=e.message, data=bot_model, error=1)
 
 
 @bot_blueprint.post("/bot/errors/{bot_id}", response_model=BotResponse, tags=["bots"])

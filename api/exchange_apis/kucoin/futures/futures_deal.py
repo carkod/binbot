@@ -1,7 +1,6 @@
 from decimal import Decimal, ROUND_DOWN
 from uuid import uuid4
 
-from typing import Callable
 
 from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
 from kucoin_universal_sdk.model.common import RestError
@@ -447,28 +446,7 @@ class KucoinPositionDeal(EntryPricing):
 
         return self.active_bot
 
-    def update_parameters(self, *, allow_stop_loss_widening: bool = False) -> BotModel:
-        """
-        Update derived prices in-memory and reconcile the on-exchange
-        emergency SL with what the bot now expects. The two halves are
-        deliberately separated:
-
-          - recompute_derived_prices() is pure and tick-safe.
-          - reconcile_exchange_sl() touches the exchange and is gated by
-            drift detection + min-move + cooldown to avoid order churn.
-        """
-        self.recompute_derived_prices()
-        self.reconcile_exchange_sl(allow_widening=allow_stop_loss_widening)
-        return self.active_bot
-
-    def open_deal(
-        self,
-        progress: Callable[[int, str], None] | None = None,
-    ) -> BotModel:
-        if self.active_bot.status == Status.closed:
-            return self.active_bot
-        if progress:
-            progress(35, "Preparing the futures entry")
+    def open_deal(self) -> BotModel:
         if (
             self.active_bot.dynamic_position_sizing
             and self.active_bot.recovery_params is not None
@@ -491,12 +469,8 @@ class KucoinPositionDeal(EntryPricing):
                 and self.active_bot.deal.entry_client_oid is None
                 and self.active_bot.status != Status.pending
             ):
-                # Manual activation arms the candidate, then submits its limit
-                # order below. A pending bot is already armed (streaming retry
-                # while waiting for a slot) and must not be re-armed here.
+                # Activation arms a new candidate; a pending one is already armed.
                 ConditionalEntry(self).arm()
-            if progress:
-                progress(45, "Submitting the entry order")
             self.active_bot.add_log(
                 f"Opening new future deal for {self.kucoin_symbol}..."
             )
@@ -506,8 +480,6 @@ class KucoinPositionDeal(EntryPricing):
                 and self.active_bot.deal.entry_client_oid is None
             ):
                 return self.active_bot
-            if progress:
-                progress(75, "Entry order submitted")
 
         # Entry not filled yet (opening_price == 0): leave the bot pending and
         # return. order_updates() will promote it to active once KuCoin confirms
@@ -518,17 +490,17 @@ class KucoinPositionDeal(EntryPricing):
                 "Entry order is live but not yet filled; bot set to pending."
             )
             self.controller.save(self.active_bot)
-            if progress:
-                progress(95, "Waiting for the exchange fill")
             return self.active_bot
 
-        # Entry is filled (opening_price > 0): activate / reactivate.
-        # Disarm any stale trail — parameters may have changed (e.g. Update Deal).
+        # Entry is filled (opening_price > 0): activate / reactivate. This is the
+        # one path for every parameter change: terminal or agent saves and
+        # streaming strategy updates. Disarm any stale trail, recompute derived
+        # prices, then bring the exchange stop loss and take profit in line.
         self.active_bot.deal.trailing_stop_loss_price = 0
-        self.active_bot = self.update_parameters()
+        self.recompute_derived_prices()
+        self.reconcile_exchange_sl()
+        self.reconcile_take_profit()
         if self.active_bot.status != Status.completed:
             self.active_bot.status = Status.active
         self.controller.save(self.active_bot)
-        if progress:
-            progress(95, "Bot state saved")
         return self.active_bot

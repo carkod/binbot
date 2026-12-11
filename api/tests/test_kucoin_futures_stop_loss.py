@@ -111,40 +111,6 @@ def _make_lifecycle(*, interval_ms: int = 15 * 60 * 1000, **kwargs) -> Lifecycle
     )
 
 
-@pytest.mark.parametrize(
-    "position,price,target,closes",
-    [
-        (Position.short, 97.5, 97.6, True),
-        (Position.short, 97.7, 97.6, False),
-        (Position.long, 102.4, 102.4, True),
-        (Position.long, 102.39, 102.4, False),
-    ],
-)
-def test_take_profit_closes_the_whole_position_once_price_reaches_target(
-    position, price, target, closes
-) -> None:
-    """Production never stored deal.take_profit_price, so the target is derived
-    from take_profit and the entry, and the close goes through close_all."""
-    deal = _make_lifecycle(position=position)
-    deal.klines = []
-    deal.btc_klines = []
-    deal.execution.active_bot.take_profit = 2.4
-    deal.execution.active_bot.deal.stop_loss_price = (
-        102.0 if position == Position.short else 98.0
-    )
-    assert deal.execution.active_bot.deal.take_profit_price == 0
-    close_all = Mock(return_value=deal.execution.active_bot)
-    cast(Any, deal.execution).close_all = close_all
-
-    Lifecycle.exit(deal, close_price=price)
-
-    assert deal.execution.active_bot.deal.take_profit_price == target
-    if closes:
-        close_all.assert_called_once_with(deal_type=DealType.take_profit)
-    else:
-        close_all.assert_not_called()
-
-
 @pytest.mark.parametrize("position", [Position.long, Position.short])
 def test_trailing_mode_ignores_a_retained_fixed_take_profit(position) -> None:
     """The terminal keeps the fixed 2.3% when trailing is switched on; the bot
@@ -459,7 +425,9 @@ def test_open_deal_does_not_reactivate_an_immediately_filled_stop_loss():
         deal.active_bot.deal.closing_timestamp = 2
         return deal.active_bot
 
-    deal.update_parameters = complete_during_parameter_update
+    deal.recompute_derived_prices = lambda: deal.active_bot
+    deal.reconcile_exchange_sl = complete_during_parameter_update
+    deal.reconcile_take_profit = lambda: None
     deal.controller = types.SimpleNamespace(
         save=lambda bot: saved_statuses.append(bot.status),
     )
@@ -527,21 +495,6 @@ def test_should_replace_stop_loss_order_blocks_worse_move():
             last_replace_ts_ms=None,
         )
         is False
-    )
-
-
-def test_should_replace_stop_loss_order_allows_explicit_volatility_widening():
-    deal = _make_deal()
-
-    assert (
-        KucoinPositionDeal.should_replace_stop_loss_order(
-            deal,
-            current_stop_price=98.0,
-            new_stop_price=90.0,
-            last_replace_ts_ms=None,
-            allow_widening=True,
-        )
-        is True
     )
 
 
@@ -1514,50 +1467,6 @@ def test_reconcile_exchange_sl_replaces_after_drift_once_ratchet_is_material():
     KucoinPositionDeal.reconcile_exchange_sl(deal)
 
     assert calls == ["cancel", "place"]
-
-
-def test_reconcile_exchange_sl_replaces_tighter_live_stop_for_favorable_trend():
-    calls: list[str] = []
-    old_timestamp = int(time() * 1000) - 60_000
-    deal = _make_deal(stop_loss_price=90.0)
-    deal.active_bot.orders = [
-        OrderModel(
-            order_id="sl-1",
-            order_type="market",
-            pair="BEATUSDT",
-            order_side="sell",
-            qty=1,
-            price=0.0,
-            status=OrderStatus.NEW,
-            timestamp=old_timestamp,
-            time_in_force="GTC",
-            deal_type=DealType.stop_loss,
-        )
-    ]
-    deal.kucoin_futures_api = types.SimpleNamespace(
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="98.0", id="sl-1")
-        ],
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
-    )
-    deal.cancel_current_sl = lambda **kwargs: calls.append("cancel")
-    deal.place_stop_loss = lambda **kwargs: calls.append("place")
-
-    KucoinPositionDeal.reconcile_exchange_sl(deal, allow_widening=True)
-
-    assert calls == ["cancel", "place"]
-    assert any(
-        "volatility expansion widened" in message for message in deal.active_bot.logs
-    )
 
 
 @pytest.mark.parametrize("position", [Position.long, Position.short])

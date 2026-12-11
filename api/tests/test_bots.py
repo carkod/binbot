@@ -500,7 +500,7 @@ def test_inactive_symbol_cannot_create_a_new_bot(
         assert not session.exec(select(BotTable).where(BotTable.pair == pair)).all()
 
 
-@mark.parametrize("status", [Status.inactive, Status.completed, Status.error])
+@mark.parametrize("status", [Status.inactive, Status.error])
 def test_inactive_symbol_refuses_activation_that_opens_a_new_trade(
     client: TestClient, create_test_tables, mock_deal_gateway, status
 ):
@@ -522,6 +522,29 @@ def test_inactive_symbol_refuses_activation_that_opens_a_new_trade(
 
     assert response.json()["error"] == 1
     assert "not an active symbol" in response.json()["message"]
+    mock_deal_gateway["open"].assert_not_called()
+
+
+def test_a_completed_bot_is_never_reactivated(
+    client: TestClient, create_test_tables, mock_deal_gateway
+):
+    pair = "DONEUSDTM"
+    add_symbol(create_test_tables, pair, active=True)
+    created = client.post(
+        "/bot", json={"pair": pair, "fiat": "USDC", "market_type": "FUTURES"}
+    )
+    bot_id = created.json()["data"]["id"]
+    with Session(create_test_tables) as session:
+        row = session.get(BotTable, UUID(bot_id))
+        assert row is not None
+        row.status = Status.completed
+        session.add(row)
+        session.commit()
+
+    response = client.post(f"/bot/activate/{bot_id}")
+
+    assert response.json()["error"] == 1
+    assert "can't be reactivated" in response.json()["message"]
     mock_deal_gateway["open"].assert_not_called()
 
 
@@ -607,29 +630,6 @@ def test_activate_by_id(client: TestClient, mock_deal_gateway, bot_models):
     assert client.get(f"/bot/activate/{mock_activate_id}").status_code == 405
 
 
-def test_activate_stream_sends_progress_then_result(
-    client: TestClient, mock_deal_gateway, bot_models
-):
-    bot_id = "44db75ee-15c2-4a48-a346-4ffdc3ac5506"
-
-    def open_with_progress(progress):
-        progress(45, "Submitting the entry order")
-        return bot_models["epic"]
-
-    mock_deal_gateway["open"].side_effect = open_with_progress
-    response = client.post(
-        f"/bot/activate/{bot_id}", headers={"Accept": "text/event-stream"}
-    )
-
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/event-stream")
-    assert "event: progress" in response.text
-    assert '"percent": 45' in response.text
-    assert "event: result" in response.text
-    assert '"percent": 100' in response.text
-    mock_deal_gateway["open"].assert_called_once()
-
-
 def test_deactivate(client: TestClient, mock_deal_gateway, bot_models):
     deactivate_id = "ebda4958-837c-4544-bf97-9bf449698152"
     response = client.post(f"/bot/deactivate/{deactivate_id}")
@@ -639,9 +639,7 @@ def test_deactivate(client: TestClient, mock_deal_gateway, bot_models):
     assert content["data"]["pair"] == bot_models["active"].pair
     assert content["data"]["fiat"] == bot_models["active"].fiat
     assert content["data"]["fiat_order_size"] == bot_models["active"].fiat_order_size
-    mock_deal_gateway["deactivate"].assert_called_once_with(
-        algorithmic_close=False, progress=None
-    )
+    mock_deal_gateway["deactivate"].assert_called_once_with(algorithmic_close=False)
     assert client.delete(f"/bot/deactivate/{deactivate_id}").status_code == 405
 
 
@@ -656,23 +654,7 @@ def test_deactivate_algorithmic_close(
     assert content["data"]["pair"] == bot_models["active"].pair
     assert content["data"]["fiat"] == bot_models["active"].fiat
     assert content["data"]["fiat_order_size"] == bot_models["active"].fiat_order_size
-    mock_deal_gateway["deactivate"].assert_called_once_with(
-        algorithmic_close=True, progress=None
-    )
-
-
-def test_deactivate_stream_reports_close_result(client: TestClient, mock_deal_gateway):
-    bot_id = "ebda4958-837c-4544-bf97-9bf449698152"
-    response = client.post(
-        f"/bot/deactivate/{bot_id}?algorithmic_close=true",
-        headers={"Accept": "text/event-stream"},
-    )
-
-    assert response.status_code == 200
-    assert "event: progress" in response.text
-    assert "event: result" in response.text
-    mock_deal_gateway["deactivate"].assert_called_once()
-    assert mock_deal_gateway["deactivate"].call_args.kwargs["algorithmic_close"]
+    mock_deal_gateway["deactivate"].assert_called_once_with(algorithmic_close=True)
 
 
 def test_post_bot_errors_str(client: TestClient):

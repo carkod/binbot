@@ -42,7 +42,6 @@ class LifecycleParameterUpdate:
     stop_loss: float
     trailing_profit: float
     trailing_deviation: float
-    allow_stop_loss_widening: bool = False
     trailing_stop_floor_at_entry: bool = False
     trailing_stop_price: float | None = None
 

@@ -126,7 +126,7 @@ def test_strategy_save_writes_only_the_configuration_it_changes(
     execution = SimpleNamespace(
         active_bot=bot,
         controller=controller,
-        update_parameters=Mock(return_value=bot),
+        open_deal=Mock(return_value=bot),
     )
     lifecycle = Lifecycle(
         cast(Any, execution),
@@ -182,7 +182,6 @@ def test_sizing_fallback_saves_its_configuration_without_restoring_old_exit_para
     refreshed = client.get(f"/bot/{bot.id}").json()["data"]
     assert refreshed["dynamic_position_sizing"] is False
     assert refreshed["trailing"] is True
-    assert refreshed["take_profit"] == 0
     assert refreshed["trailing_deviation"] == 1.65
 
 

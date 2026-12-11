@@ -35,7 +35,6 @@ from api.tools.price_grid import (
     ceil_decimal,
     floor_decimal,
     protective_stop_price,
-    take_profit_price,
     to_decimal,
 )
 from api.exchange_apis.kucoin.futures.position_sizing import DynamicPositionSizing
@@ -180,11 +179,7 @@ class Lifecycle:
             update.trailing_stop_price is not None
             and update.trailing_stop_price != bot.deal.trailing_stop_loss_price
         )
-        if (
-            not parameters_changed
-            and not update.allow_stop_loss_widening
-            and not stop_price_changed
-        ):
+        if not parameters_changed and not stop_price_changed:
             if signal.log_messages:
                 self.execution.controller.save(bot)
             return
@@ -192,10 +187,9 @@ class Lifecycle:
         bot.stop_loss = update.stop_loss
         bot.trailing_profit = update.trailing_profit
         bot.trailing_deviation = update.trailing_deviation
-        if parameters_changed or update.allow_stop_loss_widening:
-            self.execution.active_bot = self.execution.update_parameters(
-                allow_stop_loss_widening=update.allow_stop_loss_widening,
-            )
+        if parameters_changed:
+            # Same path as a terminal or agent save: activate the deal again.
+            self.execution.active_bot = self.execution.open_deal()
         if stop_price_changed and update.trailing_stop_price is not None:
             self.execution.active_bot.deal.trailing_stop_loss_price = (
                 update.trailing_stop_price
@@ -809,33 +803,6 @@ class Lifecycle:
                     DynamicPositionSizing(self.execution).process(
                         current_price, trailing_profit_reached=True
                     )
-
-        # A fixed take profit and trailing are alternative exit modes. The
-        # terminal keeps the fixed percentage when trailing is switched on, so
-        # it must be ignored then or it would close before trailing arms.
-        if (
-            not self.execution.active_bot.trailing
-            and self.execution.active_bot.take_profit > 0
-            and self.execution.active_bot.deal.opening_price > 0
-        ):
-            # Derive the target every tick: bots opened before it was stored
-            # have deal.take_profit_price == 0 and would otherwise never close.
-            target = take_profit_price(
-                self.execution.active_bot.deal.opening_price,
-                self.execution.active_bot.take_profit,
-                direction,
-                self.execution.tick_size,
-            )
-            self.execution.active_bot.deal.take_profit_price = target
-            if target > 0 and (current_price - target) * direction >= 0:
-                self.execution.controller.update_logs(
-                    f"Take profit reached: price {current_price} at target {target}; "
-                    "closing the position.",
-                    self.execution.active_bot,
-                )
-                # close_all confirms the whole position is closed and cancels
-                # the native stops, like every other managed close.
-                return self.execution.close_all(deal_type=DealType.take_profit)
 
         exit_intent = evaluation.signal.exit_intent
         if (

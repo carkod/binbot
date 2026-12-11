@@ -63,7 +63,7 @@ export interface UserResponse extends StandardResponse {
   data: User;
 }
 
-const userMutationQuery = async <T>(
+export const userMutationQuery = async <T>(
   args: {
     url: string;
     method: string;
