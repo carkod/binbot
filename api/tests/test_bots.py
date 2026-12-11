@@ -500,7 +500,7 @@ def test_inactive_symbol_cannot_create_a_new_bot(
         assert not session.exec(select(BotTable).where(BotTable.pair == pair)).all()
 
 
-@mark.parametrize("status", [Status.inactive, Status.completed, Status.error])
+@mark.parametrize("status", [Status.inactive, Status.error])
 def test_inactive_symbol_refuses_activation_that_opens_a_new_trade(
     client: TestClient, create_test_tables, mock_deal_gateway, status
 ):
@@ -522,6 +522,29 @@ def test_inactive_symbol_refuses_activation_that_opens_a_new_trade(
 
     assert response.json()["error"] == 1
     assert "not an active symbol" in response.json()["message"]
+    mock_deal_gateway["open"].assert_not_called()
+
+
+def test_a_completed_bot_is_never_reactivated(
+    client: TestClient, create_test_tables, mock_deal_gateway
+):
+    pair = "DONEUSDTM"
+    add_symbol(create_test_tables, pair, active=True)
+    created = client.post(
+        "/bot", json={"pair": pair, "fiat": "USDC", "market_type": "FUTURES"}
+    )
+    bot_id = created.json()["data"]["id"]
+    with Session(create_test_tables) as session:
+        row = session.get(BotTable, UUID(bot_id))
+        assert row is not None
+        row.status = Status.completed
+        session.add(row)
+        session.commit()
+
+    response = client.post(f"/bot/activate/{bot_id}")
+
+    assert response.json()["error"] == 1
+    assert "can't be reactivated" in response.json()["message"]
     mock_deal_gateway["open"].assert_not_called()
 
 

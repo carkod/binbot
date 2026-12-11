@@ -293,6 +293,13 @@ def activate_bot(
     bot_row = crud.get_one(bot_id=bot_id)
     bot_model = BotModel.dump_from_table(bot_row)
     deal_gateway = DealGateway(bot_model, db_table=BotTable)
+    # Bots are ephemeral: a completed trade is never reopened.
+    if bot_row.status == Status.completed:
+        return BotResponse(
+            message="Completed bots can't be reactivated; create a new bot.",
+            data=bot_model,
+            error=1,
+        )
     # Activating an active or pending bot updates the trade it already has;
     # any other status opens a new one, which an inactive symbol refuses.
     if bot_row.status not in (Status.active, Status.pending):
