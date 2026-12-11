@@ -159,7 +159,9 @@ trailing stop keep their own missed-candle close. That close is not part of
 - Only while `trailing` is off. A fixed take profit and trailing are alternative
   exits. The terminal keeps the `take_profit` value when trailing is switched on.
   No order is placed then, and any resting take profit order is cancelled.
-- Only while the bot is `active` and holds a position.
+- Only once the entry has filled (`deal.opening_price` above 0) and the
+  position is open. The order is placed in the same `open_deal` run that moves
+  a filled entry from `pending` to `active`.
 - A bot with `take_profit` set to `0` has no take profit order.
 
 ### How the order is kept correct
@@ -171,7 +173,8 @@ trailing stop keep their own missed-candle close. That close is not part of
   it again if the exchange removed it, and replaces it if the price or size
   changed.
 - A triggered order leaves the exchange stop list while its limit order rests.
-  The bot does not treat this as a missing order.
+  The bot does not treat this as a missing order. It reads the resting limit's
+  price and size from the order itself, so a changed target still replaces it.
 - The order has no stored intent. Its client ID comes from the bot ID, the number
   of take profit orders already placed, the size, and the target price. After a
   lost response, the bot finds the same order. A replacement order never uses the
@@ -181,7 +184,8 @@ trailing stop keep their own missed-candle close. That close is not part of
   does not change the other.
 - When one of the two orders fills, the other is cancelled.
 - A fill is recorded by `order_updates` as a `take_profit` deal type, in the same
-  way as a stop-loss fill.
+  way as a stop-loss fill. If a panic close follows a partial take profit fill,
+  the close price and quantity include that earlier fill.
 
 ## Conditional LIMIT entries (KuCoin futures)
 

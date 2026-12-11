@@ -1,8 +1,7 @@
 import type { StandardResponse } from "../../utils/api.types";
 import { createEntityAdapter } from "@reduxjs/toolkit";
 import { notifification, readApiResponse } from "../../utils/api";
-import { streamBotOperation } from "../../utils/botOperationStream";
-import { userApiSlice } from "../userApiSlice";
+import { userApiSlice, userMutationQuery } from "../userApiSlice";
 import type { Bot, BotEntity } from "./botInitialState";
 import { computeTotalProfit } from "./profits";
 import { BotStatus } from "../../utils/enums";
@@ -147,20 +146,32 @@ export const botsApiSlice = userApiSlice.injectEndpoints({
         readApiResponse(response, true),
     }),
     activateBot: build.mutation<BotDetailsState, string>({
-      queryFn: (id) =>
-        streamBotOperation(
-          `${import.meta.env.VITE_ACTIVATE_BOT}/${id}`,
-          "Activating bot",
-          false,
-        ),
+      queryFn: async (id, api, extraOptions) => {
+        const result = await userMutationQuery<Bot>(
+          { url: `${import.meta.env.VITE_ACTIVATE_BOT}/${id}`, method: "POST" },
+          api,
+          extraOptions,
+          "Bot activation failed",
+        );
+
+        return "error" in result ? result : { data: { bot: result.data } };
+      },
       invalidatesTags: ["bots", "bot"],
     }),
     deactivateBot: build.mutation<SingleBotResponse, string>({
-      queryFn: (id) =>
-        streamBotOperation(
-          `${import.meta.env.VITE_DEACTIVATE_BOT}/${id}`,
-          "Closing bot",
-        ),
+      queryFn: async (id, api, extraOptions) => {
+        const result = await userMutationQuery<Bot>(
+          {
+            url: `${import.meta.env.VITE_DEACTIVATE_BOT}/${id}`,
+            method: "POST",
+          },
+          api,
+          extraOptions,
+          "Closing bot failed",
+        );
+
+        return "error" in result ? result : { data: { bot: result.data } };
+      },
       invalidatesTags: ["bots", "bot"],
     }),
     getAlgoRanking: build.query<AlgoRankingItem[], void>({

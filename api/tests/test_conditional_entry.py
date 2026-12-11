@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from fastapi import Request
 from pybinbot import (
     BinbotErrors,
     BotModel,
@@ -784,17 +783,13 @@ def test_activation_returns_current_conditional_failure_logs_without_double_logg
     monkeypatch.setattr(BotModel, "dump_from_table", staticmethod(lambda row: row))
     gateway = SimpleNamespace(
         deal=execution,
-        open_deal=lambda **kwargs: execution.open_deal(),
+        open_deal=execution.open_deal,
         update_logs=Mock(),
     )
     monkeypatch.setattr("api.bots.routes.DealGateway", lambda *args, **kwargs: gateway)
 
     with Session() as session:
-        response = activate_bot(
-            str(loaded_bot.id),
-            Request({"type": "http", "headers": []}),
-            session=session,
-        )
+        response = activate_bot(str(loaded_bot.id), session=session)
 
     assert response.error == 1
     assert response.data is execution.active_bot

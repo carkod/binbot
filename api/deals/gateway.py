@@ -1,4 +1,4 @@
-from typing import Callable, Type, Union
+from typing import Type, Union
 
 from pybinbot import BotModel, BinbotErrors, EntryMode, ExchangeId, MarketType, Position
 
@@ -53,17 +53,10 @@ class DealGateway:
             else:
                 self.deal = BinanceLongDeal(bot, db_table=db_table)
 
-    def open_deal(
-        self,
-        progress: Callable[[int, str], None] | None = None,
-    ) -> BotModel:
+    def open_deal(self) -> BotModel:
         """
         Abstract method for opening deals during creation
         """
-        if isinstance(self.deal, KucoinPositionDeal):
-            return self.deal.open_deal(progress=progress)
-        if progress:
-            progress(40, "Submitting the entry order")
         return self.deal.open_deal()
 
     def update_logs(self, message: str | list[str]) -> BotTable:
@@ -72,20 +65,10 @@ class DealGateway:
         """
         return self.deal.controller.update_logs(bot=self.bot, log_message=message)
 
-    def deactivation(
-        self,
-        algorithmic_close: bool = False,
-        progress: Callable[[int, str], None] | None = None,
-    ) -> BotModel:
+    def deactivation(self, algorithmic_close: bool = False) -> BotModel:
         """
         Abstract method for deactivation (which is pretty much closing all deals) during bot runtime
         """
-        if isinstance(self.deal, KucoinPositionDeal):
-            return self.deal.close_all(
-                algorithmic_close=algorithmic_close, progress=progress
-            )
-        if progress:
-            progress(40, "Closing exchange position")
         return self.deal.close_all(algorithmic_close=algorithmic_close)
 
     def deal_exit_orchestration(

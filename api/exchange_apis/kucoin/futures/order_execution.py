@@ -2,7 +2,7 @@ from time import sleep, time
 from uuid import NAMESPACE_OID, uuid4, uuid5
 
 from pybinbot.models.deal import ConditionalCloseOrder
-from typing import Callable, Type
+from typing import Type
 
 from kucoin_universal_sdk.generate.futures.order import (
     GetStopOrderListItems,
@@ -1091,19 +1091,23 @@ class OrderExecution(KucoinBaseBalance):
     def reconcile_take_profit(self) -> None:
         """Keep exactly one native take profit matching what the bot expects.
 
-        A fixed take profit applies only while trailing is off. Otherwise, or
-        once the position is gone, any resting take profit is cancelled. While
-        it applies:
+        A fixed take profit applies once the entry has filled and only while
+        trailing is off. Otherwise, or once the position is gone, any resting
+        take profit is cancelled. While it applies:
           1. no live order: place one;
           2. the order is gone from the exchange without a fill: place again;
-          3. its price or size drifted (a scale-in, a partial close): replace it.
-        A triggered order leaves the stop list while its limit rests, so
-        absence from the list alone is never read as missing protection.
+          3. its price or size differs from the target and position: replace it.
+        A triggered order leaves the stop list while its limit rests, so its
+        price and size are read from the order itself; absence from the list
+        alone is never read as missing protection.
+
+        The filled entry, not the bot status, decides: open_deal reconciles a
+        just-filled entry before it promotes the bot from pending to active.
         """
         bot = self.active_bot
         open_orders = self.open_take_profit_orders()
         wanted = (
-            bot.status == Status.active
+            bot.deal.opening_price > 0
             and not bot.trailing
             and bot.take_profit > 0
             and bot.deal.take_profit_price > 0
@@ -1135,16 +1139,19 @@ class OrderExecution(KucoinBaseBalance):
                 if not is_order_not_found(exc):
                     raise
                 details = None
-            if details is not None and (
-                details.is_active or float(details.filled_size or 0) > 0
-            ):
-                # Triggered and resting, or filled: order_updates owns it.
+            if details is not None and float(details.filled_size or 0) > 0:
+                # Filling or filled: order_updates owns it.
                 return
-            bot.add_log("Exchange take profit missing; placing it again.")
-            order.status = OrderStatus.CANCELED
-            self.controller.save(bot)
-            self.place_take_profit(qty)
-            return
+            if details is None or not details.is_active:
+                bot.add_log("Exchange take profit missing; placing it again.")
+                order.status = OrderStatus.CANCELED
+                self.controller.save(bot)
+                self.place_take_profit(qty)
+                return
+            # Triggered: the limit rests outside the stop list. Check it like
+            # an untriggered order, so a changed target replaces it.
+            exchange_price = float(details.price or 0)
+            exchange_qty = float(details.size) if details.size is not None else None
 
         if abs(exchange_price - bot.deal.take_profit_price) > self.tick_size or (
             exchange_qty is not None and exchange_qty != qty
@@ -1476,7 +1483,6 @@ class OrderExecution(KucoinBaseBalance):
         *,
         deal_type: DealType = DealType.panic_close,
         market_only: bool = False,
-        progress: Callable[[int, str], None] | None = None,
     ) -> BotModel:
         """
         Closes all open positions and cancels all orders.
@@ -1505,8 +1511,6 @@ class OrderExecution(KucoinBaseBalance):
                         "Conditional entry closed: deactivated before submission"
                     )
                     self.controller.save(bot)
-                    if progress:
-                        progress(95, "Waiting conditional entry closed")
                     return bot
                 if bot.status == Status.pending:
                     raise BinbotErrors(
@@ -1515,8 +1519,6 @@ class OrderExecution(KucoinBaseBalance):
                     )
         if algorithmic_close:
             deal_type = DealType.algorithmic_close
-        if progress:
-            progress(35, "Cancelling protective and pending orders")
         if (
             deal_type != DealType.stop_loss
             and self.active_bot.recovery_params is not None
@@ -1525,8 +1527,6 @@ class OrderExecution(KucoinBaseBalance):
             self.controller.save(self.active_bot)
         if self.open_take_profit_orders():
             self.cancel_current_sl(deal_type=DealType.take_profit)
-        intent = self.active_bot.deal.conditional_close_order
-        conditional_order_id = intent.order_id if intent is not None else None
         if self.active_bot.deal.conditional_close_order is not None or any(
             order.deal_type in {DealType.stop_loss, DealType.trailing_profit}
             and order.status not in self.TERMINAL_STOP_ORDER_STATUSES
@@ -1542,12 +1542,8 @@ class OrderExecution(KucoinBaseBalance):
             )
             self.kucoin_futures_api.cancel_all_futures_orders(self.kucoin_symbol)
         position = self.kucoin_futures_api.get_futures_position(self.kucoin_symbol)
-        if progress:
-            progress(55, "Checking the exchange position")
 
         if position and float(position.current_qty) != 0:
-            if progress:
-                progress(65, "Closing the exchange position")
             position_qty = float(position.current_qty)
             qty = abs(int(position_qty))
             close_side = (
@@ -1576,25 +1572,25 @@ class OrderExecution(KucoinBaseBalance):
                     "Futures close did not confirm the full exchange position: "
                     f"confirmed={total_filled_qty}, expected={qty}."
                 )
-            if progress:
-                progress(85, "Close fills confirmed")
 
-            # A stop-limit that partially filled before this close is part of
-            # the same exit; blend it in so closing_price reflects every fill.
-            partial_stop_fill = next(
-                (
-                    row
-                    for row in self.active_bot.orders
-                    if conditional_order_id is not None
-                    and str(row.order_id) == conditional_order_id
+            # A native stop, trailing stop or take profit that partially filled
+            # before this close is part of the same exit; blend it in so
+            # closing_price reflects every fill.
+            close_order_ids = {str(order.order_id) for order, _, _ in fills}
+            for row in self.active_bot.orders:
+                if (
+                    row.deal_type
+                    in {
+                        DealType.stop_loss,
+                        DealType.trailing_profit,
+                        DealType.take_profit,
+                    }
+                    and str(row.order_id) not in close_order_ids
                     and row.qty > 0
                     and row.price > 0
-                ),
-                None,
-            )
-            if partial_stop_fill is not None:
-                total_filled_qty += partial_stop_fill.qty
-                weighted_notional += partial_stop_fill.qty * partial_stop_fill.price
+                ):
+                    total_filled_qty += row.qty
+                    weighted_notional += row.qty * row.price
 
             # Both legs recorded and blended into a single weighted-average
             # close — a partial IOC fill plus market-fallback residual must
@@ -1644,6 +1640,4 @@ class OrderExecution(KucoinBaseBalance):
             self.active_bot = self.backfill_position_from_fills()
 
         self.controller.save(self.active_bot)
-        if progress:
-            progress(95, "Bot state saved")
         return self.active_bot

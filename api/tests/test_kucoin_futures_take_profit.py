@@ -38,7 +38,7 @@ def _take_profit_deal(position: Position = Position.long, **kwargs) -> Any:
 
 
 def _placed_response(**kwargs) -> OrderBase:
-    return OrderBase(
+    fields: dict[str, Any] = dict(
         order_id="tp-1",
         pair="BEATUSDTM",
         order_type="limit",
@@ -49,8 +49,9 @@ def _placed_response(**kwargs) -> OrderBase:
         timestamp=1,
         status=OrderStatus.NEW,
         deal_type=DealType.take_profit,
-        **kwargs,
     )
+    fields.update(kwargs)
+    return OrderBase(**fields)
 
 
 def _take_profit_row(**kwargs) -> OrderModel:
@@ -189,7 +190,7 @@ def test_reconcile_keeps_a_triggered_take_profit_that_is_resting_as_a_limit() ->
     deal.active_bot.orders = [_take_profit_row()]
     deal.kucoin_futures_api.get_all_stop_loss_orders = lambda symbol: []
     deal.kucoin_futures_api.retrieve_order = lambda order_id: types.SimpleNamespace(
-        is_active=True, filled_size=0
+        is_active=True, filled_size=0, price="102.4", size=10
     )
     deal.place_take_profit = Mock()
     deal.cancel_current_sl = Mock()
@@ -198,6 +199,56 @@ def test_reconcile_keeps_a_triggered_take_profit_that_is_resting_as_a_limit() ->
 
     deal.place_take_profit.assert_not_called()
     deal.cancel_current_sl.assert_not_called()
+
+
+def test_a_triggered_take_profit_is_replaced_when_the_target_changed() -> None:
+    """Update Deal raised the target after the old limit triggered and rested."""
+    deal = _take_profit_deal()
+    deal.active_bot.deal.take_profit_price = 105.0
+    deal.active_bot.orders = [_take_profit_row()]
+    deal.kucoin_futures_api.get_all_stop_loss_orders = lambda symbol: []
+    deal.kucoin_futures_api.retrieve_order = lambda order_id: types.SimpleNamespace(
+        is_active=True, filled_size=0, price="102.4", size=10
+    )
+    cancelled: list[Any] = []
+    deal.cancel_current_sl = lambda **kwargs: cancelled.append(kwargs)
+    deal.place_take_profit = Mock()
+
+    deal.reconcile_take_profit()
+
+    assert cancelled == [{"deal_type": DealType.take_profit}]
+    deal.place_take_profit.assert_called_once_with(10)
+
+
+def test_a_filled_entry_gets_its_take_profit_while_the_bot_is_still_pending() -> None:
+    """open_deal reconciles a just-filled entry before promoting it to active."""
+    deal = _take_profit_deal()
+    deal.active_bot.status = Status.pending
+    deal.active_bot.orders = [
+        _take_profit_row(
+            order_id="entry",
+            deal_type=DealType.base_order,
+            order_side="buy",
+            price=100.0,
+            qty=10,
+            status=OrderStatus.FILLED,
+        )
+    ]
+    deal.reconcile_exchange_sl = lambda: None
+    placed: list[dict[str, Any]] = []
+
+    def place_futures_order(**kwargs: Any) -> OrderBase:
+        placed.append(kwargs)
+        return _placed_response()
+
+    deal.kucoin_futures_api.place_futures_order = place_futures_order
+
+    bot = deal.open_deal()
+
+    assert bot.status == Status.active
+    assert len(placed) == 1
+    assert placed[0]["stop_price"] == 102.4
+    assert placed[0]["reduce_only"] is True
 
 
 def test_reconcile_places_a_take_profit_the_exchange_cancelled() -> None:
@@ -268,3 +319,30 @@ def test_cancelling_the_take_profit_leaves_the_stop_loss_identity_alone() -> Non
     assert deal.active_bot.deal.conditional_close_order is intent
     assert stop_loss_row.status == OrderStatus.NEW
     assert deal.active_bot.orders[1].status == OrderStatus.CANCELED
+
+
+def test_a_partial_take_profit_fill_is_blended_into_a_panic_close() -> None:
+    """Four of ten contracts fill at 105 through the take profit, then a panic
+    close sells the other six at 99: the deal closes ten at 101.40."""
+    deal = _take_profit_deal()
+    deal.active_bot.orders = [
+        _take_profit_row(qty=4, price=105.0, status=OrderStatus.PARTIALLY_FILLED)
+    ]
+
+    def cancel_current_sl(*, deal_type: DealType | None = None) -> None:
+        for row in deal.active_bot.orders:
+            if deal_type == DealType.take_profit and row.deal_type == deal_type:
+                row.status = OrderStatus.CANCELED
+
+    deal.cancel_current_sl = cancel_current_sl
+    deal.kucoin_futures_api.get_futures_position = lambda symbol: types.SimpleNamespace(
+        current_qty=6
+    )
+    deal._close_with_market_fallback = lambda side, qty, market_only=False: [
+        (_placed_response(order_id="close-1", qty=6, price=99.0), 6.0, 99.0)
+    ]
+
+    bot = deal.close_all()
+
+    assert bot.deal.closing_qty == 10
+    assert bot.deal.closing_price == pytest.approx(101.4)
