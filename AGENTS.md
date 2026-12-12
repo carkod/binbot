@@ -48,6 +48,21 @@ These projects are interconnected, and Codex conversations often refer across th
 - Do not apply leverage to PnL or risk-at-stop calculations. Leverage affects margin requirements, not the price move loss for a position.
 - Keep exchange-specific assumptions near the exchange implementation and cover them with focused tests.
 
+## Bot Lifecycle and Exits (KuCoin futures)
+
+Use this section to answer questions about exits and fills without reading the code.
+
+- **Bots are ephemeral.** A bot is created, activated, then closed. `POST /bot/activate` rejects `completed` bots, and `get_one` excludes `closed` bots. Saving a completed bot in the terminal creates a new bot. Do not add code for legacy data that current paths cannot produce; guard the entry point instead.
+- **One activation path.** `DealGateway.open_deal` is the exchange-agnostic interface; keep it so another exchange can be added. For KuCoin futures it calls `KucoinPositionDeal.open_deal`, which handles every activation and parameter change: a new entry, a confirmed entry fill, a terminal or agent save (edit, then activate), and a streaming strategy update. For a filled deal it clears the armed trail, recomputes derived prices, then runs `reconcile_exchange_sl` and `reconcile_take_profit`. It does not run every tick.
+- **Who owns each exit:**
+  - **Stop loss:** the agent, terminal or strategy sets `stop_loss`. Binbot API places a native KuCoin reduce-only stop-limit.
+  - **Trailing stop:** the agent sets `trailing_profit` and `trailing_deviation`. Binbot streaming (`Lifecycle.exit`) arms and ratchets the native trailing stop. A stop only moves toward the market.
+  - **Take profit:** the agent, terminal or strategy sets `take_profit`. It applies only while `trailing` is off and the entry has filled. Binbot API places a native KuCoin reduce-only conditional limit at `deal.take_profit_price`. It fills at the target or better.
+- **Market fallback:** streaming closes at market when a closed candle settles beyond a stop-limit's limit price. This applies to the stop loss and the trailing stop only. The take profit has no fallback, in binbot or in the binquant agent: if its limit does not fill, it stays on the exchange. Use a panic close when slippage or an adverse move is the concern.
+- **Fill reconciliation:** only streaming's `FuturesPosition.order_updates` (`streaming/futures_position.py`) reads native fills. `Lifecycle.process_tick` calls it every tick. No API route or cron job calls it. It polls each non-terminal order with `retrieve_order` and records fills on stop, trailing, take profit and panic rows. `record_protective_fill` then reads the live position. At 0 contracts it sets `closing_qty`, a weighted `closing_price` and `closing_timestamp`, sets `completed`, and cancels the remaining native protection with `cleanup_native_protection_after_close`. A protective row that KuCoin cannot find is kept, and its fills are checked with `get_order_execution`.
+- **Streaming stays.** Fill reconciliation, trailing ratcheting and the stop-limit market fallback live in streaming. Without streaming, native orders still execute on KuCoin, but the bot stays `active` with no close recorded.
+- **Dynamic position sizing is unused.** No strategy, agent or terminal flow enables `dynamic_position_sizing`. Do not build on it; its code is due for removal.
+
 ## Model Fields
 
 - Trust Pydantic model defaults and types for fields such as `active_bot.*` and `active_bot.deal.*`.

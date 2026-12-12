@@ -26,10 +26,7 @@ from pybinbot import (
 
 from api.deals.conditional_entry import ConditionalEntryClosed
 from api.databases.crud.autotrade_crud import AutotradeCrud
-from api.exchange_apis.kucoin.futures.entry_pricing import (
-    EntryLiquidityError,
-    closed_candle_atr,
-)
+from api.exchange_apis.kucoin.futures.entry_pricing import EntryLiquidityError
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
 from api.tools.price_grid import (
     ceil_decimal,
@@ -38,6 +35,10 @@ from api.tools.price_grid import (
     to_decimal,
 )
 from api.exchange_apis.kucoin.futures.position_sizing import DynamicPositionSizing
+from api.exchange_apis.kucoin.futures.utils import (
+    closed_candle_atr,
+    should_refresh_trailing_stop_loss,
+)
 from streaming.base import BaseStreaming
 from streaming.context_evaluator import (
     LifecycleContextEvaluator,
@@ -766,7 +767,7 @@ class Lifecycle:
                 if (
                     stop_is_profitable > 0
                     or (floor_at_entry and stop_is_profitable == 0)
-                ) and self.execution.should_refresh_trailing_stop_loss(
+                ) and should_refresh_trailing_stop_loss(
                     current_stop_price=self.execution.active_bot.deal.trailing_stop_loss_price,
                     new_stop_price=new_trailing_stop_loss,
                     direction=direction,

@@ -558,7 +558,7 @@ def test_unacknowledged_conditional_retry_preserves_client_oid_and_original_trig
     intent.not_found_count = 2
     intent.not_found_since_ms = 1
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.order_execution.time", lambda: 100
+        "api.exchange_apis.kucoin.futures.protective_orders.time", lambda: 100
     )
     engine.kucoin_futures_api.retrieve_order_by_client_oid.side_effect = RestError(
         msg="missing",

@@ -1,6 +1,6 @@
 from time import sleep, time
 
-from typing import Any, NoReturn, Type
+from typing import Any, NoReturn
 
 from pybinbot import (
     ema,
@@ -8,7 +8,6 @@ from pybinbot import (
     BinbotErrors,
     BotModel,
     Candles,
-    EntryMode,
     KucoinFutures,
     Position,
     Status,
@@ -17,102 +16,35 @@ from pybinbot import (
 )
 
 from api.databases.crud.bot_crud import BotTableCrud
-from api.databases.crud.symbols_crud import SymbolsCrud
-from api.databases.tables.bot_table import BotTable
 from api.databases.tables.signals_table import SignalsTable
 from api.databases.utils import get_db_session
 from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
-from api.exchange_apis.kucoin.futures.order_execution import OrderExecution
-from api.tools.price_grid import floor_decimal, to_decimal
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
     TOP_GAINER_FAILURE_REVERSAL_ALGO,
 )
-
-
-ENTRY_ATR_WINDOW = 14
-# Precision of a stop_loss percent re-anchored to a planned invalidation.
-STOP_LOSS_PCT_PLACES = 10
-
-
-def closed_candle_atr(completed_candles: list) -> float | None:
-    """Average true range of the last ENTRY_ATR_WINDOW completed candles."""
-    if len(completed_candles) < ENTRY_ATR_WINDOW + 1:
-        return None
-
-    candles = completed_candles[-(ENTRY_ATR_WINDOW + 1) :]
-    true_ranges: list[float] = []
-    for index in range(1, len(candles)):
-        previous_close = float(candles[index - 1][4])
-        high = float(candles[index][2])
-        low = float(candles[index][3])
-        true_ranges.append(
-            max(
-                high - low,
-                abs(high - previous_close),
-                abs(low - previous_close),
-            )
-        )
-
-    if len(true_ranges) < ENTRY_ATR_WINDOW:
-        return None
-    return sum(true_ranges[-ENTRY_ATR_WINDOW:]) / ENTRY_ATR_WINDOW
-
-
-def normalize_entry_klines(klines: list) -> list:
-    """Normalize KuCoin UI candles to timestamp/open/high/low/close order."""
-    normalized_klines = []
-    for candle in klines:
-        if len(candle) < 5:
-            normalized_klines.append(candle)
-            continue
-
-        try:
-            open_price = float(candle[1])
-            standard_high = float(candle[2])
-            standard_low = float(candle[3])
-            standard_close = float(candle[4])
-            dashboard_close = float(candle[2])
-            dashboard_high = float(candle[3])
-            dashboard_low = float(candle[4])
-        except TypeError, ValueError:
-            normalized_klines.append(candle)
-            continue
-
-        standard_ohlc_is_valid = standard_high >= max(
-            open_price, standard_close
-        ) and standard_low <= min(open_price, standard_close)
-        dashboard_ohlc_is_valid = dashboard_high >= max(
-            open_price, dashboard_close
-        ) and dashboard_low <= min(open_price, dashboard_close)
-        if not standard_ohlc_is_valid and dashboard_ohlc_is_valid:
-            normalized_klines.append(
-                [
-                    candle[0],
-                    candle[1],
-                    candle[3],
-                    candle[4],
-                    candle[2],
-                    *candle[5:],
-                ]
-            )
-        else:
-            normalized_klines.append(candle)
-
-    return normalized_klines
+from api.exchange_apis.kucoin.futures.utils import (
+    ENTRY_ATR_WINDOW,
+    closed_candle_atr,
+    normalize_entry_klines,
+    planned_invalidation_price,
+    position_direction,
+)
 
 
 class EntryLiquidityError(BinbotErrors):
     """A persisted rejection or retry deferral from the pre-entry liquidity gate."""
 
 
-class EntryPricing(OrderExecution):
+class EntryPricing:
     """
-    Entry limit pricing and pre-entry gates for one KuCoin futures bot:
-    candle-anchored limits, top-gainer retest validation, displacement
-    bands and order-book liquidity checks.
+    Entry limit pricing and pre-entry gates for one entry attempt of a KuCoin
+    futures bot: candle-anchored limits, top-gainer retest validation,
+    displacement bands and order-book liquidity checks.
 
-    KucoinPositionDeal extends this class with deal and position logic.
+    Create one per attempt. body_capped_entry_limit_price() records the
+    candle reference that prepare_entry_limit_price() then checks against,
+    and ``post_only`` tells the caller how to submit the prepared limit.
     """
 
     ENTRY_TREND_WINDOW = 50
@@ -146,20 +78,18 @@ class EntryPricing(OrderExecution):
     def __init__(
         self,
         bot: BotModel,
-        db_table: Type[BotTable] = BotTable,
-        kucoin_futures_api: KucoinFutures | None = None,
-        controller: BotTableCrud | None = None,
-        symbols_crud: SymbolsCrud | None = None,
-        interval_ms: int | None = None,
+        kucoin_futures_api: KucoinFutures,
+        kucoin_symbol: str,
+        kucoin_symbol_data: Any,
+        tick_size: float,
+        controller: BotTableCrud,
     ) -> None:
-        super().__init__(
-            bot,
-            db_table=db_table,
-            kucoin_futures_api=kucoin_futures_api,
-            controller=controller,
-            symbols_crud=symbols_crud,
-            interval_ms=interval_ms,
-        )
+        self.active_bot = bot
+        self.kucoin_futures_api = kucoin_futures_api
+        self.kucoin_symbol = kucoin_symbol
+        self.kucoin_symbol_data = kucoin_symbol_data
+        self.tick_size = tick_size
+        self.controller = controller
         # Set by body_capped_entry_limit_price(); reused by
         # prepare_entry_limit_price() keeps the submitted limit inside the
         # same candle-reference band without a second klines fetch.
@@ -171,7 +101,7 @@ class EntryPricing(OrderExecution):
         self._entry_signal_loaded = False
         self._entry_signal_context: dict[str, Any] | None = None
         self._entry_signal_indicators: dict[str, Any] | None = None
-        self._entry_post_only = False
+        self.post_only = False
 
     def _top_gainer_signal_data(
         self,
@@ -352,70 +282,6 @@ class EntryPricing(OrderExecution):
         )
         return True
 
-    def planned_invalidation_price(self) -> float | None:
-        """
-        Invalidation level of an immediate entry planned at an explicit price.
-
-        The planner sends `entry_price` and a `stop_loss` percent measured from
-        it, so together they name the price at which the trade idea is wrong.
-        Conditional entries keep their stop as a percent of the fill.
-        """
-        if (
-            self.active_bot.entry_mode != EntryMode.immediate
-            or not self.active_bot.entry_price
-            or self.active_bot.stop_loss <= 0
-        ):
-            return None
-        return float(
-            to_decimal(self.active_bot.entry_price)
-            * (
-                1
-                - self._direction_multiplier()
-                * to_decimal(self.active_bot.stop_loss)
-                / 100
-            )
-        )
-
-    def anchor_stop_loss_to_planned_invalidation(self, fill_price: float) -> None:
-        """
-        Re-express `stop_loss` as a percent of the real fill so the stop stays
-        at the planned invalidation price, not at a level that moved with the fill.
-
-        Call once, on the first entry fill: afterwards `stop_loss` is relative to
-        `deal.opening_price`, like every other bot.
-        """
-        invalidation_price = self.planned_invalidation_price()
-        if invalidation_price is None or fill_price <= 0:
-            return
-
-        # Floor in Decimal: protective_stop_price() then rounds away from the
-        # market onto the tick grid, landing on the invalidation rather than a
-        # tick beyond it through float error.
-        fill = to_decimal(fill_price)
-        stop_loss_pct = float(
-            floor_decimal(
-                (fill - to_decimal(invalidation_price))
-                * self._direction_multiplier()
-                / fill
-                * 100,
-                STOP_LOSS_PCT_PLACES,
-            )
-        )
-        if stop_loss_pct <= 0:
-            self.active_bot.add_log(
-                f"Entry filled at {fill_price:.8g}, beyond the planned invalidation "
-                f"{invalidation_price:.8g}; keeping stop_loss "
-                f"{self.active_bot.stop_loss:.2f}% from the fill."
-            )
-            return
-
-        self.active_bot.add_log(
-            f"Stop loss re-anchored to planned invalidation {invalidation_price:.8g}: "
-            f"planned_entry={self.active_bot.entry_price:.8g}, fill={fill_price:.8g}, "
-            f"stop_loss {self.active_bot.stop_loss:.2f}% -> {stop_loss_pct:.4f}%."
-        )
-        self.active_bot.stop_loss = stop_loss_pct
-
     def body_capped_entry_limit_price(self) -> float:
         interval = BinanceKlineIntervals(
             self.active_bot.candlestick_interval
@@ -540,7 +406,7 @@ class EntryPricing(OrderExecution):
         if is_failure_reversal:
             entry_limit_price = floor_price_to_tick(anchor_price, self.tick_size)
         else:
-            direction = self._direction_multiplier()
+            direction = position_direction(self.active_bot.position)
             entry_limit_price = floor_price_to_tick(
                 anchor_price * (1 + direction * allowance_pct / 100),
                 self.tick_size,
@@ -562,7 +428,7 @@ class EntryPricing(OrderExecution):
 
     def prepare_entry_limit_price(self, candidate_limit_price: float) -> float:
         """Prepare a bounded limit price; the entry lifecycle owns fill decisions."""
-        self._entry_post_only = False
+        self.post_only = False
         for attempt in range(self.ENTRY_BOOK_MAX_ATTEMPTS):
             try:
                 order_book = load_futures_order_book(
@@ -683,7 +549,7 @@ class EntryPricing(OrderExecution):
             self.tick_size,
         )
 
-        invalidation_price = self.planned_invalidation_price()
+        invalidation_price = planned_invalidation_price(self.active_bot)
         if invalidation_price is not None:
             # The side a stop closes against: a long exits at the bid.
             exit_side, exit_price = (
@@ -691,7 +557,9 @@ class EntryPricing(OrderExecution):
                 if self.active_bot.position == Position.short
                 else ("bid", best_bid)
             )
-            if (exit_price - invalidation_price) * self._direction_multiplier() <= 0:
+            if (exit_price - invalidation_price) * position_direction(
+                self.active_bot.position
+            ) <= 0:
                 self.reject_entry_for_liquidity(
                     f"Entry rejected: fresh {exit_side} {exit_price:.8g} has already "
                     f"crossed the planned invalidation {invalidation_price:.8g}."
@@ -712,7 +580,7 @@ class EntryPricing(OrderExecution):
                 and lower_reference_bound <= sustained_best_bid <= upper_reference_bound
             ):
                 candidate_limit_price = sustained_best_bid
-                self._entry_post_only = True
+                self.post_only = True
                 self.active_bot.add_log(
                     f"Sustained top-gainer maker entry joined the current best bid: best_bid={sustained_best_bid}, permitted_band={lower_reference_bound}-{upper_reference_bound}."
                 )

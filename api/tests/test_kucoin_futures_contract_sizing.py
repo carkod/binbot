@@ -31,8 +31,9 @@ from pybinbot import (
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
 from api.exchange_apis.kucoin.futures.entry_pricing import (
     EntryLiquidityError,
-    normalize_entry_klines,
+    EntryPricing,
 )
+from api.exchange_apis.kucoin.futures.utils import normalize_entry_klines
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
 from api.tools.price_grid import protective_stop_price
 from streaming.futures_position import FuturesPosition
@@ -59,6 +60,51 @@ def isolate_entry_submission(monkeypatch):
     )
     yield
     conditional_entry.assert_not_called()
+
+
+ENTRY_SCRATCH_FIELDS = (
+    "_entry_reference_price",
+    "_entry_allowance_pct",
+    "_entry_signal_loaded",
+    "_entry_signal_context",
+    "_entry_signal_indicators",
+)
+
+
+def entry_pricing_from(deal: Any) -> EntryPricing:
+    """A real EntryPricing for one attempt, built from a test deal's fixtures."""
+    pricing = EntryPricing(
+        deal.active_bot,
+        deal.kucoin_futures_api,
+        deal.kucoin_symbol,
+        deal.kucoin_symbol_data,
+        deal.tick_size,
+        deal.controller,
+    )
+    for field in ENTRY_SCRATCH_FIELDS:
+        if field in vars(deal):
+            setattr(pricing, field, getattr(deal, field))
+    return pricing
+
+
+def stub_entry_pricing(
+    monkeypatch, *, candidate_price: float = 10, prepared_price=None, post_only=False
+) -> None:
+    """base_order tests: replace entry pricing with fixed limit prices."""
+
+    class StubEntryPricing:
+        def __init__(self, *args, **kwargs) -> None:
+            self.post_only = post_only
+
+        def body_capped_entry_limit_price(self) -> float:
+            return candidate_price
+
+        def prepare_entry_limit_price(self, price: float) -> float:
+            return price if prepared_price is None else prepared_price
+
+    monkeypatch.setattr(
+        "api.exchange_apis.kucoin.futures.futures_deal.EntryPricing", StubEntryPricing
+    )
 
 
 def make_sizing_deal(
@@ -104,7 +150,6 @@ def make_sizing_deal(
     deal._entry_signal_loaded = False
     deal._entry_signal_context = None
     deal._entry_signal_indicators = None
-    deal._entry_post_only = False
     return deal
 
 
@@ -172,15 +217,15 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
 
     monkeypatch.setattr(KucoinBaseBalance, "__init__", base_balance_init)
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.order_execution.KucoinFutures",
+        "api.exchange_apis.kucoin.futures.protective_orders.KucoinFutures",
         DummyFuturesApi,
     )
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.order_execution.SymbolsCrud",
+        "api.exchange_apis.kucoin.futures.protective_orders.SymbolsCrud",
         DummySymbolsCrud,
     )
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.order_execution.BotTableCrud",
+        "api.exchange_apis.kucoin.futures.protective_orders.BotTableCrud",
         DummyBotCrud,
     )
     bot = BotModel(pair="SIRENUSDTM", position=Position.short, futures_leverage=5)
@@ -320,7 +365,7 @@ def test_limit_entry_accepts_wide_spread_and_thin_depth_without_bps_gate(bids, a
     deal = make_sizing_deal(multiplier=1)
     deal.active_bot.position = Position.long
     attach_order_book(deal, bids=bids, asks=asks)
-    assert deal.prepare_entry_limit_price(100.5) == 100.5
+    assert entry_pricing_from(deal).prepare_entry_limit_price(100.5) == 100.5
     assert deal.active_bot.status != Status.error
     assert not any("slippage" in line for line in deal.active_bot.logs)
 
@@ -333,7 +378,7 @@ def test_limit_entry_preserves_candle_bounded_price(position, candidate):
     deal.active_bot.position = position
     deal._entry_allowance_pct = 0.5
     attach_order_book(deal, bids=[[97.8, 3]], asks=[[98.2, 100]])
-    assert deal.prepare_entry_limit_price(candidate) == candidate
+    assert entry_pricing_from(deal).prepare_entry_limit_price(candidate) == candidate
 
 
 def test_limit_entry_retries_stale_book_then_uses_fresh_snapshot(monkeypatch):
@@ -351,7 +396,7 @@ def test_limit_entry_retries_stale_book_then_uses_fresh_snapshot(monkeypatch):
         "api.exchange_apis.kucoin.futures.entry_pricing.load_futures_order_book", loader
     )
     monkeypatch.setattr("api.exchange_apis.kucoin.futures.entry_pricing.sleep", sleeper)
-    assert deal.prepare_entry_limit_price(100) == 100
+    assert entry_pricing_from(deal).prepare_entry_limit_price(100) == 100
     assert loader.call_count == 3
     assert sleeper.call_count == 2
 
@@ -366,13 +411,13 @@ def test_limit_entry_stops_after_three_failed_book_reads(monkeypatch):
         "api.exchange_apis.kucoin.futures.entry_pricing.sleep", lambda _: None
     )
     with pytest.raises(BinbotErrors, match="after 3 attempts"):
-        deal.prepare_entry_limit_price(100)
+        entry_pricing_from(deal).prepare_entry_limit_price(100)
     assert loader.call_count == 3
     assert deal.active_bot.status == Status.error
     assert deal.active_bot.orders == []
 
 
-def test_base_order_downsizes_when_margin_size_exceeds_available_balance():
+def test_base_order_downsizes_when_margin_size_exceeds_available_balance(monkeypatch):
     class DummyFuturesApi:
         DEFAULT_MULTIPLIER = 1
         DEFAULT_LEVERAGE = 1
@@ -436,8 +481,7 @@ def test_base_order_downsizes_when_margin_size_exceeds_available_balance():
         save=lambda bot: bot,
     )
     deal.compute_available_balance = lambda: 1000
-    deal.body_capped_entry_limit_price = lambda: 10
-    deal.prepare_entry_limit_price = lambda price: price
+    stub_entry_pricing(monkeypatch)
 
     opened_bot = KucoinPositionDeal.base_order(deal)
 
@@ -449,7 +493,9 @@ def test_base_order_downsizes_when_margin_size_exceeds_available_balance():
     assert any("underpowered_recovery" in log for log in opened_bot.logs)
 
 
-def test_limit_entry_keeps_margin_sized_quantity_and_rechecks_required_margin():
+def test_limit_entry_keeps_margin_sized_quantity_and_rechecks_required_margin(
+    monkeypatch,
+):
     order = OrderBase(
         order_id="liquidity-sized-entry",
         order_type="limit",
@@ -485,9 +531,8 @@ def test_limit_entry_keeps_margin_sized_quantity_and_rechecks_required_margin():
         save=lambda bot: bot,
     )
     deal.compute_available_balance = lambda: 1_000
-    deal.body_capped_entry_limit_price = lambda: 10
+    stub_entry_pricing(monkeypatch)
     deal.max_contracts_for_margin = lambda available_balance, price: 10
-    deal.prepare_entry_limit_price = lambda price: price
     margin_checks: list[tuple[float, float]] = []
     required_margin_for_contracts = deal.required_margin_for_contracts
 
@@ -509,7 +554,7 @@ def test_limit_entry_keeps_margin_sized_quantity_and_rechecks_required_margin():
     futures_api.retrieve_order.assert_not_called()
 
 
-def test_sustained_top_gainer_base_order_is_submitted_post_only():
+def test_sustained_top_gainer_base_order_is_submitted_post_only(monkeypatch):
     order = OrderBase(
         order_id="sustained-maker-entry",
         order_type="limit",
@@ -542,13 +587,7 @@ def test_sustained_top_gainer_base_order_is_submitted_post_only():
         save=lambda bot: bot,
     )
     deal.compute_available_balance = lambda: 100
-    deal.body_capped_entry_limit_price = lambda: 10
-
-    def maker_entry_limit(price):
-        deal._entry_post_only = True
-        return price
-
-    deal.prepare_entry_limit_price = maker_entry_limit
+    stub_entry_pricing(monkeypatch, post_only=True)
 
     KucoinPositionDeal.base_order(deal)
 
@@ -558,7 +597,7 @@ def test_sustained_top_gainer_base_order_is_submitted_post_only():
     assert request["post_only"] is True
 
 
-def test_base_order_defers_partial_fill_and_cancellation_to_lifecycle():
+def test_base_order_defers_partial_fill_and_cancellation_to_lifecycle(monkeypatch):
     entry_order = OrderBase(
         order_id="partial-entry",
         order_type="limit",
@@ -604,9 +643,8 @@ def test_base_order_defers_partial_fill_and_cancellation_to_lifecycle():
     deal.kucoin_futures_api = futures_api
     deal.calculate_contracts = lambda balance, price: 5000
     deal.compute_available_balance = lambda: 100_000
-    deal.body_capped_entry_limit_price = lambda: 10
+    stub_entry_pricing(monkeypatch)
     deal.max_contracts_for_margin = lambda available_balance, price: 5000
-    deal.prepare_entry_limit_price = lambda price: price
     deal.required_margin_for_contracts = lambda contracts, price: contracts
     deal.notional_for_contracts = lambda contracts, price: contracts * price
     saved: list[BotModel] = []
@@ -623,7 +661,7 @@ def test_base_order_defers_partial_fill_and_cancellation_to_lifecycle():
     assert saved and saved[0].deal.entry_client_oid is not None
 
 
-def test_base_order_affordability_check_uses_final_limit_price():
+def test_base_order_affordability_check_uses_final_limit_price(monkeypatch):
     """Recheck affordability after tick rounding or strategy price adjustments."""
     order = OrderBase(
         order_id="tightened-price-entry",
@@ -653,11 +691,10 @@ def test_base_order_affordability_check_uses_final_limit_price():
         save=lambda bot: bot,
     )
     deal.compute_available_balance = lambda: 15
-    deal.body_capped_entry_limit_price = lambda: 10
-    deal.max_contracts_for_margin = lambda available_balance, price: 10
     # Simulates the gate tightening a short's price up from the affordable
     # candidate (10) to the book's worst_fill_price (20).
-    deal.prepare_entry_limit_price = lambda price: 20
+    stub_entry_pricing(monkeypatch, prepared_price=20)
+    deal.max_contracts_for_margin = lambda available_balance, price: 10
 
     with pytest.raises(BinbotErrors, match="Required futures margin"):
         KucoinPositionDeal.base_order(deal)
@@ -811,7 +848,7 @@ def test_close_all_skips_fill_history_for_never_opened_error_bot():
     )
 
 
-def test_unfilled_base_order_logs_pending_wait_queue():
+def test_unfilled_base_order_logs_pending_wait_queue(monkeypatch):
     class DummyFuturesApi:
         DEFAULT_MULTIPLIER = 1
         DEFAULT_LEVERAGE = 1
@@ -860,8 +897,7 @@ def test_unfilled_base_order_logs_pending_wait_queue():
         save=lambda bot: saved.append(bot),
     )
     deal.compute_available_balance = lambda: 100
-    deal.body_capped_entry_limit_price = lambda: 10
-    deal.prepare_entry_limit_price = lambda price: price
+    stub_entry_pricing(monkeypatch)
 
     opened_bot = KucoinPositionDeal.base_order(deal)
 
@@ -951,7 +987,7 @@ def prepare_recovery_entry_deal(
         DEFAULT_LEVERAGE=1,
         get_ui_klines=lambda **kwargs: klines,
     )
-    return deal
+    return entry_pricing_from(deal)
 
 
 def test_recovery_long_entry_caps_kat_wick_with_atr_allowance(monkeypatch):
@@ -1273,7 +1309,7 @@ def test_sustained_top_gainer_joins_best_bid_inside_candle_band(monkeypatch):
     entry_limit_price = deal.prepare_entry_limit_price(provisional_limit_price)
 
     assert entry_limit_price == 99.8
-    assert deal._entry_post_only
+    assert deal.post_only
     assert any(
         "Sustained top-gainer maker entry joined the current best bid" in log
         for log in deal.active_bot.logs
@@ -1798,7 +1834,7 @@ def test_planned_entry_is_rejected_once_the_book_crosses_invalidation(
     attach_order_book(deal, bids=bids, asks=asks)
 
     with pytest.raises(EntryLiquidityError, match="crossed the planned invalidation"):
-        deal.prepare_entry_limit_price(100)
+        entry_pricing_from(deal).prepare_entry_limit_price(100)
     assert deal.active_bot.status == Status.error
 
 
@@ -1808,7 +1844,7 @@ def test_planned_entry_is_submitted_while_the_book_is_above_invalidation():
     deal.active_bot.entry_price = 100
     attach_order_book(deal, bids=[[98.1, 100]], asks=[[98.3, 100]])
 
-    assert deal.prepare_entry_limit_price(100) == 100
+    assert entry_pricing_from(deal).prepare_entry_limit_price(100) == 100
     assert deal.active_bot.status != Status.error
 
 

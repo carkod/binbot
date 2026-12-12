@@ -23,6 +23,7 @@ from api.deals.conditional_entry import ConditionalEntry
 from api.tools.utils import submission_guard
 from api.exchange_apis.kucoin.futures.balance import KucoinFuturesBalance
 from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
+from api.exchange_apis.kucoin.futures.order_execution import OrderExecution
 from api.tools.price_grid import protective_stop_price, take_profit_price
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
@@ -32,7 +33,7 @@ from api.tools.constants import (
 )
 
 
-class KucoinPositionDeal(EntryPricing):
+class KucoinPositionDeal(OrderExecution):
     """
     Futures-only deal entry implementation (USDT-M).
 
@@ -202,7 +203,15 @@ class KucoinPositionDeal(EntryPricing):
                 if bot.fiat_order_size <= 0:
                     raise BinbotErrors("Fiat order size must be set.")
                 available_balance = self.compute_available_balance()
-                candidate_limit_price = self.body_capped_entry_limit_price()
+                pricing = EntryPricing(
+                    bot,
+                    self.kucoin_futures_api,
+                    self.kucoin_symbol,
+                    self.kucoin_symbol_data,
+                    self.tick_size,
+                    self.controller,
+                )
+                candidate_limit_price = pricing.body_capped_entry_limit_price()
                 sized_contracts = self.size_entry_contracts(
                     available_balance, candidate_limit_price
                 )
@@ -214,7 +223,7 @@ class KucoinPositionDeal(EntryPricing):
                         f"Required futures margin {min_contract_margin} {self.fiat} for the minimum contract size "
                         f"exceeds available balance {available_balance} {self.fiat}."
                     )
-                entry_limit_price = self.prepare_entry_limit_price(
+                entry_limit_price = pricing.prepare_entry_limit_price(
                     candidate_limit_price
                 )
                 self.validate_entry_margin(
@@ -224,7 +233,7 @@ class KucoinPositionDeal(EntryPricing):
                 order = self.submit_entry_order(
                     sized_contracts,
                     entry_limit_price,
-                    post_only=self._entry_post_only
+                    post_only=pricing.post_only
                     if bot.position == Position.long
                     else False,
                 )

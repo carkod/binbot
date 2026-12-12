@@ -31,6 +31,10 @@ from pybinbot import (
 from pybinbot.models.deal import ConditionalCloseOrder
 
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.exchange_apis.kucoin.futures.utils import (
+    TRAILING_STOP_REPLACE_COOLDOWN_MS,
+    should_refresh_trailing_stop_loss,
+)
 from streaming.base import BaseStreaming
 from streaming.lifecycle import Lifecycle
 
@@ -610,8 +614,7 @@ def test_reconcile_trailing_stop_loss_uses_tracked_trailing_order():
         qty=1,
         price=99.0,
         status=OrderStatus.NEW,
-        timestamp=now_ms
-        - (KucoinPositionDeal.TRAILING_STOP_REPLACE_COOLDOWN_MS + 1_000),
+        timestamp=now_ms - (TRAILING_STOP_REPLACE_COOLDOWN_MS + 1_000),
         time_in_force="GTC",
         deal_type=DealType.trailing_profit,
     )
@@ -717,8 +720,7 @@ def test_place_trailing_stop_loss_cancels_only_tracked_trailing_order():
         qty=1,
         price=98.0,
         status=OrderStatus.NEW,
-        timestamp=now_ms
-        - (KucoinPositionDeal.TRAILING_STOP_REPLACE_COOLDOWN_MS + 1_000),
+        timestamp=now_ms - (TRAILING_STOP_REPLACE_COOLDOWN_MS + 1_000),
         time_in_force="GTC",
         deal_type=DealType.trailing_profit,
     )
@@ -919,11 +921,8 @@ def test_place_trailing_stop_loss_logs_new_status_as_armed_stop():
 
 
 def test_should_refresh_trailing_stop_loss_allows_first_stop():
-    deal = _make_position_deal()
-
     assert (
-        KucoinPositionDeal.should_refresh_trailing_stop_loss(
-            deal,
+        should_refresh_trailing_stop_loss(
             current_stop_price=0.0,
             new_stop_price=99.0,
             direction=1,
@@ -933,11 +932,8 @@ def test_should_refresh_trailing_stop_loss_allows_first_stop():
 
 
 def test_should_refresh_trailing_stop_loss_blocks_small_long_improvement():
-    deal = _make_position_deal()
-
     assert (
-        KucoinPositionDeal.should_refresh_trailing_stop_loss(
-            deal,
+        should_refresh_trailing_stop_loss(
             current_stop_price=100.0,
             new_stop_price=100.1,
             direction=1,
@@ -947,11 +943,8 @@ def test_should_refresh_trailing_stop_loss_blocks_small_long_improvement():
 
 
 def test_should_refresh_trailing_stop_loss_allows_material_long_improvement():
-    deal = _make_position_deal()
-
     assert (
-        KucoinPositionDeal.should_refresh_trailing_stop_loss(
-            deal,
+        should_refresh_trailing_stop_loss(
             current_stop_price=100.0,
             new_stop_price=100.2,
             direction=1,
@@ -961,12 +954,10 @@ def test_should_refresh_trailing_stop_loss_allows_material_long_improvement():
 
 
 def test_should_refresh_trailing_stop_loss_blocks_recent_replace():
-    deal = _make_position_deal()
     now_ms = int(time() * 1000)
 
     assert (
-        KucoinPositionDeal.should_refresh_trailing_stop_loss(
-            deal,
+        should_refresh_trailing_stop_loss(
             current_stop_price=100.0,
             new_stop_price=101.0,
             direction=1,
@@ -977,12 +968,10 @@ def test_should_refresh_trailing_stop_loss_blocks_recent_replace():
 
 
 def test_should_refresh_trailing_stop_loss_blocks_recent_replace_without_local_stop():
-    deal = _make_position_deal()
     now_ms = int(time() * 1000)
 
     assert (
-        KucoinPositionDeal.should_refresh_trailing_stop_loss(
-            deal,
+        should_refresh_trailing_stop_loss(
             current_stop_price=0.0,
             new_stop_price=101.0,
             direction=1,
@@ -993,11 +982,8 @@ def test_should_refresh_trailing_stop_loss_blocks_recent_replace_without_local_s
 
 
 def test_should_refresh_trailing_stop_loss_blocks_small_short_improvement():
-    deal = _make_position_deal()
-
     assert (
-        KucoinPositionDeal.should_refresh_trailing_stop_loss(
-            deal,
+        should_refresh_trailing_stop_loss(
             current_stop_price=100.0,
             new_stop_price=99.9,
             direction=-1,
@@ -1007,11 +993,8 @@ def test_should_refresh_trailing_stop_loss_blocks_small_short_improvement():
 
 
 def test_should_refresh_trailing_stop_loss_allows_material_short_improvement():
-    deal = _make_position_deal()
-
     assert (
-        KucoinPositionDeal.should_refresh_trailing_stop_loss(
-            deal,
+        should_refresh_trailing_stop_loss(
             current_stop_price=100.0,
             new_stop_price=99.8,
             direction=-1,
