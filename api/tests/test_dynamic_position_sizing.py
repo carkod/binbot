@@ -56,9 +56,6 @@ def execution(*, short=False):
     result = MagicMock(spec=KucoinPositionDeal)
     result.active_bot = bot
     result.price_precision = 2
-    result.TRAILING_STOP_REFRESH_MIN_IMPROVEMENT_RATIO = (
-        KucoinPositionDeal.TRAILING_STOP_REFRESH_MIN_IMPROVEMENT_RATIO
-    )
     result._direction_multiplier.return_value = -1 if short else 1
     result._is_recovery_bot.return_value = False
     result.awaiting_close_confirmation.side_effect = lambda: (
@@ -66,10 +63,6 @@ def execution(*, short=False):
     )
     result.close_all.return_value = bot
     result.last_trailing_stop_replace_ts_ms.return_value = None
-    result.trailing_stop_replace_on_cooldown.return_value = False
-    result.should_refresh_trailing_stop_loss.side_effect = lambda **kwargs: (
-        KucoinPositionDeal.should_refresh_trailing_stop_loss(result, **kwargs)
-    )
     result.controller = MagicMock(spec=BotTableCrud)
     result.kucoin_symbol = bot.pair
     # No live tick: rounding falls back to price_precision, as in production.

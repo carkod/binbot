@@ -24,9 +24,13 @@ from pybinbot import (
     round_numbers,
 )
 
+from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
 from api.databases.tables.signals_table import SignalsTable
 from api.databases.utils import get_db_session
-from api.exchange_apis.kucoin.futures.entry_pricing import normalize_entry_klines
+from api.exchange_apis.kucoin.futures.utils import (
+    anchor_stop_loss_to_planned_invalidation,
+    normalize_entry_klines,
+)
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
 from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
 from api.tools.constants import (
@@ -217,7 +221,9 @@ class FuturesPosition(PositionMarket):
     ) -> None:
         planned_stop_loss = self.execution.active_bot.stop_loss
         if self.execution.active_bot.deal.opening_price == 0:
-            self.execution.anchor_stop_loss_to_planned_invalidation(order.price)
+            anchor_stop_loss_to_planned_invalidation(
+                self.execution.active_bot, order.price
+            )
         self.execution.active_bot.deal.opening_price = order.price
         self.execution.active_bot.deal.opening_qty = order.qty
         self.execution.active_bot.deal.current_position_qty = order.qty
@@ -387,7 +393,7 @@ class FuturesPosition(PositionMarket):
             )
             return False
 
-        if order_book.data_age_ms > KucoinPositionDeal.ENTRY_BOOK_MAX_DATA_AGE_MS:
+        if order_book.data_age_ms > EntryPricing.ENTRY_BOOK_MAX_DATA_AGE_MS:
             logging.warning(
                 "Skipping pending top-gainer entry reprice for %s because the "
                 "order book is stale (age=%sms)",

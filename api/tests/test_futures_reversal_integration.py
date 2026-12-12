@@ -308,22 +308,6 @@ def prepare_kat_source_bot() -> BotModel:
     return bot
 
 
-def set_lifecycle_time(monkeypatch, when: datetime) -> None:
-    timestamp_seconds = when.timestamp()
-    monkeypatch.setattr(
-        "streaming.lifecycle.time",
-        lambda: timestamp_seconds,
-    )
-    monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.entry_pricing.time",
-        lambda: timestamp_seconds,
-    )
-    monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.order_execution.time",
-        lambda: timestamp_seconds,
-    )
-
-
 def test_compute_recovery_stop_uses_structure_and_atr_floor():
     bot = make_long_bot()
     bot.stop_loss = 2.5

@@ -118,7 +118,7 @@ class TestPositionManager:
             return DummySymbolInfo()
 
         monkeypatch.setattr(
-            "api.exchange_apis.kucoin.futures.order_execution.KucoinFutures.get_symbol_info",
+            "api.exchange_apis.kucoin.futures.protective_orders.KucoinFutures.get_symbol_info",
             dummy_get_symbol_info,
         )
 
@@ -1398,6 +1398,11 @@ class TestPositionManager:
     def test_missing_pending_entry_activates_when_exact_fill_is_confirmed(
         self, monkeypatch
     ):
+        # The test bot is a namespace without planned-entry fields.
+        monkeypatch.setattr(
+            "streaming.futures_position.anchor_stop_loss_to_planned_invalidation",
+            lambda bot, fill_price: None,
+        )
         base = self._make_base_streaming(monkeypatch, active_pairs=["UAIUSDT"])
         base.exchange = ExchangeId.KUCOIN
         base.interval = types.SimpleNamespace(get_ms=lambda: 15 * 60 * 1000)
@@ -1465,7 +1470,6 @@ class TestPositionManager:
             bot_crud=types.SimpleNamespace(),
             cancel_current_sl=lambda: canceled.append("cancel_current_sl"),
             _actual_fill=lambda order: (1, 0.67318),
-            anchor_stop_loss_to_planned_invalidation=lambda fill_price: None,
             open_deal=open_deal,
         )
 
