@@ -26,6 +26,8 @@ describeBlock("transformBtcCloseSeries", () => {
           new Date(1710000900000).toISOString(),
           new Date(1710001800000).toISOString(),
         ],
+        high: [102, 103],
+        low: [99, 100],
         close: [101.5, 102.5],
       });
     },

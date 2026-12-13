@@ -46,6 +46,8 @@ export interface BtcCloseSeries {
   symbol: "XBTUSDTM";
   interval: "15m";
   timestamp: string[];
+  high: number[];
+  low: number[];
   close: number[];
 }
 
@@ -64,6 +66,8 @@ export const transformBtcCloseSeries = ({
     timestamp: chronologicalCandles.map(([timestamp]) =>
       new Date(timestamp + FIFTEEN_MINUTES_MS).toISOString(),
     ),
+    high: chronologicalCandles.map((candle) => Number(candle[2])),
+    low: chronologicalCandles.map((candle) => Number(candle[3])),
     close: chronologicalCandles.map((candle) => Number(candle[4])),
   };
 };
