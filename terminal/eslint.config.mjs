@@ -15,7 +15,8 @@ const compat = new FlatCompat({
   allConfig: js.configs.all,
 });
 
-export default [
+/** @type {import("eslint").Linter.Config[]} */
+const config = [
   {
     ignores: [
       "**/dist",
@@ -110,3 +111,5 @@ export default [
     },
   },
 ];
+
+export default config;
