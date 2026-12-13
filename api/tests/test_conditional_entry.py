@@ -403,7 +403,6 @@ def test_unresolved_entry_fill_is_saved_in_bot_logs(
     execution._actual_fill = Mock(return_value=(2, 0))
     position = FuturesPosition.__new__(FuturesPosition)
     position.execution = execution
-    monkeypatch.setattr(position, "backfill_missing_protection", Mock())
     api = Mock()
     api.retrieve_order.return_value = SimpleNamespace(
         status=SimpleNamespace(value=OrderStatus.CANCELED.value),

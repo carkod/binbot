@@ -148,21 +148,33 @@ trigger.
 The fixed take profit is a KuCoin-native reduce-only conditional limit order,
 like the stop loss. It triggers on the trade price at `deal.take_profit_price`
 (up for a long, down for a short) and then rests as a limit at that price, so it
-fills at the target or better. It has no persisted intent: its clientOid is
-derived from the bot, the number of take profit orders already placed, the size
-and the target, so a lost acknowledgement adopts the same order and a
-replacement never reuses a cancelled identity. `reconcile_take_profit` runs
+fills at the target or better. Its existing order row persists the clientOid,
+original requested quantity and target before submission. A temporary
+`pending:<clientOid>` order ID is replaced with KuCoin's ID after acknowledgement.
+The next `order_updates` resolves that identity after a lost response, retaining
+any intervening partial fills. Activation submits the stop loss first, then an
+eligible take profit. Both are tracked as `NEW` until streaming confirms their
+exchange state; native conditional submission does not wait for fills or perform
+an immediate detail lookup.
+TP submission problems are recorded in bot logs after stop-loss handling. A
+pending TP never blocks panic close or the stop-limit market fallback. Definitive
+rejections retire the placeholder; ambiguous submissions retain their client ID
+for polling. After five minutes without a client-ID match in native stops,
+active limits or finished orders, the placeholder expires. Completed bots remain eligible for
+streaming cleanup while any native protective order is non-terminal.
+
+A TP edit made before its acknowledgement resolves is logged as deferred and
+reported as unapplied by activation. Activate again after `order_updates`
+resolves the identity to apply the new target or disable the order.
+`reconcile_take_profit` runs
 in `open_deal`, after the stop-loss reconciler. `open_deal` is the one path for
 every parameter change: the deal opening, an activation after a terminal or agent
 save, and a streaming strategy changing exit parameters. It does not run every
 tick. It places, re-places and resizes the order, and
-cancels it when trailing is on. After fill reconciliation, streaming retries
-missing native protection in the same order: stop loss, then an eligible fixed
-take profit. Each order type has an independent 60-second retry cooldown, so a
-failed submission does not leave the order missing indefinitely or prevent an
-attempt at the other order. Existing live orders, including triggered limits,
-remain under fill reconciliation. A filled entry stays active when protection
-placement raises an error, allowing streaming to retry it. Any native fill
+cancels it when trailing is on. `order_updates` reconciles existing orders and
+never automatically resubmits missing stop-loss or take-profit orders. Activation
+owns those submissions. Existing live orders, including triggered limits,
+remain under fill reconciliation. Any native fill
 cancels the other protective order. Nothing else closes a position at the take
 profit: the streaming lifecycle does not watch the price, and it does not close
 at market if a candle settles beyond the target. See "Take profit" in

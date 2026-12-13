@@ -512,8 +512,8 @@ class KucoinPositionDeal(OrderExecution):
             self.reconcile_take_profit()
         finally:
             # The entry has filled even if native protection could not be
-            # placed. Persist it as active so streaming can retry protection
-            # rather than strand a filled position in pending.
+            # placed. Its filled position stays active for order reconciliation
+            # rather than being stranded in pending.
             if self.active_bot.status != Status.completed:
                 self.active_bot.status = Status.active
             self.controller.save(self.active_bot)

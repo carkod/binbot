@@ -14,6 +14,8 @@ from pybinbot import (
     MarketType,
     EntryMode,
     ExchangeId,
+    DealType,
+    OrderStatus,
 )
 from api.user.models.user import UserTokenData
 from pybinbot import (
@@ -314,6 +316,22 @@ def activate_bot(
             message = "Entry order submitted; bot pending exchange fill."
         elif bot_row.status == Status.active:
             message = "Successfully updated bot."
+        for order in activated_bot.orders:
+            if (
+                order.deal_type == DealType.take_profit
+                and order.status == OrderStatus.NEW
+                and str(order.order_id) == f"pending:{order.client_oid}"
+                and (
+                    activated_bot.trailing
+                    or activated_bot.take_profit <= 0
+                    or order.stop_price != activated_bot.deal.take_profit_price
+                )
+            ):
+                return BotResponse(
+                    message="Stop-loss updates applied; take-profit change is deferred until acknowledgement resolves. Activate again after order_updates.",
+                    data=activated_bot,
+                    error=1,
+                )
         return BotResponse(message=message, data=activated_bot)
     except ConditionalEntryClosed as e:
         return BotResponse(message=str(e), data=deal_gateway.deal.active_bot, error=1)

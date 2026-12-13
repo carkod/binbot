@@ -191,14 +191,29 @@ class OrderExecution(TakeProfit):
         ):
             self.active_bot.deal.recovery_cancelled = True
             self.controller.save(self.active_bot)
-        if self.open_take_profit_orders():
-            self.cancel_current_sl(deal_type=DealType.take_profit)
         if self.active_bot.deal.conditional_close_order is not None or any(
             order.deal_type in {DealType.stop_loss, DealType.trailing_profit}
             and order.status not in self.TERMINAL_STOP_ORDER_STATUSES
             for order in self.active_bot.orders
         ):
             self.cancel_current_sl()
+        if self.open_take_profit_orders():
+            if any(
+                str(row.order_id) == f"pending:{row.client_oid}"
+                for row in self.open_take_profit_orders()
+            ):
+                self.active_bot.add_log(
+                    "Take profit acknowledgement is pending; continuing the emergency exit "
+                    "after stop-loss cancellation. order_updates will reconcile and clean up the take profit."
+                )
+            else:
+                try:
+                    self.cancel_current_sl(deal_type=DealType.take_profit)
+                except Exception as error:
+                    self.active_bot.add_log(
+                        f"Take profit cancellation unconfirmed ({error}); continuing the emergency exit. "
+                        "order_updates will finish native protection cleanup."
+                    )
         if self.active_bot.deal.position_size_order is not None:
             # Stop recovery before cancelling: a restart must never replay an
             # uncertain increase after the position's protective exit.

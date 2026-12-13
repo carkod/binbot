@@ -604,6 +604,16 @@ class ProtectiveOrders(KucoinBaseBalance):
         """Remove exchange-native protection after a confirmed close."""
 
         for deal_type in (None, DealType.take_profit):
+            if deal_type == DealType.take_profit and any(
+                order.deal_type == DealType.take_profit
+                and order.status not in self.TERMINAL_STOP_ORDER_STATUSES
+                and str(order.order_id) == f"pending:{order.client_oid}"
+                for order in self.active_bot.orders
+            ):
+                self.active_bot.add_log(
+                    "Take profit cleanup deferred until order_updates resolves its acknowledgement."
+                )
+                continue
             try:
                 self.cancel_current_sl(deal_type=deal_type)
             except Exception as exc:

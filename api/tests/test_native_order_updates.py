@@ -1,0 +1,523 @@
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import Mock
+
+import pytest
+from kucoin_universal_sdk.generate.futures.order import (
+    CancelOrderByIdResp,
+    GetOrderByOrderIdResp,
+    GetOrderListResp,
+    GetOrderListItems,
+)
+from kucoin_universal_sdk.model.common import RestError
+from pybinbot import (
+    BotBase,
+    BotModel,
+    DealType,
+    ExchangeId,
+    MarketType,
+    OrderStatus,
+    Status,
+)
+
+from api.databases.crud.bot_crud import BotTableCrud
+from streaming.futures_position import FuturesPosition
+from tests.test_kucoin_futures_take_profit import (
+    _not_found,
+    _placed_response,
+    _take_profit_deal,
+    _take_profit_row,
+)
+
+
+@pytest.fixture
+def native_order():
+    deal = _take_profit_deal()
+    bot = deal.active_bot
+    bot.market_type = MarketType.FUTURES
+    bot.stop_loss = 0
+    bot.deal.current_position_qty = 10
+    bot.deal.opening_qty = 10
+    bot.orders = [
+        _take_profit_row(
+            order_id="entry",
+            deal_type=DealType.base_order,
+            qty=10,
+            price=100,
+            status=OrderStatus.FILLED,
+        )
+    ]
+    crud = BotTableCrud()
+    bot.id = crud.create(BotBase.model_validate(bot.model_dump())).id
+    bot.orders[0].order_id = f"entry-{bot.id}"
+    crud.save(bot)
+    deal.controller = BotTableCrud(runtime_only=True)
+    deal.matching_exchange_fill_timestamp = Mock(return_value=2000)
+    api = deal.kucoin_futures_api
+    api.place_futures_order = Mock(return_value=_placed_response())
+    api.get_futures_position = Mock(return_value=SimpleNamespace(current_qty=6))
+    api.futures_order_api = SimpleNamespace(
+        get_order_list=Mock(return_value=GetOrderListResp(items=[], total_page=1))
+    )
+    position = cast(Any, FuturesPosition.__new__(FuturesPosition))
+    position.execution = deal
+    position.base_streaming = SimpleNamespace(
+        exchange=ExchangeId.KUCOIN,
+        kucoin_futures_api=api,
+        interval=SimpleNamespace(get_ms=lambda: 900_000),
+    )
+    position.price_precision = 2
+    position.qty_precision = 0
+    yield position, deal, crud
+    crud.delete([str(bot.id)])
+
+
+def test_order_updates_recovers_lost_ack_and_includes_partial_fill_in_panic_close(
+    native_order,
+):
+    position, deal, crud = native_order
+    api = deal.kucoin_futures_api
+
+    def submit(**kwargs):
+        # The existing row is saved before the HTTP request can lose its response.
+        saved = crud.get_one(bot_id=str(deal.active_bot.id))
+        pending = saved.orders[-1]
+        assert pending.order_id == f"pending:{kwargs['client_oid']}"
+        assert pending.status == OrderStatus.NEW
+        assert pending.requested_qty == 10
+        raise TimeoutError("response lost")
+
+    api.place_futures_order.side_effect = submit
+    deal.place_take_profit(10)
+    before_ack = BotModel.dump_from_table(crud.get_one(bot_id=str(deal.active_bot.id)))
+    original_client_id = before_ack.orders[-1].client_oid
+    # Restart with the saved row while four contracts have filled on KuCoin.
+    deal.active_bot = before_ack.model_copy(deep=True)
+    deal.active_bot.deal.current_position_qty = 6
+    api.retrieve_order_by_client_oid.side_effect = None
+    api.retrieve_order_by_client_oid.return_value = GetOrderByOrderIdResp(
+        id="tp-accepted",
+        status="open",
+        filled_size=4,
+        avg_deal_price="105",
+        price="105",
+        size=10,
+        created_at=1,
+        is_active=True,
+    )
+    position.order_updates()
+
+    api.retrieve_order_by_client_oid.assert_called_with(original_client_id)
+    api.place_futures_order.assert_called_once()
+
+    saved = BotModel.dump_from_table(crud.get_one(bot_id=str(deal.active_bot.id)))
+    take_profits = [
+        order for order in saved.orders if order.deal_type == DealType.take_profit
+    ]
+    assert len(take_profits) == 1
+    assert take_profits[0].order_id == "tp-accepted"
+    assert take_profits[0].qty == 4
+    assert take_profits[0].requested_qty == 10
+    assert take_profits[0].status == OrderStatus.NEW
+
+    # An older snapshot cannot restore the pending ID or erase the four fills.
+    deal.controller.save(before_ack)
+    saved = BotModel.dump_from_table(crud.get_one(bot_id=str(deal.active_bot.id)))
+    assert saved.orders[-1].order_id == "tp-accepted"
+    assert saved.orders[-1].qty == 4
+    deal.active_bot = saved
+    deal._close_with_market_fallback = lambda *args, **kwargs: [
+        (_placed_response(order_id="panic", qty=6, price=99), 6, 99)
+    ]
+    closed = deal.close_all()
+    assert closed.deal.closing_qty == 10
+    assert closed.deal.closing_price == pytest.approx(101.4)
+
+
+def test_rejected_take_profit_is_logged_and_does_not_block_panic_close(native_order):
+    position, deal, crud = native_order
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = RestError(
+        response=SimpleNamespace(code="300003", message="Balance not enough"), msg=""
+    )
+    deal.place_take_profit(10)
+    rejected = deal.active_bot.orders[-1]
+    assert rejected.status == OrderStatus.REJECTED
+    assert any("submission rejected" in log for log in deal.active_bot.logs)
+    api.get_futures_position.return_value = SimpleNamespace(current_qty=10)
+    deal._close_with_market_fallback = lambda *args, **kwargs: [
+        (
+            _placed_response(order_id=f"close-{deal.active_bot.id}", qty=10, price=99),
+            10,
+            99,
+        )
+    ]
+    closed = deal.close_all(market_only=True)
+    assert closed.status == Status.completed
+    assert closed.deal.closing_qty == 10
+    assert crud.get_active_for_symbol(closed.pair) is None
+
+
+def test_activation_after_rejection_uses_a_new_identity_and_keeps_rejection_history(
+    native_order,
+):
+    position, deal, crud = native_order
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = RestError(
+        response=SimpleNamespace(code="300003", message="Balance not enough"), msg=""
+    )
+    deal.place_take_profit(10)
+    rejected = deal.active_bot.orders[-1]
+    api.place_futures_order.side_effect = None
+    api.place_futures_order.return_value = _placed_response(
+        order_id=f"replacement-{deal.active_bot.id}"
+    )
+    deal.reconcile_take_profit()
+    assert rejected.status == OrderStatus.REJECTED
+    assert deal.active_bot.orders[-1].status == OrderStatus.NEW
+    assert rejected.client_oid != deal.active_bot.orders[-1].client_oid
+
+
+def test_completed_cleanup_is_processed_before_a_new_active_bot_on_the_same_symbol(
+    native_order,
+):
+    position, deal, crud = native_order
+    bot = deal.active_bot
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = TimeoutError("response lost")
+    deal.place_take_profit(10)
+    bot.status = Status.completed
+    bot.deal.closing_qty = 10
+    bot.deal.closing_price = 99
+    bot.deal.current_position_qty = 0
+    crud.save(bot)
+    new_bot = crud.create(
+        BotBase(pair=bot.pair, market_type=MarketType.FUTURES, status=Status.active)
+    )
+    try:
+        assert bot.pair in crud.get_active_pairs()
+        assert crud.get_active_for_symbol(bot.pair).id == bot.id
+        api.retrieve_order_by_client_oid.side_effect = None
+        api.retrieve_order_by_client_oid.return_value = GetOrderByOrderIdResp(
+            id=f"resolved-{bot.id}",
+            status="open",
+            filled_size=0,
+            avg_deal_price="0",
+            price="105",
+            created_at=1,
+        )
+        position.order_updates()
+        assert crud.get_active_for_symbol(bot.pair).id == new_bot.id
+    finally:
+        crud.delete([str(new_bot.id)])
+
+
+@pytest.mark.parametrize("take_profit,trailing", [(10, False), (0, False), (5, True)])
+def test_pending_take_profit_edits_are_logged_after_stop_updates_and_reported_as_deferred(
+    native_order, client, monkeypatch, take_profit, trailing
+):
+    position, deal, crud = native_order
+    bot = deal.active_bot
+    bot.take_profit = 5
+    deal.recompute_derived_prices()
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = TimeoutError("response lost")
+    deal.place_take_profit(10)
+    original = bot.orders[-1].model_copy(deep=True)
+    bot.take_profit = take_profit
+    bot.trailing = trailing
+    crud.save(bot)
+    events = []
+
+    def update_stop():
+        assert not any("update deferred" in log for log in bot.logs)
+        events.append("stop_loss")
+
+    deal.reconcile_exchange_sl = Mock(side_effect=update_stop)
+    monkeypatch.setattr(
+        "api.bots.routes.DealGateway",
+        lambda *args, **kwargs: SimpleNamespace(open_deal=deal.open_deal),
+    )
+    response = client.post(f"/bot/activate/{bot.id}").json()
+    assert events == ["stop_loss"]
+    assert response["error"] == 1
+    assert "take-profit change is deferred" in response["message"]
+    assert bot.orders[-1].stop_price == original.stop_price
+    assert bot.orders[-1].client_oid == original.client_oid
+    assert any("update deferred" in log for log in bot.logs)
+    saved = crud.get_one(bot_id=str(bot.id))
+    assert any("update deferred" in log for log in saved.logs)
+    api.place_futures_order.assert_called_once()
+
+
+def test_pending_take_profit_is_logged_after_stop_cancellation_and_does_not_block_exit(
+    native_order,
+):
+    position, deal, crud = native_order
+    bot = deal.active_bot
+    stop = _take_profit_row(
+        order_id=f"stop-{bot.id}", deal_type=DealType.stop_loss, stop_price=98
+    )
+    bot.orders.append(stop)
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = TimeoutError("response lost")
+    deal.place_take_profit(10)
+    pending = bot.orders[-1]
+    events = []
+
+    def cancel(*, deal_type=None):
+        events.append("stop")
+        stop.status = OrderStatus.CANCELED
+
+    def close(*args, **kwargs):
+        events.append("market")
+        assert any("continuing the emergency exit" in log for log in bot.logs)
+        return [
+            (_placed_response(order_id=f"close-{bot.id}", qty=10, price=99), 10, 99)
+        ]
+
+    deal.cancel_current_sl = cancel
+    deal._close_with_market_fallback = close
+    api.get_futures_position.return_value = SimpleNamespace(current_qty=10)
+    closed = deal.close_all(deal_type=DealType.stop_loss, market_only=True)
+    assert events[:2] == ["stop", "market"]
+    assert closed.status == Status.completed
+    assert closed.deal.closing_qty == 10
+    assert pending.status == OrderStatus.NEW
+    assert crud.get_active_for_symbol(bot.pair).id == bot.id
+
+
+def test_panic_close_proceeds_before_ack_and_later_reconciles_the_earlier_partial_fill(
+    native_order,
+):
+    position, deal, crud = native_order
+    bot = deal.active_bot
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = TimeoutError("response lost")
+    deal.place_take_profit(10)
+    api.get_futures_position.return_value = SimpleNamespace(current_qty=6)
+    deal._close_with_market_fallback = lambda *args, **kwargs: [
+        (
+            _placed_response(
+                order_id=f"panic-{bot.id}", qty=6, price=99, status=OrderStatus.FILLED
+            ),
+            6,
+            99,
+        )
+    ]
+    deal.close_all(market_only=True)
+    assert bot.deal.closing_qty == 6
+    assert crud.get_active_for_symbol(bot.pair).id == bot.id
+    api.retrieve_order_by_client_oid.side_effect = None
+    api.retrieve_order_by_client_oid.return_value = GetOrderByOrderIdResp(
+        id=f"tp-{bot.id}",
+        status="done",
+        filled_size=4,
+        avg_deal_price="105",
+        price="105",
+        created_at=1,
+        is_active=False,
+    )
+    api.get_futures_position.return_value = SimpleNamespace(current_qty=0)
+    position.order_updates()
+    assert bot.deal.closing_qty == 10
+    assert bot.deal.closing_price == pytest.approx(101.4)
+    assert crud.get_active_for_symbol(bot.pair) is None
+
+
+@pytest.mark.parametrize("delayed", [False, True])
+def test_stop_fill_cleans_up_a_lost_ack_take_profit_even_when_lookup_is_delayed(
+    native_order, delayed
+):
+    position, deal, crud = native_order
+    bot = deal.active_bot
+    stop_id, tp_id = f"stop-{bot.id}", f"tp-{bot.id}"
+    bot.orders.append(
+        _take_profit_row(order_id=stop_id, deal_type=DealType.stop_loss, stop_price=98)
+    )
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = TimeoutError("response lost")
+    deal.place_take_profit(10)
+    client_id = bot.orders[-1].client_oid
+    live = [True]
+
+    def details(order_id):
+        if order_id == stop_id:
+            return GetOrderByOrderIdResp(
+                id=stop_id,
+                status="done",
+                filled_size=10,
+                avg_deal_price="98",
+                price="98",
+                created_at=1,
+                is_active=False,
+            )
+        assert order_id == tp_id
+        return GetOrderByOrderIdResp(
+            id=tp_id,
+            status="open" if live[0] else "done",
+            filled_size=0,
+            avg_deal_price="0",
+            price="105",
+            created_at=2,
+            is_active=live[0],
+        )
+
+    def cancel(order_id):
+        assert order_id == tp_id
+        live[0] = False
+        return CancelOrderByIdResp(cancelled_order_ids=[tp_id])
+
+    api.retrieve_order = Mock(side_effect=details)
+    api.cancel_futures_order = Mock(side_effect=cancel)
+    api.get_futures_position.return_value = SimpleNamespace(current_qty=0)
+    api.retrieve_order_by_client_oid.side_effect = _not_found() if delayed else None
+    api.retrieve_order_by_client_oid.return_value = details(tp_id)
+    position.order_updates()
+    assert bot.status == Status.completed
+    assert bot.deal.closing_qty == 10
+
+    if delayed:
+        assert live[0]
+        assert crud.get_active_for_symbol(bot.pair).id == bot.id
+        # A fresh streaming pass must still pick up this completed bot.
+        deal.active_bot = BotModel.dump_from_table(crud.get_active_for_symbol(bot.pair))
+        api.retrieve_order_by_client_oid.side_effect = None
+        position.order_updates()
+
+    assert not live[0]
+    api.cancel_futures_order.assert_called_once_with(tp_id)
+    assert api.retrieve_order_by_client_oid.call_args.args[0] == client_id
+    assert crud.get_active_for_symbol(bot.pair) is None
+
+
+def test_absent_take_profit_submission_expires_without_losing_its_client_identity(
+    native_order, monkeypatch
+):
+    position, deal, crud = native_order
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = TimeoutError("response lost")
+    deal.place_take_profit(10)
+    bot = deal.active_bot
+    pending = bot.orders[-1]
+    original_id = pending.client_oid
+    bot.status = Status.completed
+    bot.deal.closing_qty = 10
+    bot.deal.closing_price = 99
+    bot.deal.current_position_qty = 0
+    crud.save(bot)
+    monkeypatch.setattr(
+        "streaming.futures_position.datetime",
+        SimpleNamespace(
+            now=lambda: SimpleNamespace(
+                timestamp=lambda: (pending.timestamp + 300_001) / 1000
+            )
+        ),
+    )
+    api.retrieve_order_by_client_oid.side_effect = _not_found()
+    position.order_updates()
+    saved = crud.get_one(bot_id=str(bot.id))
+    assert saved.orders[-1].status == OrderStatus.EXPIRED
+    assert saved.orders[-1].client_oid == original_id
+    assert crud.get_active_for_symbol(bot.pair) is None
+
+
+def test_missing_client_lookup_adopts_a_triggered_partial_fill_from_paginated_order_history(
+    native_order, monkeypatch
+):
+    position, deal, crud = native_order
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = TimeoutError("response lost")
+    deal.place_take_profit(10)
+    pending = deal.active_bot.orders[-1]
+    original_id = pending.client_oid
+    monkeypatch.setattr(
+        "streaming.futures_position.datetime",
+        SimpleNamespace(
+            now=lambda: SimpleNamespace(
+                timestamp=lambda: (pending.timestamp + 300_001) / 1000
+            )
+        ),
+    )
+    api.retrieve_order_by_client_oid.side_effect = _not_found()
+    api.futures_order_api.get_order_list.side_effect = [
+        GetOrderListResp(
+            items=[GetOrderListItems(id="unrelated", client_oid="other")], total_page=2
+        ),
+        GetOrderListResp(
+            items=[
+                GetOrderListItems(
+                    id=f"tp-history-{deal.active_bot.id}",
+                    client_oid=original_id,
+                    status="open",
+                    filled_size=4,
+                    avg_deal_price="105",
+                    price="105",
+                    size=10,
+                    created_at=1,
+                )
+            ],
+            total_page=2,
+        ),
+    ]
+    position.order_updates()
+    assert pending.order_id == f"tp-history-{deal.active_bot.id}"
+    assert pending.qty == 4
+    assert pending.price == 105
+    assert pending.status == OrderStatus.NEW
+    assert pending.client_oid == original_id
+    assert api.futures_order_api.get_order_list.call_count == 2
+    assert deal.active_bot.deal.current_position_qty == 6
+
+
+def test_delayed_client_id_lookup_keeps_the_original_new_order(native_order):
+    position, deal, crud = native_order
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = TimeoutError("response lost")
+    deal.place_take_profit(10)
+    pending = deal.active_bot.orders[-1].model_copy(deep=True)
+    api.retrieve_order_by_client_oid.side_effect = _not_found()
+
+    position.order_updates()
+    position.order_updates()
+
+    saved = crud.get_one(bot_id=str(deal.active_bot.id)).orders[-1]
+    assert saved.order_id == pending.order_id
+    assert saved.client_oid == pending.client_oid
+    assert saved.requested_qty == 10
+    assert saved.status == OrderStatus.NEW
+    api.place_futures_order.assert_called_once()
+
+
+@pytest.mark.parametrize("deal_type", [DealType.stop_loss, DealType.take_profit])
+def test_order_updates_confirms_native_new_order_fill_and_completes_the_bot(
+    native_order, deal_type
+):
+    position, deal, crud = native_order
+    bot = deal.active_bot
+    bot.orders.append(
+        _take_profit_row(order_id=f"native-{bot.id}", deal_type=deal_type)
+    )
+    crud.save(bot)
+    api = deal.kucoin_futures_api
+    api.get_futures_position.return_value = SimpleNamespace(current_qty=0)
+    api.retrieve_order = Mock(
+        return_value=GetOrderByOrderIdResp(
+            id=f"native-{bot.id}",
+            status="done",
+            filled_size=10,
+            avg_deal_price="105",
+            price="105",
+            size=10,
+            created_at=1,
+            is_active=False,
+        )
+    )
+
+    position.order_updates()
+
+    saved = BotModel.dump_from_table(crud.get_one(bot_id=str(bot.id)))
+    assert saved.status == Status.completed
+    assert saved.orders[-1].status == OrderStatus.FILLED
+    assert saved.deal.closing_qty == 10
+    assert saved.deal.closing_price == 105
