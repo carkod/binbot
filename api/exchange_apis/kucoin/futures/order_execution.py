@@ -33,10 +33,10 @@ class OrderExecution(TakeProfit):
     def _actual_fill(self, order: OrderBase | None) -> tuple[float, float]:
         """Best-effort real (filled_qty, avg_price) for a just-placed order.
 
-        place_futures_order()'s own response doesn't reliably carry fill
-        details, so query the order and then its fills to get the real numbers.
-        Returns zero filled quantity when confirmation is unavailable; callers
-        decide how to handle an unconfirmed fill.
+        Query the order and then its fills first. If neither confirms execution,
+        retain positive executed quantity and price from a terminal submission
+        response, including partial fills with a canceled remainder. Returns
+        zero quantity when execution is unconfirmed; callers decide how to proceed.
         """
         if not order or not order.order_id:
             return 0.0, 0.0
@@ -67,9 +67,13 @@ class OrderExecution(TakeProfit):
         except Exception:
             pass
 
-        if order.status == OrderStatus.FILLED and order.qty > 0 and order.price > 0:
+        if (
+            order.status in {OrderStatus.FILLED, OrderStatus.CANCELED}
+            and order.qty > 0
+            and order.price > 0
+        ):
             return order.qty, order.price
-        return 0.0, float(order.price or 0)
+        return 0.0, order.price
 
     def _close_with_market_fallback(
         self, side: AddOrderReq.SideEnum, qty: int, *, market_only: bool = False
