@@ -46,8 +46,8 @@ from streaming.position_market import PositionMarket
 
 class FuturesPosition(PositionMarket):
     PENDING_ENTRY_TTL_MS = 5 * 60 * 1000
-    MISSING_STOP_RETRY_COOLDOWN_MS = 60 * 1000
-    _missing_stop_retry_after_ms: dict[str, int] = {}
+    MISSING_PROTECTION_RETRY_COOLDOWN_MS = 60 * 1000
+    _missing_protection_retry_after_ms: dict[tuple[str, DealType], int] = {}
     TOP_GAINER_ENTRY_REPRICE_COOLDOWN_MS = 30 * 1000
     TOP_GAINER_ENTRY_MAX_REPRICES = 2
     TOP_GAINER_ENTRY_REPRICE_MAX_UPLIFT_PCT = 1.0
@@ -661,77 +661,81 @@ class FuturesPosition(PositionMarket):
         )
         self.execution.controller.save(data=self.execution.active_bot)
 
-    def backfill_missing_stop_loss(self, force: bool = False) -> None:
-        """
-        Safety net for an active futures position whose emergency stop loss
-        order has disappeared from the local order list (cancelled but never
-        replaced, or a replace that failed between cancel and place). Rebuilds
-        one directly from bot.stop_loss and the entry price rather than
-        leaving the position unprotected until the next protection check.
+    def backfill_missing_protection(self, force: set[DealType] | None = None) -> None:
+        """Retry missing native protection, stop loss first, then fixed take profit.
 
-        Also covers recovery source/child bots. Once trailing has armed, its
-        native trailing_profit order owns protection instead of stop_loss. Top-mover bots intentionally keep this native
-        emergency backstop alongside their bot-side dynamic exit logic.
+        Each order type has its own cooldown so one failed submission cannot
+        suppress the other. Existing orders, including triggered limits and
+        fills awaiting position confirmation, remain owned by order_updates.
+        Once trailing arms it owns the stop; a fixed take profit applies only
+        while trailing is off. This places orders, never a market-price exit.
         """
+        bot = self.execution.active_bot
         if (
-            self.execution.active_bot.deal.closing_qty > 0
-            or self.execution.active_bot.status != Status.active
-            or self.execution.active_bot.stop_loss <= 0
-            or self.execution.active_bot.deal.opening_price <= 0
-            or self.execution.active_bot.deal.trailing_stop_loss_price != 0
+            bot.deal.closing_qty > 0
+            or bot.status != Status.active
+            or bot.deal.opening_price <= 0
         ):
             return
 
-        has_live_stop_loss = any(
-            order.deal_type == DealType.stop_loss
-            and (
-                order.status not in self.TERMINAL_ORDER_STATUSES
-                or (
-                    order.status == OrderStatus.FILLED
-                    and order.requested_qty > 0
-                    and order.qty >= order.requested_qty
-                )
-            )
-            for order in self.execution.active_bot.orders
-        )
-        if has_live_stop_loss:
-            return
-
         now_ms = int(datetime.now().timestamp() * 1000)
-        bot_id = str(self.execution.active_bot.id)
-        if not force:
-            if now_ms < self._missing_stop_retry_after_ms.get(bot_id, 0):
-                return
-            latest_protective_order_timestamp = max(
-                (
-                    order.timestamp
-                    for order in self.execution.active_bot.orders
-                    if order.deal_type == DealType.stop_loss
-                ),
-                default=0,
-            )
-            if (
-                latest_protective_order_timestamp > 0
-                and now_ms - latest_protective_order_timestamp
-                < self.MISSING_STOP_RETRY_COOLDOWN_MS
-            ):
-                return
+        for deal_type in (DealType.stop_loss, DealType.take_profit):
+            if deal_type == DealType.stop_loss:
+                if bot.stop_loss <= 0 or bot.deal.trailing_stop_loss_price != 0:
+                    continue
+            elif bot.trailing or bot.take_profit <= 0:
+                continue
 
-        self._missing_stop_retry_after_ms[bot_id] = (
-            now_ms + self.MISSING_STOP_RETRY_COOLDOWN_MS
-        )
-        self.execution.active_bot.add_log(
-            "No live stop loss order found for active futures position. "
-            "Placing emergency stop loss from bot.stop_loss and entry price."
-        )
-        try:
-            self.execution.recompute_derived_prices()
-            self.execution.place_stop_loss()
-        except Exception as exc:
-            self.execution.active_bot.add_log(
-                f"Failed to place missing stop loss: {exc}"
+            if any(
+                order.deal_type == deal_type
+                and (
+                    order.status not in self.TERMINAL_ORDER_STATUSES
+                    or (
+                        order.status == OrderStatus.FILLED
+                        and order.requested_qty > 0
+                        and order.qty >= order.requested_qty
+                    )
+                )
+                for order in bot.orders
+            ):
+                continue
+
+            retry_key = (str(bot.id), deal_type)
+            if deal_type not in (force or ()):
+                if now_ms < self._missing_protection_retry_after_ms.get(retry_key, 0):
+                    continue
+                latest_order_timestamp = max(
+                    (
+                        order.timestamp
+                        for order in bot.orders
+                        if order.deal_type == deal_type
+                    ),
+                    default=0,
+                )
+                if (
+                    latest_order_timestamp > 0
+                    and now_ms - latest_order_timestamp
+                    < self.MISSING_PROTECTION_RETRY_COOLDOWN_MS
+                ):
+                    continue
+
+            self._missing_protection_retry_after_ms[retry_key] = (
+                now_ms + self.MISSING_PROTECTION_RETRY_COOLDOWN_MS
             )
-        self.execution.controller.save(data=self.execution.active_bot)
+            label = "stop loss" if deal_type == DealType.stop_loss else "take profit"
+            bot.add_log(
+                f"No live {label} order found for active futures position. "
+                f"Placing native {label} from bot parameters and entry price."
+            )
+            try:
+                self.execution.recompute_derived_prices()
+                if deal_type == DealType.stop_loss:
+                    self.execution.place_stop_loss()
+                else:
+                    self.execution.reconcile_take_profit()
+            except Exception as exc:
+                bot.add_log(f"Failed to place missing {label}: {exc}")
+            self.execution.controller.save(data=bot)
 
     def record_protective_fill(
         self,
@@ -805,7 +809,7 @@ class FuturesPosition(PositionMarket):
         Take order id from list of bot.orders
         and fetch order details from exchange
         """
-        retry_missing_stop_loss = False
+        retry_missing_protection: set[DealType] = set()
         for order in list(self.execution.active_bot.orders):
             needs_close_confirmation = (
                 order.status == OrderStatus.FILLED
@@ -900,7 +904,7 @@ class FuturesPosition(PositionMarket):
 
                     system_remark = str(system_order.remark or "")
                     if (
-                        order.deal_type == DealType.stop_loss
+                        order.deal_type in {DealType.stop_loss, DealType.take_profit}
                         and status
                         in {
                             OrderStatus.CANCELED,
@@ -917,7 +921,7 @@ class FuturesPosition(PositionMarket):
                             )
                         )
                     ):
-                        retry_missing_stop_loss = True
+                        retry_missing_protection.add(order.deal_type)
                     if (
                         order.deal_type == DealType.base_order
                         and self.execution.active_bot.deal.opening_price == 0
@@ -1184,5 +1188,5 @@ class FuturesPosition(PositionMarket):
                     else:
                         raise e
 
-        self.backfill_missing_stop_loss(force=retry_missing_stop_loss)
+        self.backfill_missing_protection(force=retry_missing_protection)
         return self.execution.active_bot

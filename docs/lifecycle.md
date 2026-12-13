@@ -152,11 +152,17 @@ fills at the target or better. It has no persisted intent: its clientOid is
 derived from the bot, the number of take profit orders already placed, the size
 and the target, so a lost acknowledgement adopts the same order and a
 replacement never reuses a cancelled identity. `reconcile_take_profit` runs
-in `open_deal`, next to the stop-loss reconciler. `open_deal` is the one path for
+in `open_deal`, after the stop-loss reconciler. `open_deal` is the one path for
 every parameter change: the deal opening, an activation after a terminal or agent
 save, and a streaming strategy changing exit parameters. It does not run every
 tick. It places, re-places and resizes the order, and
-cancels it when trailing is on. Any native fill
+cancels it when trailing is on. After fill reconciliation, streaming retries
+missing native protection in the same order: stop loss, then an eligible fixed
+take profit. Each order type has an independent 60-second retry cooldown, so a
+failed submission does not leave the order missing indefinitely or prevent an
+attempt at the other order. Existing live orders, including triggered limits,
+remain under fill reconciliation. A filled entry stays active when protection
+placement raises an error, allowing streaming to retry it. Any native fill
 cancels the other protective order. Nothing else closes a position at the take
 profit: the streaming lifecycle does not watch the price, and it does not close
 at market if a candle settles beyond the target. See "Take profit" in

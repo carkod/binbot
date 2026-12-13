@@ -166,12 +166,18 @@ trailing stop keep their own missed-candle close. That close is not part of
 
 ### How the order is kept correct
 
-- `reconcile_take_profit` runs in `open_deal`, next to the stop-loss reconciler.
+- `reconcile_take_profit` runs in `open_deal`, after the stop-loss reconciler.
   `open_deal` is the one path for every parameter change: the deal opening, an
   activation after a save in the terminal or the agent, and a streaming strategy
   changing exit parameters. It does not run every tick. Each run places the order, places
   it again if the exchange removed it, and replaces it if the price or size
   changed.
+- After fill reconciliation, streaming retries missing native orders: stop loss
+  first, then a fixed take profit when trailing is off and `take_profit` is
+  positive. Each order type has its own 60-second cooldown for failed attempts.
+  A stop-loss failure does not suppress the take-profit attempt. This retry
+  places the native limit; it does not close at market when price passes the
+  target.
 - A triggered order leaves the exchange stop list while its limit order rests.
   The bot does not treat this as a missing order. It reads the resting limit's
   price and size from the order itself, so a changed target still replaces it.

@@ -163,6 +163,7 @@ class TestPositionManager:
         bot.trailing_profit = 0.0
         bot.trailing_deviation = 0.0
         bot.stop_loss = 0.0
+        bot.take_profit = 0.0
         bot.status = None
         bot.name = "test_bot"
         bot.market_type = market_type
@@ -1757,7 +1758,7 @@ class TestPositionManager:
         # production. Isolate each parametrized case so CPython object-id reuse
         # in _make_bot() cannot make a new test bot inherit another case's
         # cooldown.
-        monkeypatch.setattr(FuturesPosition, "_missing_stop_retry_after_ms", {})
+        monkeypatch.setattr(FuturesPosition, "_missing_protection_retry_after_ms", {})
 
         base = self._make_base_streaming(monkeypatch, active_pairs=["BTCUSDT"])
         base.exchange = ExchangeId.KUCOIN
@@ -1842,6 +1843,6 @@ class TestPositionManager:
             place_stop_loss=lambda: placed.append(1),
         )
 
-        FuturesPosition.backfill_missing_stop_loss(fp)
+        FuturesPosition.backfill_missing_protection(fp)
 
         assert placed == []

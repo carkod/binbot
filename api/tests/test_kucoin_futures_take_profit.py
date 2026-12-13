@@ -267,6 +267,36 @@ def test_reconcile_places_a_take_profit_the_exchange_cancelled() -> None:
     deal.place_take_profit.assert_called_once_with(10)
 
 
+@pytest.mark.parametrize(
+    "failed_reconciler", ["reconcile_exchange_sl", "reconcile_take_profit"]
+)
+def test_filled_entry_remains_active_for_streaming_retries_when_protection_fails(
+    failed_reconciler,
+) -> None:
+    deal = _take_profit_deal()
+    deal.active_bot.status = Status.pending
+    deal.active_bot.orders = [
+        _take_profit_row(
+            order_id="entry",
+            deal_type=DealType.base_order,
+            qty=10,
+            price=100,
+            status=OrderStatus.FILLED,
+        )
+    ]
+    deal.controller = Mock()
+    deal.reconcile_exchange_sl = Mock()
+    deal.reconcile_take_profit = Mock()
+    getattr(deal, failed_reconciler).side_effect = TimeoutError("exchange unavailable")
+
+    with pytest.raises(TimeoutError, match="exchange unavailable"):
+        deal.open_deal()
+
+    assert deal.active_bot.status == Status.active
+    assert deal.active_bot.deal.opening_price == 100
+    deal.controller.save.assert_called_once_with(deal.active_bot)
+
+
 def test_stop_loss_reconciliation_ignores_the_take_profit_stop_order() -> None:
     deal = _take_profit_deal()
     deal.kucoin_futures_api.get_all_stop_loss_orders = lambda symbol: [

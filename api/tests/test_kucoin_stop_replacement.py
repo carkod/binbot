@@ -4,6 +4,7 @@ from typing import Any, cast
 
 import pytest
 from kucoin_universal_sdk.generate.futures.order import (
+    AddOrderReq,
     BatchCancelOrdersData,
     BatchCancelOrdersResp,
     CancelOrderByIdResp,
@@ -88,7 +89,7 @@ def replacement(request):
         assert snapshots[-1]["deal"]["trailing_stop_loss_price"] == target
         live.clear()
         return BatchCancelOrdersResp(
-            data=[BatchCancelOrdersData(order_id="old-stop", code="200000")]
+            data=[BatchCancelOrdersData(order_id="old-stop", code="200")]
         )
 
     api.batch_cancel_stop_loss_orders.side_effect = cancel
@@ -148,10 +149,83 @@ def test_missing_cancelled_order_preserves_tighter_native_stop_without_recreatio
     assert len(live) == 1
 
 
+def test_activation_replaces_stop_loss_before_submitting_fixed_take_profit(replacement):
+    engine, api, live, snapshots, target = replacement
+    bot = engine.active_bot
+    bot.trailing = False
+    bot.stop_loss = 1
+    bot.take_profit = 5
+    bot.orders[0].deal_type = DealType.stop_loss
+    bot.deal.conditional_close_order.deal_type = DealType.stop_loss
+    bot.orders.append(
+        OrderModel(
+            order_id="entry",
+            pair=bot.pair,
+            order_type=OrderType.limit,
+            order_side="sell" if bot.position == Position.short else "buy",
+            time_in_force="GTC",
+            timestamp=1,
+            qty=18,
+            price=100,
+            status=OrderStatus.FILLED,
+            deal_type=DealType.base_order,
+        )
+    )
+    api.retrieve_order_by_client_oid.side_effect = api.retrieve_order.side_effect
+    submissions = []
+
+    def cancel(order_ids):
+        assert order_ids == ["old-stop"]
+        assert snapshots[-1]["deal"]["stop_loss_price"] == target
+        live.clear()
+        return BatchCancelOrdersResp(
+            data=[BatchCancelOrdersData(order_id="old-stop", code="200")]
+        )
+
+    api.batch_cancel_stop_loss_orders.side_effect = cancel
+
+    def place(**kwargs):
+        submissions.append(kwargs)
+        return OrderBase(
+            order_id=f"replacement-{len(submissions)}",
+            pair=kwargs["symbol"],
+            order_type=OrderType.limit,
+            order_side=kwargs["side"].value,
+            time_in_force="GTC",
+            timestamp=1,
+            qty=0,
+            price=0,
+            status=OrderStatus.NEW,
+            deal_type=DealType.base_order,
+        )
+
+    api.place_futures_order.side_effect = place
+
+    engine.open_deal()
+
+    short = bot.position == Position.short
+    assert [order["stop_price"] for order in submissions] == (
+        [101, 95] if short else [99, 105]
+    )
+    assert [order["stop"] for order in submissions] == (
+        [AddOrderReq.StopEnum.UP, AddOrderReq.StopEnum.DOWN]
+        if short
+        else [AddOrderReq.StopEnum.DOWN, AddOrderReq.StopEnum.UP]
+    )
+    assert all(order["reduce_only"] for order in submissions)
+    assert bot.orders[0].status == OrderStatus.CANCELED
+    assert [order.deal_type for order in bot.orders[-2:]] == [
+        DealType.stop_loss,
+        DealType.take_profit,
+    ]
+    assert bot.status == Status.active
+
+
 @pytest.mark.parametrize(
     "outcome",
     [
         "not_acknowledged",
+        "cancel_rejected",
         "still_open",
         "filled",
         "unrelated_error",
@@ -164,12 +238,17 @@ def test_ambiguous_cancellation_cannot_submit_another_stop(replacement, outcome)
     if outcome == "not_acknowledged":
         api.batch_cancel_stop_loss_orders.side_effect = None
         api.batch_cancel_stop_loss_orders.return_value = BatchCancelOrdersResp(
-            data=[BatchCancelOrdersData(order_id="another-stop", code="200000")]
+            data=[BatchCancelOrdersData(order_id="another-stop", code="200")]
+        )
+    elif outcome == "cancel_rejected":
+        api.batch_cancel_stop_loss_orders.side_effect = None
+        api.batch_cancel_stop_loss_orders.return_value = BatchCancelOrdersResp(
+            data=[BatchCancelOrdersData(order_id="old-stop", code="400100")]
         )
     elif outcome == "still_open":
         api.batch_cancel_stop_loss_orders.side_effect = None
         api.batch_cancel_stop_loss_orders.return_value = BatchCancelOrdersResp(
-            data=[BatchCancelOrdersData(order_id="old-stop", code="200000")]
+            data=[BatchCancelOrdersData(order_id="old-stop", code="200")]
         )
     elif outcome == "filled":
         api.get_order_execution.return_value = (18, target, 1000)

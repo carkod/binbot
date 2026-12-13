@@ -552,11 +552,12 @@ class ProtectiveOrders(KucoinBaseBalance):
                 details = self.kucoin_futures_api.retrieve_order(order_id)
             except RestError as exc:
                 missing = is_order_not_found(exc)
+                # Batch cancellation uses "200" per order; "200000" belongs
+                # to the outer response envelope.
                 acknowledged = (
                     stop_cancellation is not None
                     and any(
-                        str(result.order_id) == order_id
-                        and str(result.code) == "200000"
+                        str(result.order_id) == order_id and str(result.code) == "200"
                         for result in stop_cancellation.data or []
                     )
                 ) or (
