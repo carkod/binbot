@@ -69,7 +69,7 @@ const BalanceAnalysis: FC<{
                 {loadingBeta
                   ? "Calculating..."
                   : beta === null
-                    ? "Unavailable"
+                    ? "\u00A0"
                     : beta.toFixed(2)}
               </strong>
             </Box>

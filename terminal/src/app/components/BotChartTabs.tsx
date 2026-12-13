@@ -3,7 +3,7 @@ import { useUncontrolled } from "@mantine/hooks";
 import { useEffect, useId, type ComponentProps } from "react";
 import { useGetSettingsQuery } from "../../features/autotradeApiSlice";
 import { computeSingleBotProfit } from "../../features/bots/profits";
-import { BotStatus, MarketType } from "../../utils/enums";
+import { BotPosition, BotStatus, MarketType } from "../../utils/enums";
 import { capitalizeFirst } from "../../utils/strings";
 import { useMicrostructureData } from "../hooks/useMicrostructureData";
 import ChartContainer from "./ChartContainer";
@@ -59,6 +59,11 @@ const BotChartTabs = ({
         <Badge
           color={profit > 0 ? "success" : profit < 0 ? "danger" : "secondary"}
           variant="light"
+          size="xl"
+          h={36}
+          leftSection={
+            <i className="fa-solid fa-piggy-bank" aria-hidden="true" />
+          }
         >
           {profit}%
         </Badge>{" "}
@@ -73,13 +78,30 @@ const BotChartTabs = ({
                   : "secondary"
           }
           variant="light"
+          size="xl"
+          h={36}
         >
           {bot.status}
         </Badge>{" "}
-        <Badge color="info" variant="light">
+        <Badge
+          color="info"
+          variant="light"
+          size="xl"
+          h={36}
+          leftSection={
+            <i
+              className={`fa-solid ${
+                bot.position === BotPosition.SHORT
+                  ? "fa-arrow-trend-down"
+                  : "fa-arrow-trend-up"
+              }`}
+              aria-hidden="true"
+            />
+          }
+        >
           {bot.position}
         </Badge>{" "}
-        <Badge color="dark" variant="light" tt="uppercase">
+        <Badge color="dark" variant="light" tt="uppercase" size="xl" h={36}>
           {capitalizeFirst(marketType.toLowerCase())}
         </Badge>
       </Title>

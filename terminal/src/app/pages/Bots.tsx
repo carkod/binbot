@@ -237,13 +237,6 @@ export const BotsPage: FC<{}> = () => {
     <SpinnerContext.Provider value={{ spinner, setSpinner }}>
       <Box w="100%">
         <Flex id="bot-profits" gap="md" wrap="wrap" align="end" mb="md">
-          <Box w="25%" miw={200}>
-            <SymbolSearch
-              name="pair"
-              placeholder="Search by pair"
-              onBlur={handleSearchBySymbol}
-            />
-          </Box>
           {data?.bots?.ids.length > 0 && (
             <>
               <Badge
@@ -272,6 +265,13 @@ export const BotsPage: FC<{}> = () => {
               </Badge>
             </>
           )}
+          <Box w="25%" miw={200}>
+            <SymbolSearch
+              name="pair"
+              placeholder="Search by pair"
+              onBlur={handleSearchBySymbol}
+            />
+          </Box>
         </Flex>
         <Flex id="filters" w="100%" wrap="wrap" gap="md" align="end" mb="lg">
           <BotsActions

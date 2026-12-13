@@ -105,8 +105,9 @@ it("halves ARC stop-loss PnL when preview margin is halved at 5x leverage", () =
   expect(screen.getByText("-5.56 USDT")).toBeTruthy();
 });
 
-it("shows unavailable until an order size is entered", () => {
+it("shows blank estimates until an order size is entered", () => {
   renderPnl({ fiat_order_size: 0 });
 
-  expect(screen.getAllByText("Unavailable")).toHaveLength(2);
+  expect(screen.queryByText(/USDT/)).toBeNull();
+  expect(screen.queryByText("Unavailable")).toBeNull();
 });

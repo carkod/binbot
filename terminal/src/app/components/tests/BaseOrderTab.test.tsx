@@ -143,7 +143,7 @@ describe("BaseOrderTab", () => {
     await user.tab();
 
     expect(store.getState().bot.bot.fiat_order_size).toBe(0);
-    expect(testingScreen.getAllByText("Unavailable")).toHaveLength(2);
+    expect(testingScreen.queryByText("Unavailable")).toBeNull();
   });
 
   it("preserves zero after replacing the automatically filled margin", async () => {
@@ -168,7 +168,7 @@ describe("BaseOrderTab", () => {
 
     expect(margin).toHaveValue(0);
     expect(store.getState().bot.bot.fiat_order_size).toBe(0);
-    expect(testingScreen.getAllByText("Unavailable")).toHaveLength(2);
+    expect(testingScreen.queryByText("Unavailable")).toBeNull();
   });
 
   it("clears the preview on blur when the margin input is emptied", async () => {
@@ -185,7 +185,7 @@ describe("BaseOrderTab", () => {
     await user.tab();
 
     expect(store.getState().bot.bot.fiat_order_size).toBe(0);
-    expect(testingScreen.getAllByText("Unavailable")).toHaveLength(2);
+    expect(testingScreen.queryByText("Unavailable")).toBeNull();
   });
 
   it("fills Max and updates preview PnLs after the margin has been edited and blurred", async () => {
