@@ -95,6 +95,7 @@ export const BotsPage: FC<{}> = () => {
             : {},
         },
         totalProfit: 0,
+        botNetCount: 0,
       }
     : botsData;
 
@@ -235,15 +236,9 @@ export const BotsPage: FC<{}> = () => {
   return (
     <SpinnerContext.Provider value={{ spinner, setSpinner }}>
       <Box w="100%">
-        <Flex
-          direction={{ base: "column", xl: "row" }}
-          gap="md"
-          align={{ base: "stretch", xl: "end" }}
-          justify="space-between"
-          mb="lg"
-        >
-          <Box id="bot-profits" mb="sm">
-            {data?.bots?.ids.length > 0 && (
+        <Flex id="bot-profits" gap="md" wrap="wrap" mb="md">
+          {data?.bots?.ids.length > 0 && (
+            <>
               <Badge
                 size="xl"
                 h={36}
@@ -256,36 +251,48 @@ export const BotsPage: FC<{}> = () => {
                 <VisuallyHidden>Total bot profit</VisuallyHidden>
                 {(data.totalProfit || 0) + "%"}
               </Badge>
-            )}
+              <Badge
+                size="xl"
+                h={36}
+                leftSection={
+                  <i className="fa-solid fa-trophy" aria-hidden="true" />
+                }
+                title="Winning bots minus losing bots in this list"
+                color={data.botNetCount > 0 ? "success" : "danger"}
+              >
+                <VisuallyHidden>Winning bots minus losing bots</VisuallyHidden>
+                {data.botNetCount}
+              </Badge>
+            </>
+          )}
+        </Flex>
+        <Flex id="filters" wrap="wrap" gap="md" align="end" mb="lg">
+          <Box flex="1 1 180px">
+            <SymbolSearch
+              name="pair"
+              placeholder="Search by pair"
+              onBlur={handleSearchBySymbol}
+            />
           </Box>
-          <Flex id="filters" flex={1} miw={0} wrap="wrap" gap="md" align="end">
-            <Box flex="1 1 180px">
-              <SymbolSearch
-                name="pair"
-                placeholder="Search by pair"
-                onBlur={handleSearchBySymbol}
-              />
-            </Box>
-            <BotsActions
-              defaultValue={bulkActions}
-              handleChange={(e) => setBulkActions(e.target.value as BulkAction)}
-            />
-            <Button onClick={onSubmitBulkAction} mb="sm">
-              Apply bulk action
-            </Button>
-            <BotsDateFilter
-              title="Filter by start date"
-              controlId="startDate"
-              selectedDate={startDate}
-              handleDateChange={handleStartDate}
-            />
-            <BotsDateFilter
-              title="Filter by end date"
-              controlId="endDate"
-              selectedDate={endDate}
-              handleDateChange={handleEndDate}
-            />
-          </Flex>
+          <BotsActions
+            defaultValue={bulkActions}
+            handleChange={(e) => setBulkActions(e.target.value as BulkAction)}
+          />
+          <Button onClick={onSubmitBulkAction} mb="sm">
+            Apply bulk action
+          </Button>
+          <BotsDateFilter
+            title="Filter by start date"
+            controlId="startDate"
+            selectedDate={startDate}
+            handleDateChange={handleStartDate}
+          />
+          <BotsDateFilter
+            title="Filter by end date"
+            controlId="endDate"
+            selectedDate={endDate}
+            handleDateChange={handleEndDate}
+          />
         </Flex>
         <SimpleGrid cols={{ base: 1, md: 3, lg: 4 }}>
           {data?.bots?.ids.length > 0

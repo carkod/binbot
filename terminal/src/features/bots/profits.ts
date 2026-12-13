@@ -110,3 +110,11 @@ export function computeTotalProfit(bots: Bot[] = []) {
 
   return roundDecimals(totalProfit, 2);
 }
+
+/** Winning bots minus losing bots, by card profit. Break-even bots do not count. */
+export function computeBotNetCount(bots: Bot[] = []) {
+  return bots.reduce(
+    (netCount, bot) => netCount + Math.sign(computeSingleBotProfit(bot)),
+    0,
+  );
+}

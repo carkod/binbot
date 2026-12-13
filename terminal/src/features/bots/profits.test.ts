@@ -1,6 +1,7 @@
 import { BotPosition } from "../../utils/enums";
 import { singleBot, type Bot } from "./botInitialState";
 import {
+  computeBotNetCount,
   computeSingleBotProfit,
   computeTotalProfit,
   getProfit,
@@ -101,5 +102,28 @@ describe("bot profits", () => {
     expect(computeTotalProfit([winner, loser, openBot])).toBe(25);
     expect(computeTotalProfit([loser])).toBe(-5);
     expect(computeTotalProfit([])).toBe(0);
+  });
+
+  it("counts winning bots minus losing bots, ignoring break-even bots", () => {
+    const winner = makeBot({
+      id: "winner",
+      position: BotPosition.LONG,
+      deal: { ...singleBot.deal!, opening_price: 100, closing_price: 110 },
+    });
+
+    const bigLoser = makeBot({
+      id: "big-loser",
+      position: BotPosition.LONG,
+      deal: { ...singleBot.deal!, opening_price: 100, closing_price: 50 },
+    });
+
+    const breakEven = makeBot({
+      id: "break-even",
+      deal: { ...singleBot.deal!, opening_price: 100, current_price: 100 },
+    });
+
+    expect(computeBotNetCount([winner, winner, bigLoser, breakEven])).toBe(1);
+    expect(computeBotNetCount([bigLoser, breakEven])).toBe(-1);
+    expect(computeBotNetCount([])).toBe(0);
   });
 });

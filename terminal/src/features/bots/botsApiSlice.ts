@@ -3,7 +3,7 @@ import { createEntityAdapter } from "@reduxjs/toolkit";
 import { notifification, readApiResponse } from "../../utils/api";
 import { userApiSlice, userMutationQuery } from "../userApiSlice";
 import type { Bot, BotEntity } from "./botInitialState";
-import { computeTotalProfit } from "./profits";
+import { computeBotNetCount, computeTotalProfit } from "./profits";
 import { BotStatus } from "../../utils/enums";
 import type {
   DefaultBotsResponse,
@@ -16,6 +16,7 @@ import type {
 type GetBotsResponse = {
   bots: BotEntity;
   totalProfit: number;
+  botNetCount: number;
 };
 
 export type AlgoRankingItem = {
@@ -55,10 +56,12 @@ export const botsApiSlice = userApiSlice.injectEndpoints({
 
         const totalProfit = computeTotalProfit(data);
 
+        const botNetCount = computeBotNetCount(data);
+
         // normalize [] -> {}
         const bots = botsAdapter.setAll(botsAdapter.getInitialState(), data);
 
-        return { bots: bots, totalProfit: totalProfit };
+        return { bots, totalProfit, botNetCount };
       },
     }),
     getOneBySymbol: build.query<SingleBotResponse, string>({
