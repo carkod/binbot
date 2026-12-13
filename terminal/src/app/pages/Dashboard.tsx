@@ -24,6 +24,7 @@ import { roundDecimals } from "../../utils/math";
 import { chartRevealVariants } from "../../utils/motion";
 import BitcoinPriceCard from "../components/BitcoinPriceCard";
 import BtcChopCard from "../components/BtcChopCard";
+import BtcPriceCrossingsCard from "../components/BtcPriceCrossingsCard";
 import CardLoadingSpinner from "../components/CardLoadingSpinner";
 import FastestMovers from "../components/FastestMovers";
 import GainersLosers from "../components/GainersLosers";
@@ -393,9 +394,26 @@ export const DashboardPage: FC<{}> = () => {
         >
           BTC regime
         </Title>
-        <Box className="dashboard-trend">
-          <BtcChopCard />
-        </Box>
+        <SimpleGrid cols={{ base: 1, lg: 2 }}>
+          <Box className="dashboard-trend">
+            <BtcChopCard />
+          </Box>
+          <Box className="dashboard-trend">
+            {loadingBtcCloseSeries ? (
+              <CardLoadingSpinner label="BTC price crossings" />
+            ) : (
+              btcCloseSeries && (
+                <motion.div
+                  initial="hidden"
+                  animate="visible"
+                  variants={chartRevealVariants}
+                >
+                  <BtcPriceCrossingsCard btcCloseSeries={btcCloseSeries} />
+                </motion.div>
+              )
+            )}
+          </Box>
+        </SimpleGrid>
       </Box>
     </div>
   );

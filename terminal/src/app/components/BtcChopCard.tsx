@@ -1,16 +1,10 @@
 import { Badge, Box, Card, Grid, SimpleGrid, Text, Title } from "@mantine/core";
 import moment from "moment";
 import { type FC } from "react";
-import {
-  type BtcChopPoint,
-  useBtcChopQuery,
-} from "../../features/marketApiSlice";
+import { useBtcChopQuery } from "../../features/marketApiSlice";
+import { CHOP_SHADE, chopRuns } from "../../utils/chopRuns";
 import CardLoadingSpinner from "./CardLoadingSpinner";
 import PlotlyChart from "./PlotlyChart";
-
-const CANDLE_MS = 15 * 60 * 1000;
-
-const CHOP_SHADE = "rgba(255, 193, 7, 0.22)";
 
 type ChopMeasurementProps = {
   label: string;
@@ -37,30 +31,6 @@ const ChopMeasurement: FC<ChopMeasurementProps> = ({
     </Text>
   </Box>
 );
-
-/** Contiguous confirmed-chop runs, spanning each bar from open to close. */
-const chopRuns = (points: BtcChopPoint[]) => {
-  const runs: { x0: string; x1: string }[] = [];
-
-  points.forEach((point, index) => {
-    if (!point.chop) {
-      return;
-    }
-    if (index > 0 && points[index - 1].chop) {
-      runs[runs.length - 1].x1 = point.timestamp;
-
-      return;
-    }
-    runs.push({
-      x0: new Date(
-        new Date(point.timestamp).getTime() - CANDLE_MS,
-      ).toISOString(),
-      x1: point.timestamp,
-    });
-  });
-
-  return runs;
-};
 
 const BtcChopCard: FC = () => {
   const { data, isLoading, isError } = useBtcChopQuery(undefined, {

@@ -129,6 +129,10 @@ vi.mock("../../components/BtcChopCard", () => ({
   default: () => <div>BtcChopCard</div>,
 }));
 
+vi.mock("../../components/BtcPriceCrossingsCard", () => ({
+  default: () => <div>BtcPriceCrossingsCard</div>,
+}));
+
 describe("Dashboard page", () => {
   const renderDashboard = () =>
     renderWithProviders(
@@ -165,6 +169,16 @@ describe("Dashboard page", () => {
     expect(
       rtlScreen.getByRole("region", { name: "BTC regime" }),
     ).toContainElement(rtlScreen.getByText("BtcChopCard"));
+    expect(
+      rtlScreen.getByRole("region", { name: "BTC regime" }),
+    ).toContainElement(rtlScreen.getByText("BtcPriceCrossingsCard"));
+    expect(
+      rtlScreen.getByText("BtcChopCard").closest(".mantine-SimpleGrid-root"),
+    ).toBe(
+      rtlScreen
+        .getByText("BtcPriceCrossingsCard")
+        .closest(".mantine-SimpleGrid-root"),
+    );
   });
 
   it("renders BTC sharpe in the risk efficiency section", () => {
@@ -263,7 +277,7 @@ describe("Dashboard page", () => {
 
     const spinners = rtlScreen.getAllByRole("status");
 
-    expect(spinners).toHaveLength(9);
+    expect(spinners).toHaveLength(10);
     spinners.forEach((spinner) => {
       expect(spinner.closest(".mantine-Card-root")).toBeInTheDocument();
     });
