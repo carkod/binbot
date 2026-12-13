@@ -46,6 +46,7 @@ const PortfolioBenchmarkChart: FC<{
   const PBLayout = {
     title: false,
     autosize: true,
+    height: 450,
     margin: { t: 10, l: 40, r: 20, b: 40 },
     legend: { orientation: "h", x: 0, y: 1.1 },
     xaxis: {
@@ -91,7 +92,7 @@ const PortfolioBenchmarkChart: FC<{
         <PlotlyChart
           data={plotlyData}
           layout={PBLayout}
-          style={{ width: "100%" }}
+          style={{ width: "100%", height: "100%" }}
           config={{ responsive: true }}
           useResizeHandler
         />
