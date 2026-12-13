@@ -120,23 +120,25 @@ def test_native_take_profit_is_not_placed_while_trailing() -> None:
     deal.kucoin_futures_api.place_futures_order.assert_not_called()
 
 
-def test_a_lost_acknowledgement_adopts_the_order_instead_of_duplicating_it() -> None:
+def test_accepted_take_profit_stays_new_until_order_updates_confirms_execution() -> (
+    None
+):
     deal = _take_profit_deal()
-    deal.kucoin_futures_api.retrieve_order_by_client_oid = Mock(
-        return_value=types.SimpleNamespace(
-            id="tp-lost",
-            avg_deal_price=0,
-            filled_size=0,
-            created_at=5,
-            status=types.SimpleNamespace(value="open"),
-        )
+    deal.kucoin_futures_api.place_futures_order = Mock(
+        return_value=_placed_response(order_id="tp-ack")
     )
-    deal.kucoin_futures_api.place_futures_order = Mock()
+    deal.kucoin_futures_api.retrieve_order_by_client_oid = Mock(
+        side_effect=AssertionError("Lookups belong to order_updates")
+    )
 
     deal.place_take_profit(10)
 
-    deal.kucoin_futures_api.place_futures_order.assert_not_called()
-    assert [row.order_id for row in deal.active_bot.orders] == ["tp-lost"]
+    order = deal.active_bot.orders[0]
+    assert order.order_id == "tp-ack"
+    assert order.status == OrderStatus.NEW
+    assert order.qty == 0
+    assert order.requested_qty == 10
+    assert order.stop_price == 102.4
 
 
 def test_a_replacement_take_profit_never_reuses_a_cancelled_order_identity() -> None:
@@ -251,13 +253,14 @@ def test_a_filled_entry_gets_its_take_profit_while_the_bot_is_still_pending() ->
     assert placed[0]["reduce_only"] is True
 
 
-def test_reconcile_places_a_take_profit_the_exchange_cancelled() -> None:
+def test_activation_places_take_profit_after_order_updates_records_cancellation() -> (
+    None
+):
     deal = _take_profit_deal()
-    row = _take_profit_row()
+    row = _take_profit_row(status=OrderStatus.CANCELED)
     deal.active_bot.orders = [row]
-    deal.kucoin_futures_api.get_all_stop_loss_orders = lambda symbol: []
-    deal.kucoin_futures_api.retrieve_order = lambda order_id: types.SimpleNamespace(
-        is_active=False, filled_size=0
+    deal.kucoin_futures_api.retrieve_order = Mock(
+        side_effect=AssertionError("Lookups belong to order_updates")
     )
     deal.place_take_profit = Mock()
 
@@ -265,6 +268,36 @@ def test_reconcile_places_a_take_profit_the_exchange_cancelled() -> None:
 
     assert row.status == OrderStatus.CANCELED
     deal.place_take_profit.assert_called_once_with(10)
+
+
+@pytest.mark.parametrize(
+    "failed_reconciler", ["reconcile_exchange_sl", "reconcile_take_profit"]
+)
+def test_filled_entry_stays_active_when_native_protection_submission_fails(
+    failed_reconciler,
+) -> None:
+    deal = _take_profit_deal()
+    deal.active_bot.status = Status.pending
+    deal.active_bot.orders = [
+        _take_profit_row(
+            order_id="entry",
+            deal_type=DealType.base_order,
+            qty=10,
+            price=100,
+            status=OrderStatus.FILLED,
+        )
+    ]
+    deal.controller = Mock()
+    deal.reconcile_exchange_sl = Mock()
+    deal.reconcile_take_profit = Mock()
+    getattr(deal, failed_reconciler).side_effect = TimeoutError("exchange unavailable")
+
+    with pytest.raises(TimeoutError, match="exchange unavailable"):
+        deal.open_deal()
+
+    assert deal.active_bot.status == Status.active
+    assert deal.active_bot.deal.opening_price == 100
+    deal.controller.save.assert_called_once_with(deal.active_bot)
 
 
 def test_stop_loss_reconciliation_ignores_the_take_profit_stop_order() -> None:

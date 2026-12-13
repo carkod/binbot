@@ -6,6 +6,16 @@ from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddO
 from kucoin_universal_sdk.generate.futures.order.model_get_order_by_order_id_resp import (
     GetOrderByOrderIdResp,
 )
+from kucoin_universal_sdk.generate.futures.order.model_get_order_list_req import (
+    GetOrderListReq,
+    GetOrderListReqBuilder,
+)
+from kucoin_universal_sdk.generate.futures.order.model_get_order_list_items import (
+    GetOrderListItems,
+)
+from kucoin_universal_sdk.generate.futures.order.model_get_stop_order_list_resp import (
+    GetStopOrderListItems,
+)
 from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
     ema,
@@ -28,6 +38,7 @@ from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
 from api.databases.tables.signals_table import SignalsTable
 from api.databases.utils import get_db_session
 from api.exchange_apis.kucoin.futures.utils import (
+    is_order_not_found,
     anchor_stop_loss_to_planned_invalidation,
     normalize_entry_klines,
 )
@@ -46,8 +57,7 @@ from streaming.position_market import PositionMarket
 
 class FuturesPosition(PositionMarket):
     PENDING_ENTRY_TTL_MS = 5 * 60 * 1000
-    MISSING_STOP_RETRY_COOLDOWN_MS = 60 * 1000
-    _missing_stop_retry_after_ms: dict[str, int] = {}
+    PENDING_TAKE_PROFIT_ACK_TIMEOUT_MS = 5 * 60 * 1000
     TOP_GAINER_ENTRY_REPRICE_COOLDOWN_MS = 30 * 1000
     TOP_GAINER_ENTRY_MAX_REPRICES = 2
     TOP_GAINER_ENTRY_REPRICE_MAX_UPLIFT_PCT = 1.0
@@ -661,78 +671,6 @@ class FuturesPosition(PositionMarket):
         )
         self.execution.controller.save(data=self.execution.active_bot)
 
-    def backfill_missing_stop_loss(self, force: bool = False) -> None:
-        """
-        Safety net for an active futures position whose emergency stop loss
-        order has disappeared from the local order list (cancelled but never
-        replaced, or a replace that failed between cancel and place). Rebuilds
-        one directly from bot.stop_loss and the entry price rather than
-        leaving the position unprotected until the next protection check.
-
-        Also covers recovery source/child bots. Once trailing has armed, its
-        native trailing_profit order owns protection instead of stop_loss. Top-mover bots intentionally keep this native
-        emergency backstop alongside their bot-side dynamic exit logic.
-        """
-        if (
-            self.execution.active_bot.deal.closing_qty > 0
-            or self.execution.active_bot.status != Status.active
-            or self.execution.active_bot.stop_loss <= 0
-            or self.execution.active_bot.deal.opening_price <= 0
-            or self.execution.active_bot.deal.trailing_stop_loss_price != 0
-        ):
-            return
-
-        has_live_stop_loss = any(
-            order.deal_type == DealType.stop_loss
-            and (
-                order.status not in self.TERMINAL_ORDER_STATUSES
-                or (
-                    order.status == OrderStatus.FILLED
-                    and order.requested_qty > 0
-                    and order.qty >= order.requested_qty
-                )
-            )
-            for order in self.execution.active_bot.orders
-        )
-        if has_live_stop_loss:
-            return
-
-        now_ms = int(datetime.now().timestamp() * 1000)
-        bot_id = str(self.execution.active_bot.id)
-        if not force:
-            if now_ms < self._missing_stop_retry_after_ms.get(bot_id, 0):
-                return
-            latest_protective_order_timestamp = max(
-                (
-                    order.timestamp
-                    for order in self.execution.active_bot.orders
-                    if order.deal_type == DealType.stop_loss
-                ),
-                default=0,
-            )
-            if (
-                latest_protective_order_timestamp > 0
-                and now_ms - latest_protective_order_timestamp
-                < self.MISSING_STOP_RETRY_COOLDOWN_MS
-            ):
-                return
-
-        self._missing_stop_retry_after_ms[bot_id] = (
-            now_ms + self.MISSING_STOP_RETRY_COOLDOWN_MS
-        )
-        self.execution.active_bot.add_log(
-            "No live stop loss order found for active futures position. "
-            "Placing emergency stop loss from bot.stop_loss and entry price."
-        )
-        try:
-            self.execution.recompute_derived_prices()
-            self.execution.place_stop_loss()
-        except Exception as exc:
-            self.execution.active_bot.add_log(
-                f"Failed to place missing stop loss: {exc}"
-            )
-        self.execution.controller.save(data=self.execution.active_bot)
-
     def record_protective_fill(
         self,
         order: OrderModel,
@@ -805,8 +743,123 @@ class FuturesPosition(PositionMarket):
         Take order id from list of bot.orders
         and fetch order details from exchange
         """
-        retry_missing_stop_loss = False
-        for order in list(self.execution.active_bot.orders):
+        # Resolve identities before any stop fill can complete the bot and run
+        # cleanup. This pass only reads exchange state; it never submits orders.
+        resolved: dict[str, GetOrderByOrderIdResp] = {}
+        bot = self.execution.active_bot
+        was_completed = bot.status == Status.completed
+        for order in bot.orders:
+            if not (
+                order.deal_type == DealType.take_profit
+                and order.status not in self.TERMINAL_ORDER_STATUSES
+                and order.client_oid is not None
+                and str(order.order_id) == f"pending:{order.client_oid}"
+            ):
+                continue
+            try:
+                details = (
+                    self.base_streaming.kucoin_futures_api.retrieve_order_by_client_oid(
+                        order.client_oid
+                    )
+                )
+            except Exception as error:
+                if (
+                    isinstance(error, RestError)
+                    and is_order_not_found(error)
+                    and (
+                        int(datetime.now().timestamp() * 1000) - order.timestamp
+                        >= self.PENDING_TAKE_PROFIT_ACK_TIMEOUT_MS
+                    )
+                ):
+                    try:
+                        resting: GetStopOrderListItems | GetOrderListItems | None = (
+                            next(
+                                (
+                                    row
+                                    for row in self.base_streaming.kucoin_futures_api.get_all_stop_loss_orders(
+                                        convert_to_kucoin_symbol(bot)
+                                    )
+                                    if row.client_oid == order.client_oid
+                                ),
+                                None,
+                            )
+                        )
+                        # A triggered TP leaves the stop list. Check active
+                        # limits and finished orders before declaring absence,
+                        # so an intervening partial fill remains owned.
+                        if resting is None:
+                            for status in (
+                                GetOrderListReq.StatusEnum.ACTIVE,
+                                GetOrderListReq.StatusEnum.DONE,
+                            ):
+                                page = 1
+                                while True:
+                                    request = (
+                                        GetOrderListReqBuilder()
+                                        .set_symbol(convert_to_kucoin_symbol(bot))
+                                        .set_status(status)
+                                        .set_start_at(order.timestamp)
+                                        .set_current_page(page)
+                                        .build()
+                                    )
+                                    history = self.base_streaming.kucoin_futures_api.futures_order_api.get_order_list(
+                                        request
+                                    )
+                                    resting = next(
+                                        (
+                                            row
+                                            for row in history.items or []
+                                            if row.client_oid == order.client_oid
+                                        ),
+                                        None,
+                                    )
+                                    if resting is not None or page >= (
+                                        history.total_page or 1
+                                    ):
+                                        break
+                                    page += 1
+                                if resting is not None:
+                                    break
+                        if resting is not None:
+                            # List and detail models use distinct enum classes;
+                            # normalize to wire values before changing models.
+                            details = GetOrderByOrderIdResp.model_validate(
+                                resting.model_dump(mode="json")
+                            )
+                    except Exception as lookup_error:
+                        bot.add_log(
+                            f"Take profit acknowledgement still unresolved: {lookup_error}"
+                        )
+                        self.execution.controller.save(bot)
+                        continue
+                    if resting is None:
+                        order.status = OrderStatus.EXPIRED
+                        bot.add_log(
+                            "Take profit submission expired after five minutes: client ID not found in native stops, active limits or finished orders."
+                        )
+                        self.execution.controller.save(bot)
+                        continue
+                else:
+                    bot.add_log(f"Take profit acknowledgement pending: {error}")
+                    self.execution.controller.save(bot)
+                    continue
+            if not details.id:
+                bot.add_log(
+                    "Take profit lookup has no exchange order ID yet; retaining the pending identity."
+                )
+                self.execution.controller.save(bot)
+                continue
+            order.order_id = str(details.id)
+            resolved[str(order.order_id)] = details
+            self.execution.controller.save(bot)
+
+        for order in list(bot.orders):
+            if (
+                order.deal_type == DealType.take_profit
+                and str(order.order_id) == f"pending:{order.client_oid}"
+            ):
+                continue
+            pending_details = resolved.get(str(order.order_id))
             needs_close_confirmation = (
                 order.status == OrderStatus.FILLED
                 and order.qty > 0
@@ -839,7 +892,7 @@ class FuturesPosition(PositionMarket):
 
                 try:
                     # Fetch order details as source of truth for status/fills
-                    system_order = (
+                    system_order = pending_details or (
                         self.base_streaming.kucoin_futures_api.retrieve_order(
                             str(order.order_id)
                         )
@@ -898,26 +951,6 @@ class FuturesPosition(PositionMarket):
                     ):
                         status = OrderStatus.CANCELED
 
-                    system_remark = str(system_order.remark or "")
-                    if (
-                        order.deal_type == DealType.stop_loss
-                        and status
-                        in {
-                            OrderStatus.CANCELED,
-                            OrderStatus.EXPIRED,
-                            OrderStatus.REJECTED,
-                        }
-                        and any(
-                            rejection_text in system_remark.lower()
-                            for rejection_text in (
-                                "insufficient margin",
-                                "insufficient position",
-                                "quantity",
-                                "size",
-                            )
-                        )
-                    ):
-                        retry_missing_stop_loss = True
                     if (
                         order.deal_type == DealType.base_order
                         and self.execution.active_bot.deal.opening_price == 0
@@ -1184,5 +1217,9 @@ class FuturesPosition(PositionMarket):
                     else:
                         raise e
 
-        self.backfill_missing_stop_loss(force=retry_missing_stop_loss)
+        # A completed position may still own native protection after a lost
+        # acknowledgement. Its non-terminal rows keep it selected for cleanup.
+        if was_completed:
+            self.execution.cleanup_native_protection_after_close()
+            self.execution.controller.save(self.execution.active_bot)
         return self.execution.active_bot

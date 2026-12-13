@@ -507,9 +507,14 @@ class KucoinPositionDeal(OrderExecution):
         # prices, then bring the exchange stop loss and take profit in line.
         self.active_bot.deal.trailing_stop_loss_price = 0
         self.recompute_derived_prices()
-        self.reconcile_exchange_sl()
-        self.reconcile_take_profit()
-        if self.active_bot.status != Status.completed:
-            self.active_bot.status = Status.active
-        self.controller.save(self.active_bot)
+        try:
+            self.reconcile_exchange_sl()
+            self.reconcile_take_profit()
+        finally:
+            # The entry has filled even if native protection could not be
+            # placed. Its filled position stays active for order reconciliation
+            # rather than being stranded in pending.
+            if self.active_bot.status != Status.completed:
+                self.active_bot.status = Status.active
+            self.controller.save(self.active_bot)
         return self.active_bot

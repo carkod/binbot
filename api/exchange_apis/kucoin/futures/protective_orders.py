@@ -552,11 +552,12 @@ class ProtectiveOrders(KucoinBaseBalance):
                 details = self.kucoin_futures_api.retrieve_order(order_id)
             except RestError as exc:
                 missing = is_order_not_found(exc)
+                # Batch cancellation uses "200" per order; "200000" belongs
+                # to the outer response envelope.
                 acknowledged = (
                     stop_cancellation is not None
                     and any(
-                        str(result.order_id) == order_id
-                        and str(result.code) == "200000"
+                        str(result.order_id) == order_id and str(result.code) == "200"
                         for result in stop_cancellation.data or []
                     )
                 ) or (
@@ -603,6 +604,16 @@ class ProtectiveOrders(KucoinBaseBalance):
         """Remove exchange-native protection after a confirmed close."""
 
         for deal_type in (None, DealType.take_profit):
+            if deal_type == DealType.take_profit and any(
+                order.deal_type == DealType.take_profit
+                and order.status not in self.TERMINAL_STOP_ORDER_STATUSES
+                and str(order.order_id) == f"pending:{order.client_oid}"
+                for order in self.active_bot.orders
+            ):
+                self.active_bot.add_log(
+                    "Take profit cleanup deferred until order_updates resolves its acknowledgement."
+                )
+                continue
             try:
                 self.cancel_current_sl(deal_type=deal_type)
             except Exception as exc:

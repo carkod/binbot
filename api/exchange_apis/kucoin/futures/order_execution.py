@@ -33,10 +33,10 @@ class OrderExecution(TakeProfit):
     def _actual_fill(self, order: OrderBase | None) -> tuple[float, float]:
         """Best-effort real (filled_qty, avg_price) for a just-placed order.
 
-        place_futures_order()'s own response doesn't reliably carry fill
-        details, so query the order and then its fills to get the real numbers.
-        Returns zero filled quantity when confirmation is unavailable; callers
-        decide how to handle an unconfirmed fill.
+        Query the order and then its fills first. If neither confirms execution,
+        retain positive executed quantity and price from a terminal submission
+        response, including partial fills with a canceled remainder. Returns
+        zero quantity when execution is unconfirmed; callers decide how to proceed.
         """
         if not order or not order.order_id:
             return 0.0, 0.0
@@ -67,9 +67,13 @@ class OrderExecution(TakeProfit):
         except Exception:
             pass
 
-        if order.status == OrderStatus.FILLED and order.qty > 0 and order.price > 0:
+        if (
+            order.status in {OrderStatus.FILLED, OrderStatus.CANCELED}
+            and order.qty > 0
+            and order.price > 0
+        ):
             return order.qty, order.price
-        return 0.0, float(order.price or 0)
+        return 0.0, order.price
 
     def _close_with_market_fallback(
         self, side: AddOrderReq.SideEnum, qty: int, *, market_only: bool = False
@@ -191,14 +195,29 @@ class OrderExecution(TakeProfit):
         ):
             self.active_bot.deal.recovery_cancelled = True
             self.controller.save(self.active_bot)
-        if self.open_take_profit_orders():
-            self.cancel_current_sl(deal_type=DealType.take_profit)
         if self.active_bot.deal.conditional_close_order is not None or any(
             order.deal_type in {DealType.stop_loss, DealType.trailing_profit}
             and order.status not in self.TERMINAL_STOP_ORDER_STATUSES
             for order in self.active_bot.orders
         ):
             self.cancel_current_sl()
+        if self.open_take_profit_orders():
+            if any(
+                str(row.order_id) == f"pending:{row.client_oid}"
+                for row in self.open_take_profit_orders()
+            ):
+                self.active_bot.add_log(
+                    "Take profit acknowledgement is pending; continuing the emergency exit "
+                    "after stop-loss cancellation. order_updates will reconcile and clean up the take profit."
+                )
+            else:
+                try:
+                    self.cancel_current_sl(deal_type=DealType.take_profit)
+                except Exception as error:
+                    self.active_bot.add_log(
+                        f"Take profit cancellation unconfirmed ({error}); continuing the emergency exit. "
+                        "order_updates will finish native protection cleanup."
+                    )
         if self.active_bot.deal.position_size_order is not None:
             # Stop recovery before cancelling: a restart must never replay an
             # uncertain increase after the position's protective exit.

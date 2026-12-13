@@ -166,19 +166,32 @@ trailing stop keep their own missed-candle close. That close is not part of
 
 ### How the order is kept correct
 
-- `reconcile_take_profit` runs in `open_deal`, next to the stop-loss reconciler.
+- `reconcile_take_profit` runs in `open_deal`, after the stop-loss reconciler.
   `open_deal` is the one path for every parameter change: the deal opening, an
   activation after a save in the terminal or the agent, and a streaming strategy
   changing exit parameters. It does not run every tick. Each run places the order, places
   it again if the exchange removed it, and replaces it if the price or size
   changed.
+- Activation submits the stop loss first, then an eligible fixed take profit.
+  Both are recorded as `NEW`; `order_updates` later confirms their exchange state
+  and fills. Streaming does not automatically resubmit missing SL/TP orders.
 - A triggered order leaves the exchange stop list while its limit order rests.
-  The bot does not treat this as a missing order. It reads the resting limit's
-  price and size from the order itself, so a changed target still replaces it.
-- The order has no stored intent. Its client ID comes from the bot ID, the number
-  of take profit orders already placed, the size, and the target price. After a
-  lost response, the bot finds the same order. A replacement order never uses the
-  ID of a cancelled order.
+  The bot does not treat this as a missing order. Activation compares the saved
+  target and size; order lookups and fill confirmation belong to `order_updates`.
+- Before submission, the existing order row stores the client ID, original
+  requested size and target, with `pending:<clientOid>` as its temporary order ID.
+  The acknowledgement replaces that ID with KuCoin's order ID in the same row.
+  After a lost response, the next `order_updates` resolves the original client
+  ID, even if partial fills reduced the
+  position. The original fills remain part of closing quantity and PnL.
+- TP failures and deferred edits are saved in bot logs after stop-loss handling.
+  A pending TP does not block emergency exits. A target edit made during an
+  unresolved acknowledgement is reported as unapplied; activate again after
+  `order_updates` resolves the order to apply it.
+- Completed bots with non-terminal native protection stay eligible for cleanup.
+  Definitive submission rejections are retired immediately. An unresolved TP
+  expires after five minutes only if its client-ID lookup, native stops, active
+  limits and finished-order history all fail to find it.
 - The take profit and the stop loss are both stop orders on the same symbol. The
   stop-loss code ignores the take profit side, and the reverse. Cancelling one
   does not change the other.

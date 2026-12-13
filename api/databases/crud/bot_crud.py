@@ -8,8 +8,10 @@ from pybinbot import (
     BotBase,
     BotModel,
     BotUpdate,
+    DealType,
     MarketType,
     OrderModel,
+    OrderStatus,
     Position,
     RecoveryParams,
     SaveBotError,
@@ -19,6 +21,8 @@ from pybinbot import (
 )
 from sqlalchemy.orm import QueryableAttribute, selectinload
 from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy import and_, or_
+from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, asc, case, col, desc, func, select
 
 from api.databases.tables.bot_table import BotTable
@@ -33,6 +37,36 @@ BOT_DEAL_REL = cast(QueryableAttribute[Any], BotTable.deal)
 BOT_ORDERS_REL = cast(QueryableAttribute[Any], BotTable.orders)
 BOT_RECOVERY_REL = cast(QueryableAttribute[Any], BotTable.recovery_params)
 ACTIVE_BOT_STATUSES = (Status.active, Status.pending)
+
+
+def streaming_bot_filter() -> ColumnElement[bool]:
+    """Keep confirmed closes eligible until all native protection is retired."""
+    cleanup_due = (
+        select(ExchangeOrderTable.id)
+        .where(
+            ExchangeOrderTable.bot_id == BotTable.id,
+            col(ExchangeOrderTable.deal_type).in_(
+                (DealType.stop_loss, DealType.trailing_profit, DealType.take_profit)
+            ),
+            col(ExchangeOrderTable.status).not_in(
+                (
+                    OrderStatus.FILLED,
+                    OrderStatus.CANCELED,
+                    OrderStatus.EXPIRED,
+                    OrderStatus.REJECTED,
+                )
+            ),
+        )
+        .exists()
+    )
+    return or_(
+        col(BotTable.status).in_(ACTIVE_BOT_STATUSES),
+        and_(
+            col(BotTable.status) == Status.completed,
+            col(BotTable.market_type) == MarketType.FUTURES,
+            cleanup_due,
+        ),
+    )
 
 
 class BotEditRejected(ValueError):
@@ -347,6 +381,22 @@ class BotTableCrud:
                     )
                 ).first()
 
+                if existing is None and order_data.client_oid is not None:
+                    existing = s.exec(
+                        select(ExchangeOrderTable).where(
+                            ExchangeOrderTable.bot_id == bot_row.id,
+                            ExchangeOrderTable.client_oid == order_data.client_oid,
+                        )
+                    ).first()
+                    if (
+                        existing is not None
+                        and str(order_data.order_id)
+                        == f"pending:{order_data.client_oid}"
+                    ):
+                        # A stale tick must not turn an acknowledged order back
+                        # into its pre-submission placeholder or erase its fills.
+                        continue
+
                 if existing:
                     self._sync_order_fields(existing, order_data)
                 else:
@@ -594,9 +644,7 @@ class BotTableCrud:
         ]
 
     def get_active_pairs(self) -> Sequence[str]:
-        stmt = select(BotTable.pair).where(
-            col(BotTable.status).in_(ACTIVE_BOT_STATUSES)
-        )
+        stmt = select(BotTable.pair).where(streaming_bot_filter())
 
         with get_db_session(self._external_session) as s:
             return s.exec(stmt).all()
@@ -609,7 +657,8 @@ class BotTableCrud:
         stmt = (
             select(BotTable)
             .where(BotTable.pair == symbol)
-            .where(col(BotTable.status).in_(ACTIVE_BOT_STATUSES))
+            .where(streaming_bot_filter())
+            .order_by(case((BotTable.status == Status.completed, 0), else_=1))
             .options(selectinload(BOT_DEAL_REL))
             .options(selectinload(BOT_ORDERS_REL))
             .options(selectinload(BOT_RECOVERY_REL))

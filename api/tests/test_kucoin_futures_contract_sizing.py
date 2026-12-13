@@ -702,7 +702,8 @@ def test_base_order_affordability_check_uses_final_limit_price(monkeypatch):
     futures_api.place_futures_order.assert_not_called()
 
 
-def test_close_all_blends_partial_ioc_fill_with_market_fallback():
+@pytest.mark.parametrize("fill_source", ["lookup", "empty-lookups", "failed-lookups"])
+def test_close_all_blends_partial_ioc_fill_with_market_fallback(fill_source):
     """
     A partial IOC fill plus a market-fallback residual must be recorded as
     two fills and blended into a weighted-average close price/qty -- not
@@ -732,25 +733,34 @@ def test_close_all_blends_partial_ioc_fill_with_market_fallback():
         def place_futures_order(self, **kwargs):
             self.place_calls.append(kwargs)
             order_id = f"order-{len(self.place_calls)}"
+            is_limit = kwargs["order_type"] == OrderType.limit
             return OrderBase(
                 order_id=order_id,
-                order_type=(
-                    "limit" if kwargs["order_type"] == OrderType.limit else "market"
-                ),
+                order_type="limit" if is_limit else "market",
                 pair=kwargs["symbol"],
                 timestamp=1775008219262,
                 order_side="sell",
-                qty=kwargs["size"],
-                price=kwargs.get("price") or 0,
-                status=OrderStatus.NEW,
-                time_in_force="GTC",
+                requested_qty=kwargs["size"],
+                qty=6 if is_limit else 4,
+                price=100 if is_limit else 99,
+                status=OrderStatus.CANCELED if is_limit else OrderStatus.FILLED,
+                time_in_force="IOC" if is_limit else "GTC",
                 deal_type=DealType.panic_close,
             )
 
         def retrieve_order(self, order_id):
+            if fill_source == "failed-lookups":
+                raise TimeoutError("order details unavailable")
+            if fill_source == "empty-lookups":
+                return types.SimpleNamespace(filled_size="0", avg_deal_price="0")
             if order_id == "order-1":
                 return types.SimpleNamespace(filled_size="6", avg_deal_price="100.0")
             return types.SimpleNamespace(filled_size="4", avg_deal_price="99.0")
+
+        def get_fills(self, *, order_id):
+            if fill_source == "failed-lookups":
+                raise TimeoutError("fill history unavailable")
+            return types.SimpleNamespace(items=[])
 
     deal = make_sizing_deal(multiplier=1)
     deal.active_bot.position = Position.long
@@ -765,10 +775,18 @@ def test_close_all_blends_partial_ioc_fill_with_market_fallback():
     result = KucoinPositionDeal.close_all(deal)
 
     assert len(deal.kucoin_futures_api.place_calls) == 2
+    assert [call["size"] for call in deal.kucoin_futures_api.place_calls] == [10, 4]
     assert [o.order_id for o in result.orders] == ["order-1", "order-2"]
     assert [o.qty for o in result.orders] == [6, 4]
+    assert [o.status for o in result.orders] == [
+        OrderStatus.CANCELED,
+        OrderStatus.FILLED,
+    ]
+    assert [o.price for o in result.orders] == [100, 99]
     assert result.deal.closing_price == pytest.approx(99.6)
     assert result.deal.closing_qty == 10
+    assert result.deal.current_position_qty == 0
+    assert result.status == Status.completed
 
 
 def test_close_all_falls_back_to_market_using_live_position_direction():
