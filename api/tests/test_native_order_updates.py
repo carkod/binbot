@@ -8,6 +8,7 @@ from kucoin_universal_sdk.generate.futures.order import (
     GetOrderByOrderIdResp,
     GetOrderListResp,
     GetOrderListItems,
+    GetStopOrderListItems,
 )
 from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
@@ -455,6 +456,8 @@ def test_missing_client_lookup_adopts_a_triggered_partial_fill_from_paginated_or
                     price="105",
                     size=10,
                     created_at=1,
+                    stop="up",
+                    stop_price_type="TP",
                 )
             ],
             total_page=2,
@@ -468,6 +471,120 @@ def test_missing_client_lookup_adopts_a_triggered_partial_fill_from_paginated_or
     assert pending.client_oid == original_id
     assert api.futures_order_api.get_order_list.call_count == 2
     assert deal.active_bot.deal.current_position_qty == 6
+
+
+def test_missing_client_lookup_adopts_native_stop_with_populated_trigger_enums(
+    native_order, monkeypatch
+):
+    position, deal, crud = native_order
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = TimeoutError("response lost")
+    deal.place_take_profit(10)
+    pending = deal.active_bot.orders[-1]
+    original_id = pending.client_oid
+    exchange_id = f"tp-native-{deal.active_bot.id}"
+    monkeypatch.setattr(
+        "streaming.futures_position.datetime",
+        SimpleNamespace(
+            now=lambda: SimpleNamespace(
+                timestamp=lambda: (pending.timestamp + 300_001) / 1000
+            )
+        ),
+    )
+    api.retrieve_order_by_client_oid.side_effect = _not_found()
+    api.get_all_stop_loss_orders = Mock(
+        return_value=[
+            GetStopOrderListItems(
+                id=exchange_id,
+                client_oid=original_id,
+                status="open",
+                filled_size=0,
+                avg_deal_price="0",
+                price="105",
+                size=10,
+                created_at=1,
+                stop="up",
+                stop_price_type="TP",
+                stop_price="105",
+            )
+        ]
+    )
+    position.order_updates()
+
+    saved = crud.get_one(bot_id=str(deal.active_bot.id)).orders[-1]
+    assert saved.order_id == exchange_id
+    assert saved.client_oid == original_id
+    assert saved.requested_qty == 10
+    assert saved.qty == 0
+    assert saved.status == OrderStatus.NEW
+    api.place_futures_order.assert_called_once()
+    api.futures_order_api.get_order_list.assert_not_called()
+
+
+@pytest.mark.parametrize("source", ["native-stop", "order-history"])
+def test_malformed_take_profit_match_keeps_pending_identity_and_reconciles_stop_fill(
+    native_order, monkeypatch, source
+):
+    position, deal, crud = native_order
+    bot = deal.active_bot
+    api = deal.kucoin_futures_api
+    stop_id = f"stop-{bot.id}"
+    bot.orders.append(
+        _take_profit_row(order_id=stop_id, deal_type=DealType.stop_loss, stop_price=98)
+    )
+    api.place_futures_order.side_effect = TimeoutError("response lost")
+    deal.place_take_profit(10)
+    pending = bot.orders[-1]
+    original_id = pending.client_oid
+    monkeypatch.setattr(
+        "streaming.futures_position.datetime",
+        SimpleNamespace(
+            now=lambda: SimpleNamespace(
+                timestamp=lambda: (pending.timestamp + 300_001) / 1000
+            )
+        ),
+    )
+    api.retrieve_order_by_client_oid.side_effect = _not_found()
+    row_model = GetStopOrderListItems if source == "native-stop" else GetOrderListItems
+    # List models allow any status string, while the detail model requires its
+    # status enum. A malformed match must not prevent other fills being read.
+    malformed = row_model(
+        id=f"tp-malformed-{bot.id}",
+        client_oid=original_id,
+        status="invalid-status",
+        stop="up",
+        stop_price_type="TP",
+    )
+    if source == "native-stop":
+        api.get_all_stop_loss_orders = Mock(return_value=[malformed])
+    else:
+        api.futures_order_api.get_order_list.return_value = GetOrderListResp(
+            items=[malformed], total_page=1
+        )
+    api.retrieve_order = Mock(
+        return_value=GetOrderByOrderIdResp(
+            id=stop_id,
+            status="done",
+            filled_size=10,
+            avg_deal_price="98",
+            price="98",
+            created_at=1,
+            is_active=False,
+        )
+    )
+    api.get_futures_position.return_value = SimpleNamespace(current_qty=0)
+    position.order_updates()
+
+    api.retrieve_order.assert_called_once_with(stop_id)
+    assert pending.order_id == f"pending:{original_id}"
+    assert pending.client_oid == original_id
+    assert pending.status == OrderStatus.NEW
+    assert bot.status == Status.completed
+    assert bot.deal.closing_qty == 10
+    assert bot.deal.closing_price == 98
+    assert any("acknowledgement still unresolved" in log for log in bot.logs)
+    # Completion retains the cleanup obligation until the TP can be resolved.
+    assert crud.get_active_for_symbol(bot.pair).id == bot.id
 
 
 def test_delayed_client_id_lookup_keeps_the_original_new_order(native_order):

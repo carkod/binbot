@@ -820,17 +820,19 @@ class FuturesPosition(PositionMarket):
                                     page += 1
                                 if resting is not None:
                                     break
+                        if resting is not None:
+                            # List and detail models use distinct enum classes;
+                            # normalize to wire values before changing models.
+                            details = GetOrderByOrderIdResp.model_validate(
+                                resting.model_dump(mode="json")
+                            )
                     except Exception as lookup_error:
                         bot.add_log(
                             f"Take profit acknowledgement still unresolved: {lookup_error}"
                         )
                         self.execution.controller.save(bot)
                         continue
-                    if resting is not None:
-                        details = GetOrderByOrderIdResp.model_validate(
-                            resting.model_dump()
-                        )
-                    else:
+                    if resting is None:
                         order.status = OrderStatus.EXPIRED
                         bot.add_log(
                             "Take profit submission expired after five minutes: client ID not found in native stops, active limits or finished orders."
