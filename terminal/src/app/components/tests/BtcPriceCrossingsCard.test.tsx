@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BtcCloseSeries } from "../../../features/kucoinApiSlice";
 import { render, screen as rtlScreen } from "../../../utils/render";
 
@@ -30,6 +30,14 @@ const series = (spread: number, count = 30): BtcCloseSeries => ({
 });
 
 describe("BtcPriceCrossingsCard", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 1000 * CANDLE_MS });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("shades runs of bars at or above the crossing threshold", () => {
     render(<BtcPriceCrossingsCard btcCloseSeries={series(0.5)} />);
 

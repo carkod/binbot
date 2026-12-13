@@ -4,6 +4,9 @@ import { priceCrossingsSeries } from "./priceCrossings";
 
 const CANDLE_MS = 15 * 60 * 1000;
 
+/** After every fixture candle has closed. */
+const NOW = 1000 * CANDLE_MS;
+
 const series = (
   candles: { high: number; low: number; close: number }[],
   gapAt?: number,
@@ -30,7 +33,7 @@ const flat = (price: number, count: number) =>
 
 describe("priceCrossingsSeries", () => {
   it("counts every candle spanning the close once, including wicks", () => {
-    const points = priceCrossingsSeries(series(flat(100, 30)));
+    const points = priceCrossingsSeries(series(flat(100, 30)), NOW);
 
     expect(points).toHaveLength(6);
     expect(points.at(-1)?.crossings).toBe(24);
@@ -40,8 +43,8 @@ describe("priceCrossingsSeries", () => {
   it("does not count the bar itself or candles far from its close", () => {
     const candles = [...flat(90, 24), { high: 201, low: 199, close: 200 }];
 
-    expect(priceCrossingsSeries(series(candles))[0].crossings).toBe(0);
-    expect(priceCrossingsSeries(series(candles))[0].chop).toBe(false);
+    expect(priceCrossingsSeries(series(candles), NOW)[0].crossings).toBe(0);
+    expect(priceCrossingsSeries(series(candles), NOW)[0].chop).toBe(false);
   });
 
   it("counts a gap across the close as a single crossing", () => {
@@ -51,12 +54,28 @@ describe("priceCrossingsSeries", () => {
       { high: 101, low: 99, close: 100 },
     ];
 
-    expect(priceCrossingsSeries(series(candles))[0].crossings).toBe(1);
+    expect(priceCrossingsSeries(series(candles), NOW)[0].crossings).toBe(1);
   });
 
   it("leaves out bars whose six hours of candles are not contiguous", () => {
-    const points = priceCrossingsSeries(series(flat(100, 30), 10));
+    const points = priceCrossingsSeries(series(flat(100, 30), 10), NOW);
 
     expect(points).toHaveLength(0);
+  });
+
+  it("leaves out the candle that is still forming", () => {
+    const candles = flat(100, 30);
+
+    const lastClose = 30 * CANDLE_MS;
+
+    const completed = priceCrossingsSeries(series(candles), lastClose);
+
+    const forming = priceCrossingsSeries(series(candles), lastClose - 1);
+
+    expect(completed).toHaveLength(6);
+    expect(forming).toHaveLength(5);
+    expect(forming.at(-1)?.timestamp).toBe(
+      new Date(29 * CANDLE_MS).toISOString(),
+    );
   });
 });

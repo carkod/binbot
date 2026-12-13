@@ -18,7 +18,7 @@ const BtcPriceCrossingsCard: FC<BtcPriceCrossingsCardProps> = ({
   btcCloseSeries,
 }) => {
   const points = useMemo(
-    () => priceCrossingsSeries(btcCloseSeries),
+    () => priceCrossingsSeries(btcCloseSeries, Date.now()),
     [btcCloseSeries],
   );
 

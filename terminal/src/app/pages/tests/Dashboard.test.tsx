@@ -204,6 +204,14 @@ describe("Dashboard page", () => {
     ).toBeInTheDocument();
   });
 
+  it("polls BTC candles as often as the BTC chop card so both badges stay fresh", () => {
+    renderDashboard();
+
+    expect(useBtcCloseSeriesQuery).toHaveBeenCalledWith(undefined, {
+      pollingInterval: 5 * 60 * 1000,
+    });
+  });
+
   it("reveals a loaded chart once and keeps it visible on refresh", async () => {
     vi.mocked(useGetBenchmarkQuery).mockReturnValueOnce({
       isLoading: true,

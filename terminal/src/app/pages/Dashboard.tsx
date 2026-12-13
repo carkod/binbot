@@ -59,7 +59,7 @@ export const DashboardPage: FC<{}> = () => {
     });
 
   const { data: btcCloseSeries, isLoading: loadingBtcCloseSeries } =
-    useBtcCloseSeriesQuery();
+    useBtcCloseSeriesQuery(undefined, { pollingInterval: 5 * 60 * 1000 });
 
   const activeBotsCount = activeBotEntities?.bots.ids.length ?? 0;
 

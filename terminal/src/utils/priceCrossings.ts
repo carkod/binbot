@@ -73,21 +73,26 @@ const crossingsOfPrice = (
 /**
  * Crossings of each bar's close by the six hours of candles before it, so the
  * bar never counts itself. Bars without six contiguous valid hours before them
- * are left out instead of estimated.
+ * are left out instead of estimated. KuCoin also returns the candle still
+ * forming, so bars whose close is after `nowMs` are left out too.
  */
-export const priceCrossingsSeries = ({
-  timestamp,
-  high,
-  low,
-  close,
-}: BtcCloseSeries): PriceCrossingsPoint[] => {
+export const priceCrossingsSeries = (
+  { timestamp, high, low, close }: BtcCloseSeries,
+  nowMs: number,
+): PriceCrossingsPoint[] => {
   const closeTimes = timestamp.map((value) => new Date(value).getTime());
 
   const points: PriceCrossingsPoint[] = [];
 
   for (let index = WINDOW_BARS; index < close.length; index += 1) {
+    if (closeTimes[index] > nowMs) {
+      break;
+    }
+
     const start = index - WINDOW_BARS;
 
+    // The window must end exactly where the bar opens, as Python does with
+    // `now_ms` at the bar's open, so the bar's own close time is included.
     const contiguous = closeTimes
       .slice(start, index + 1)
       .every(
