@@ -2,7 +2,10 @@ import "@testing-library/jest-dom";
 import userEvent from "@testing-library/user-event";
 import moment from "moment";
 import { Provider } from "react-redux";
-import { vi } from "vitest";
+import { MemoryRouter } from "react-router";
+import { onTestFinished, vi } from "vitest";
+import { singleBot } from "../../../features/bots/botInitialState";
+import { useGetBotsQuery } from "../../../features/bots/botsApiSlice";
 import { render, screen as testingScreen } from "../../../utils/render";
 import { BulkAction } from "../../components/BotsActions";
 import { SymbolContext } from "../../hooks";
@@ -37,6 +40,7 @@ vi.mock("../../../features/bots/botsApiSlice", async () => {
           entities: {},
         },
         totalProfit: 0,
+        botNetCount: 0,
       },
       isFetching: false,
     })),
@@ -108,6 +112,40 @@ describe("BotsPage", () => {
   it("renders BotsPage component", () => {
     renderWithProviders(<BotsPage />, { store: makeStore() });
     expect(testingScreen.getByText(/Apply bulk action/i)).toBeInTheDocument();
+  });
+
+  it("shows winning bots minus losing bots next to total profit", () => {
+    const defaultGetBots = vi.mocked(useGetBotsQuery).getMockImplementation();
+
+    onTestFinished(() => {
+      vi.mocked(useGetBotsQuery).mockImplementation(defaultGetBots);
+    });
+
+    vi.mocked(useGetBotsQuery).mockReturnValue({
+      refetch: mockRefetch,
+      data: {
+        bots: {
+          ids: ["bot-1"],
+          entities: { "bot-1": singleBot },
+        },
+        totalProfit: -3,
+        botNetCount: -2,
+      },
+      isFetching: false,
+    } as unknown as ReturnType<typeof useGetBotsQuery>);
+
+    renderWithProviders(
+      <MemoryRouter>
+        <BotsPage />
+      </MemoryRouter>,
+      { store: makeStore() },
+    );
+
+    const netCount = testingScreen.getByTitle(
+      "Winning bots minus losing bots in this list",
+    );
+
+    expect(netCount).toHaveTextContent("-2");
   });
 
   it("handles bulk action selection", async () => {
