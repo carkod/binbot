@@ -24,7 +24,6 @@
     "dayjs": "^1.11.23",
     "moment": "^2.31.0",
     "motion": "^14.14.0",
-    "plotly": "^1.0.6",
     "plotly.js": "^4.2.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
@@ -36,29 +35,26 @@
     "use-immer": "^0.11.0"
   },
   "devDependencies": {
-    "@eslint/compat": "^1.2.5",
+    "@eslint/compat": "^2.1.1",
     "@eslint/eslintrc": "^3.2.0",
     "@eslint/js": "^9.18.0",
     "@testing-library/dom": "^10.4.1",
-    "@testing-library/jest-dom": "^6.2.0",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.5.2",
-    "@types/eslint__eslintrc": "^2.1.2",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@typescript-eslint/eslint-plugin": "^8.20.0",
     "@vitejs/plugin-react": "^6.0.2",
     "eslint": "^9.18.0",
     "eslint-config-prettier": "^10.0.1",
-    "eslint-plugin-prettier": "^5.2.3",
     "eslint-plugin-react": "^7.37.4",
-    "fake-indexeddb": "^6.2.8",
     "globals": "^15.14.0",
     "jsdom": "^26.1.0",
     "prettier": "^3.2.1",
     "typescript": "^5.3.3",
     "vite": "^8.3.5",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "use-immer": "$use-immer"
