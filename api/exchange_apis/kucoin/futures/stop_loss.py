@@ -21,6 +21,7 @@ from api.exchange_apis.kucoin.futures.protective_orders import (
 )
 from api.exchange_apis.kucoin.futures.utils import (
     TRAILING_STOP_REPLACE_COOLDOWN_MS,
+    stop_loss_base_price,
     trailing_stop_replace_on_cooldown,
 )
 
@@ -212,7 +213,7 @@ class StopLoss(ProtectiveOrders):
         stop_price = self.active_bot.deal.stop_loss_price
         if stop_price <= 0:
             stop_price = protective_stop_price(
-                self.active_bot.deal.opening_price,
+                stop_loss_base_price(self.active_bot),
                 self.active_bot.stop_loss,
                 direction,
                 self.tick_size,

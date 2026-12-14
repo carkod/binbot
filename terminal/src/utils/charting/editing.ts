@@ -35,6 +35,31 @@ export function entryReferencePrice(bot: Bot, currentPrice: number): number {
   );
 }
 
+/**
+ * Price the budgeted stop_loss percent is measured from, as Binbot measures it:
+ * entry_price for a planned immediate entry, unless the fill is already beyond
+ * that invalidation; otherwise the entry reference. take_profit and trailing
+ * stay relative to the entry reference.
+ */
+export function stopLossReferencePrice(bot: Bot, currentPrice: number): number {
+  const fill = bot.deal?.opening_price ?? 0;
+
+  if (
+    (bot.entry_mode ?? EntryMode.IMMEDIATE) === EntryMode.IMMEDIATE &&
+    bot.entry_price &&
+    bot.stop_loss > 0
+  ) {
+    const direction = bot.position === BotPosition.SHORT ? -1 : 1;
+
+    const invalidation =
+      bot.entry_price * (1 - (direction * bot.stop_loss) / 100);
+
+    if (fill <= 0 || (fill - invalidation) * direction > 0)
+      return bot.entry_price;
+  }
+  return entryReferencePrice(bot, currentPrice);
+}
+
 export function percentageFromOrderLine(
   field: Exclude<OrderLineField, "entry_price">,
   price: number,

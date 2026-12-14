@@ -34,7 +34,14 @@ class DealBase(SQLModel):
         description="take_profit but for trailing, to avoid confusion, trailing_profit_price always be > trailing_stop_loss_price, and it cannot be triggered unless it's above opening_price",
     )
     trailing_profit_price: float = Field(default=0)
-    stop_loss_price: float = Field(default=0)
+    stop_loss_price: float = Field(
+        default=0,
+        description=(
+            "Actual stop loss trigger price protecting the position, derived from "
+            "the budgeted bot.stop_loss: from entry_price for planned immediate "
+            "entries, otherwise from the fill (opening_price)."
+        ),
+    )
 
     # fields for margin trading
     total_interests: float = Field(default=0, gt=-1, sa_column=Column(Float()))

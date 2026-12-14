@@ -24,7 +24,12 @@ from api.tools.utils import submission_guard
 from api.exchange_apis.kucoin.futures.balance import KucoinFuturesBalance
 from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
 from api.exchange_apis.kucoin.futures.order_execution import OrderExecution
-from api.tools.price_grid import protective_stop_price, take_profit_price
+from api.exchange_apis.kucoin.futures.utils import (
+    planned_invalidation_price,
+    position_direction,
+    stop_loss_base_price,
+)
+from api.tools.price_grid import protective_stop_price, take_profit_price, to_decimal
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
     TOP_GAINER_EARLY_MOMENTUM_PENDING_ENTRY_CANDLES,
@@ -291,8 +296,44 @@ class KucoinPositionDeal(OrderExecution):
         )
         return order, contracts, entry_limit_price
 
+    def max_contracts_for_stop_risk(self, price: float) -> int | None:
+        """Whole lots whose loss from ``price`` to the planned stop fits its budget.
+
+        ``stop_loss`` is the budgeted stop. At the planned entry a margin-sized
+        position loses ``fiat_order_size * futures_leverage * stop_loss / 100``
+        at the planned stop: leverage only turns margin into notional here, the
+        loss itself is the price move. A worse limit keeps the planned stop
+        price, so each contract loses more and the same budget buys fewer.
+        At or better than the planned entry the margin-sized contracts already
+        fit, so there is nothing to cap (None), as for bots without a plan.
+        """
+        bot = self.active_bot
+        planned_stop = planned_invalidation_price(bot)
+        if planned_stop is None or bot.entry_price is None:
+            return None
+        direction = position_direction(bot.position)
+        limit = to_decimal(price)
+        if (limit - to_decimal(bot.entry_price)) * direction <= 0:
+            return None
+        stop_price = to_decimal(planned_stop)
+        budget = (
+            to_decimal(bot.fiat_order_size)
+            * bot.futures_leverage
+            * to_decimal(bot.stop_loss)
+            / 100
+        )
+        multiplier = to_decimal(
+            self.kucoin_symbol_data.multiplier
+            or self.kucoin_futures_api.DEFAULT_MULTIPLIER
+            or 1
+        )
+        lot_size = to_decimal(self.kucoin_symbol_data.lot_size or 1)
+        loss_per_lot = (limit - stop_price) * direction * multiplier * lot_size
+        lots = (budget / loss_per_lot).to_integral_value(rounding=ROUND_DOWN)
+        return int(lots * lot_size)
+
     def size_entry_contracts(self, available_balance: float, price: float) -> int:
-        """Clamp initial-margin sizing to contracts the account can afford."""
+        """Clamp margin sizing to affordable contracts and the stop-loss budget."""
         margin_sized_contracts = self.calculate_contracts(
             self.active_bot.fiat_order_size, price
         )
@@ -309,6 +350,20 @@ class KucoinPositionDeal(OrderExecution):
                 f"Futures order downsized from {margin_sized_contracts} to "
                 f"{contracts} contracts because required margin exceeded available balance."
             )
+        stop_risk_contracts = self.max_contracts_for_stop_risk(price)
+        if stop_risk_contracts is not None and stop_risk_contracts < contracts:
+            if stop_risk_contracts <= 0:
+                raise BinbotErrors(
+                    f"One lot at limit {price} loses more at the planned stop than "
+                    "the stop-loss budget allows."
+                )
+            self.active_bot.add_log(
+                f"Futures order downsized from {contracts} to {stop_risk_contracts} "
+                f"contracts: limit {price} is worse than the planned entry "
+                f"{self.active_bot.entry_price}, and the loss at the planned stop "
+                "must stay within the stop-loss budget."
+            )
+            contracts = stop_risk_contracts
         return contracts
 
     def validate_entry_margin(
@@ -412,7 +467,7 @@ class KucoinPositionDeal(OrderExecution):
 
         if self.active_bot.stop_loss > 0:
             self.active_bot.deal.stop_loss_price = protective_stop_price(
-                self.active_bot.deal.opening_price,
+                stop_loss_base_price(self.active_bot),
                 self.active_bot.stop_loss,
                 direction,
                 self.tick_size,

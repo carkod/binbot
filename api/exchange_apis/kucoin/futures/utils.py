@@ -9,11 +9,9 @@ from time import time
 from kucoin_universal_sdk.model.common import RestError
 from pybinbot import BotModel, EntryMode, Position
 
-from api.tools.price_grid import floor_decimal, to_decimal
+from api.tools.price_grid import to_decimal
 
 ENTRY_ATR_WINDOW = 14
-# Precision of a stop_loss percent re-anchored to a planned invalidation.
-STOP_LOSS_PCT_PLACES = 10
 TRAILING_STOP_REFRESH_MIN_IMPROVEMENT_RATIO = 0.002
 TRAILING_STOP_REPLACE_COOLDOWN_MS = 5 * 60 * 1000
 
@@ -110,45 +108,27 @@ def planned_invalidation_price(bot: BotModel) -> float | None:
     )
 
 
-def anchor_stop_loss_to_planned_invalidation(bot: BotModel, fill_price: float) -> None:
+def stop_loss_base_price(bot: BotModel) -> float:
     """
-    Re-express `stop_loss` as a percent of the real fill so the stop stays
-    at the planned invalidation price, not at a level that moved with the fill.
+    Price that the budgeted `stop_loss` percent is measured from.
 
-    Call once, on the first entry fill: afterwards `stop_loss` is relative to
-    `deal.opening_price`, like every other bot.
+    A planned immediate entry measures it from `entry_price`, so the stop
+    stays at the planned invalidation whatever the fill and `stop_loss` keeps
+    its budget meaning. A fill already beyond that invalidation, conditional
+    entries and unplanned bots measure it from the fill.
     """
+    fill_price = bot.deal.opening_price
     invalidation_price = planned_invalidation_price(bot)
-    if invalidation_price is None or fill_price <= 0:
-        return
-
-    # Floor in Decimal: protective_stop_price() then rounds away from the
-    # market onto the tick grid, landing on the invalidation rather than a
-    # tick beyond it through float error.
-    fill = to_decimal(fill_price)
-    stop_loss_pct = float(
-        floor_decimal(
-            (fill - to_decimal(invalidation_price))
-            * position_direction(bot.position)
-            / fill
-            * 100,
-            STOP_LOSS_PCT_PLACES,
+    if (
+        bot.entry_price
+        and invalidation_price is not None
+        and (
+            fill_price <= 0
+            or (fill_price - invalidation_price) * position_direction(bot.position) > 0
         )
-    )
-    if stop_loss_pct <= 0:
-        bot.add_log(
-            f"Entry filled at {fill_price:.8g}, beyond the planned invalidation "
-            f"{invalidation_price:.8g}; keeping stop_loss "
-            f"{bot.stop_loss:.2f}% from the fill."
-        )
-        return
-
-    bot.add_log(
-        f"Stop loss re-anchored to planned invalidation {invalidation_price:.8g}: "
-        f"planned_entry={bot.entry_price:.8g}, fill={fill_price:.8g}, "
-        f"stop_loss {bot.stop_loss:.2f}% -> {stop_loss_pct:.4f}%."
-    )
-    bot.stop_loss = stop_loss_pct
+    ):
+        return bot.entry_price
+    return fill_price
 
 
 def trailing_stop_replace_on_cooldown(last_replace_ts_ms: int | None) -> bool:

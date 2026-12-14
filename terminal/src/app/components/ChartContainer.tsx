@@ -15,6 +15,7 @@ import { dealColors, updateTimescaleMarks } from "../../utils/charting";
 import {
   canEditConditionalEntry,
   entryReferencePrice,
+  stopLossReferencePrice,
   fieldOrderLines,
   percentageFromOrderLine,
   type OrderLineField,
@@ -123,7 +124,9 @@ const ChartContainer: FC<{
       const percentageReference =
         field === "trailing_deviation"
           ? lines.find((orderLine) => orderLine.id === "trailing_profit")?.price
-          : entryReferencePrice(bot, referencePrice);
+          : field === "stop_loss"
+            ? stopLossReferencePrice(bot, referencePrice)
+            : entryReferencePrice(bot, referencePrice);
 
       return {
         ...line,
@@ -234,7 +237,9 @@ const ChartContainer: FC<{
     const reference =
       field === "trailing_deviation"
         ? currentOrderLines.find((line) => line.id === "trailing_profit")?.price
-        : entryReferencePrice(bot, referencePrice);
+        : field === "stop_loss"
+          ? stopLossReferencePrice(bot, referencePrice)
+          : entryReferencePrice(bot, referencePrice);
 
     const value =
       field === "entry_price"
@@ -246,7 +251,7 @@ const ChartContainer: FC<{
     if (value == null) {
       setDragError(
         field === "stop_loss"
-          ? `For a ${bot.position} position, stop loss must be ${bot.position === BotPosition.SHORT ? "at or above" : "at or below"} the entry reference (${reference}). Dropped price: ${price}. Use a percentage below 100%.`
+          ? `For a ${bot.position} position, stop loss must be ${bot.position === BotPosition.SHORT ? "at or above" : "at or below"} the stop-loss reference (${reference}). Dropped price: ${price}. Use a percentage below 100%.`
           : "Choose a price on the correct side of the reference, with a percentage below 100%.",
       );
       return;
@@ -331,7 +336,8 @@ const ChartContainer: FC<{
               {bot.position === BotPosition.SHORT
                 ? "at or above"
                 : "at or below"}{" "}
-              the entry reference ({entryReferencePrice(bot, referencePrice)}).
+              the stop-loss reference (
+              {stopLossReferencePrice(bot, referencePrice)}).
             </Text>
           )}
         {expiryMarker && (

@@ -80,7 +80,14 @@ class BotTable(SQLModel, table=True):
     name: str = Field(default="Default bot")
     status: Status = Field(default=Status.inactive, sa_column=Column(Enum(Status)))
     stop_loss: float = Field(
-        default=0, description="If stop_loss > 0, allow for reversal"
+        default=0,
+        description=(
+            "Budgeted stop loss percent, measured from entry_price for planned "
+            "immediate entries and from the fill otherwise. Its risk budget is "
+            "fiat_order_size * futures_leverage * stop_loss / 100; planned futures "
+            "entries cap contracts so the loss at the stop stays within it. The "
+            "actual stop is deal.stop_loss_price."
+        ),
     )
     take_profit: float = Field(default=0)
     trailing: bool = Field(default=False)
