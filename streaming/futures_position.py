@@ -37,7 +37,6 @@ from api.databases.tables.signals_table import SignalsTable
 from api.databases.utils import get_db_session
 from api.exchange_apis.kucoin.futures.utils import (
     is_order_not_found,
-    anchor_stop_loss_to_planned_invalidation,
     normalize_entry_klines,
 )
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
@@ -187,11 +186,6 @@ class FuturesPosition(PositionMarket):
     def _activate_filled_base_order(
         self, order: OrderModel, log_message: str | None = None
     ) -> None:
-        planned_stop_loss = self.execution.active_bot.stop_loss
-        if self.execution.active_bot.deal.opening_price == 0:
-            anchor_stop_loss_to_planned_invalidation(
-                self.execution.active_bot, order.price
-            )
         self.execution.active_bot.deal.opening_price = order.price
         self.execution.active_bot.deal.opening_qty = order.qty
         self.execution.active_bot.deal.current_position_qty = order.qty
@@ -204,13 +198,6 @@ class FuturesPosition(PositionMarket):
         if log_message:
             self.execution.active_bot.add_log(log_message)
         self.execution.active_bot = self.execution.open_deal()
-        # The runtime controller skips configuration fields unless named, and
-        # open_deal() has just persisted the opening price. Saving stop_loss only
-        # now means a crash in between cannot re-anchor it twice on restart.
-        if self.execution.active_bot.stop_loss != planned_stop_loss:
-            self.execution.controller.save(
-                self.execution.active_bot, configuration_fields={"stop_loss"}
-            )
 
     def _cancel_pending_entry_and_confirm_unfilled(
         self,

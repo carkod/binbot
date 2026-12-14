@@ -1,6 +1,6 @@
 import { singleBot } from "../../features/bots/botInitialState";
 import { BotPosition, BotStatus, EntryMode } from "../enums";
-import { percentageFromOrderLine } from "./editing";
+import { percentageFromOrderLine, stopLossReferencePrice } from "./editing";
 import { dealColors, updateOrderLines, updateTimescaleMarks } from "./index";
 import { matchTsToTimescale } from "../time";
 
@@ -19,6 +19,43 @@ it.each([
     );
   },
 );
+it.each([
+  ["planned, filled worse", EntryMode.IMMEDIATE, 100, 101.5, 100],
+  ["planned, before the fill", EntryMode.IMMEDIATE, 100, 0, 100],
+  ["planned, filled beyond the 98 stop", EntryMode.IMMEDIATE, 100, 97.5, 97.5],
+  ["unplanned", EntryMode.IMMEDIATE, null, 101.5, 101.5],
+  ["conditional", EntryMode.CONDITIONAL_LIMIT, 100, 101.5, 101.5],
+] as const)(
+  "measures the budgeted stop loss of a %s bot like Binbot",
+  (_, entryMode, entryPrice, fill, expected) => {
+    const bot = {
+      ...singleBot,
+      position: BotPosition.LONG,
+      entry_mode: entryMode,
+      entry_price: entryPrice,
+      stop_loss: 2,
+      deal: { ...singleBot.deal, opening_price: fill },
+    };
+
+    expect(stopLossReferencePrice(bot, 120)).toBe(expected);
+  },
+);
+it("drags a planned bot's stop to a percentage of its entry price", () => {
+  const bot = {
+    ...singleBot,
+    position: BotPosition.LONG,
+    entry_mode: EntryMode.IMMEDIATE,
+    entry_price: 100,
+    stop_loss: 2,
+    deal: { ...singleBot.deal, opening_price: 101.5 },
+  };
+
+  const reference = stopLossReferencePrice(bot, 120);
+
+  expect(
+    percentageFromOrderLine("stop_loss", 97, reference, BotPosition.LONG),
+  ).toBe(3);
+});
 it("rejects wrong-side and nonfinite drops", () => {
   expect(
     percentageFromOrderLine("stop_loss", 101, 100, BotPosition.LONG),

@@ -1,4 +1,4 @@
-import { entryReferencePrice } from "./editing";
+import { entryReferencePrice, stopLossReferencePrice } from "./editing";
 import { type Bot } from "../../features/bots/botInitialState";
 import { BotStatus, EntryMode } from "../enums";
 import { dealColors } from "../../utils/charting/index";
@@ -177,9 +177,14 @@ export default function marginTrading(
   }
 
   if (bot.stop_loss > 0 || previewStopLossSettings) {
+    const stopBase = stopLossReferencePrice(
+      bot,
+      currentPrice || bot.deal.current_price,
+    );
+
     const stopLossPrice = previewStopLossSettings
-      ? price * (1 + bot.stop_loss / 100)
-      : bot.deal.stop_loss_price || price * (1 + bot.stop_loss / 100);
+      ? stopBase * (1 + bot.stop_loss / 100)
+      : bot.deal.stop_loss_price || stopBase * (1 + bot.stop_loss / 100);
 
     totalOrderLines.push({
       id: "stop_loss",

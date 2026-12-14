@@ -1399,11 +1399,6 @@ class TestPositionManager:
     def test_missing_pending_entry_activates_when_exact_fill_is_confirmed(
         self, monkeypatch
     ):
-        # The test bot is a namespace without planned-entry fields.
-        monkeypatch.setattr(
-            "streaming.futures_position.anchor_stop_loss_to_planned_invalidation",
-            lambda bot, fill_price: None,
-        )
         base = self._make_base_streaming(monkeypatch, active_pairs=["UAIUSDT"])
         base.exchange = ExchangeId.KUCOIN
         base.interval = types.SimpleNamespace(get_ms=lambda: 15 * 60 * 1000)

@@ -1,4 +1,7 @@
-import { entryReferencePrice } from "../../utils/charting/editing";
+import {
+  entryReferencePrice,
+  stopLossReferencePrice,
+} from "../../utils/charting/editing";
 import { BotPosition, BotStatus, MarketType } from "../../utils/enums";
 import type { Bot } from "./botInitialState";
 
@@ -60,10 +63,14 @@ export function estimateBotExitPnl(
     ? bot.deal?.trailing_profit_price
     : bot.deal?.take_profit_price;
 
+  // The stop sits at the budgeted stop_loss from its reference; the loss is
+  // still measured from the entry reference (the fill once filled).
+  const stopBase = stopLossReferencePrice(bot, bot.deal?.current_price ?? 0);
+
   const stopPrice = previewStopLossSettings
-    ? entryPrice * (1 - (direction * bot.stop_loss) / 100)
+    ? stopBase * (1 - (direction * bot.stop_loss) / 100)
     : bot.deal?.stop_loss_price ||
-      entryPrice * (1 - (direction * bot.stop_loss) / 100);
+      stopBase * (1 - (direction * bot.stop_loss) / 100);
 
   const profitPrice = previewTrailingSettings
     ? entryPrice * (1 + (direction * profitPercentage) / 100)

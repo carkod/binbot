@@ -1,4 +1,4 @@
-import { entryReferencePrice } from "./editing";
+import { entryReferencePrice, stopLossReferencePrice } from "./editing";
 import { type OrderLine } from "./index.d";
 import { type Bot } from "../../features/bots/botInitialState";
 import { dealColors } from "../../utils/charting/index";
@@ -210,9 +210,11 @@ export default function spotTrading(
 
     // Stop loss remains the same in all situations
     if (bot.stop_loss > 0 || previewStopLossSettings) {
+      const stopBase = stopLossReferencePrice(bot, currentPrice);
+
       const stop_loss = previewStopLossSettings
-        ? price * (1 - bot.stop_loss / 100)
-        : bot.deal.stop_loss_price || price * (1 - bot.stop_loss / 100);
+        ? stopBase * (1 - bot.stop_loss / 100)
+        : bot.deal.stop_loss_price || stopBase * (1 - bot.stop_loss / 100);
 
       totalOrderLines.push({
         id: "stop_loss",

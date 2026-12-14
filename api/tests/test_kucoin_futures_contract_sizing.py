@@ -33,7 +33,10 @@ from api.exchange_apis.kucoin.futures.entry_pricing import (
     EntryLiquidityError,
     EntryPricing,
 )
-from api.exchange_apis.kucoin.futures.utils import normalize_entry_klines
+from api.exchange_apis.kucoin.futures.utils import (
+    normalize_entry_klines,
+    stop_loss_base_price,
+)
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
 from api.tools.price_grid import protective_stop_price
 from streaming.futures_position import FuturesPosition
@@ -280,6 +283,64 @@ def test_affordable_contracts_are_complete_lots_within_margin(lot_size):
     assert contracts % lot_size == 0
     assert deal.required_margin_for_contracts(contracts, price=2) <= 39
     assert deal.required_margin_for_contracts(contracts + lot_size, price=2) > 39
+
+
+def make_planned_sizing_deal(
+    position: Position, *, lot_size: float = 1, entry_mode=EntryMode.immediate
+) -> Any:
+    """Planned at 100 with a 2% budgeted stop: 20 USDT at 1x risks 0.40 USDT."""
+    deal = make_sizing_deal(
+        fiat_order_size=20, stop_loss=2, multiplier=0.01, lot_size=lot_size
+    )
+    deal.active_bot.position = position
+    deal.active_bot.entry_price = 100
+    deal.active_bot.entry_mode = entry_mode
+    return deal
+
+
+@pytest.mark.parametrize(
+    "position, limit", [(Position.long, 101.5), (Position.short, 98.5)]
+)
+def test_worse_limit_buys_fewer_contracts_to_keep_the_stop_loss_budget(position, limit):
+    """The stop stays at 98 (102 for a short), so each contract loses 3.5, not 2."""
+    deal = make_planned_sizing_deal(position)
+
+    contracts = deal.size_entry_contracts(available_balance=1000, price=limit)
+
+    assert deal.calculate_contracts(20, limit) == (19 if limit > 100 else 20)
+    assert contracts == 11
+    assert contracts * 3.5 * 0.01 <= 20 * 0.02 < (contracts + 1) * 3.5 * 0.01
+    assert "stop-loss budget" in deal.active_bot.logs[-1]
+
+
+@pytest.mark.parametrize(
+    "position, limit",
+    [(Position.long, 100), (Position.long, 99), (Position.short, 100.5)],
+)
+def test_planned_or_better_limit_keeps_the_margin_sized_contracts(position, limit):
+    deal = make_planned_sizing_deal(position)
+
+    assert deal.max_contracts_for_stop_risk(limit) is None
+    assert deal.size_entry_contracts(1000, limit) == deal.calculate_contracts(20, limit)
+
+
+def test_unplanned_and_conditional_entries_have_no_stop_loss_budget_cap():
+    conditional = make_planned_sizing_deal(
+        Position.long, entry_mode=EntryMode.conditional_limit
+    )
+    unplanned = make_planned_sizing_deal(Position.long)
+    unplanned.active_bot.entry_price = None
+
+    assert conditional.max_contracts_for_stop_risk(101.5) is None
+    assert unplanned.max_contracts_for_stop_risk(101.5) is None
+
+
+def test_entry_is_rejected_when_one_lot_exceeds_the_stop_loss_budget():
+    """One 15-contract lot loses 0.525 at the stop against a 0.40 budget."""
+    deal = make_planned_sizing_deal(Position.long, lot_size=15)
+
+    with pytest.raises(BinbotErrors, match="stop-loss budget"):
+        deal.size_entry_contracts(available_balance=1000, price=101.5)
 
 
 @pytest.mark.parametrize(
@@ -1900,39 +1961,41 @@ def filled_entry_order(price: float) -> OrderModel:
     )
 
 
-@pytest.mark.parametrize("fill_price", [100.5, 99.5])
-def test_first_fill_keeps_the_stop_at_the_planned_invalidation(fill_price):
-    """Entry 100 with a 2% stop plans invalidation at 98, whatever the fill."""
+@pytest.mark.parametrize("fill_price", [100.5, 99.5, 101])
+def test_fill_keeps_the_budgeted_stop_loss_and_the_planned_stop_price(fill_price):
+    """Entry 100 with a 2% budgeted stop keeps its stop at 98 whatever the fill."""
     position = make_planned_entry_position()
 
     position._activate_filled_base_order(filled_entry_order(fill_price))
 
     bot = position.execution.active_bot
-    assert bot.stop_loss == pytest.approx((fill_price - 98) / fill_price * 100)
-    assert protective_stop_price(fill_price, bot.stop_loss, 1, 0.01) == 98
+    assert bot.stop_loss == 2
+    assert stop_loss_base_price(bot) == 100
+    assert protective_stop_price(stop_loss_base_price(bot), 2, 1, 0.01) == 98
 
 
-def test_stop_is_re_anchored_only_on_the_first_fill():
-    position = make_planned_entry_position()
-    position._activate_filled_base_order(filled_entry_order(100.5))
-    stop_loss = position.execution.active_bot.stop_loss
-
-    position._activate_filled_base_order(filled_entry_order(101))
-
-    assert position.execution.active_bot.stop_loss == stop_loss
-
-
-def test_fill_beyond_planned_invalidation_keeps_a_protective_stop():
+def test_fill_beyond_planned_invalidation_measures_the_stop_from_the_fill():
     position = make_planned_entry_position()
 
     position._activate_filled_base_order(filled_entry_order(97.5))
 
-    assert position.execution.active_bot.stop_loss == 2
+    bot = position.execution.active_bot
+    assert bot.stop_loss == 2
+    assert stop_loss_base_price(bot) == 97.5
 
 
-def test_conditional_entry_stop_stays_relative_to_its_fill():
-    position = make_planned_entry_position(EntryMode.conditional_limit)
+@pytest.mark.parametrize("unplanned", ["conditional", "no_entry_price"])
+def test_conditional_and_unplanned_stops_stay_relative_to_their_fill(unplanned):
+    position = make_planned_entry_position(
+        EntryMode.conditional_limit
+        if unplanned == "conditional"
+        else EntryMode.immediate
+    )
+    if unplanned == "no_entry_price":
+        position.execution.active_bot.entry_price = None
 
     position._activate_filled_base_order(filled_entry_order(99.5))
 
-    assert position.execution.active_bot.stop_loss == 2
+    bot = position.execution.active_bot
+    assert bot.stop_loss == 2
+    assert stop_loss_base_price(bot) == 99.5

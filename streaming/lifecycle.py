@@ -38,6 +38,7 @@ from api.exchange_apis.kucoin.futures.position_sizing import DynamicPositionSizi
 from api.exchange_apis.kucoin.futures.utils import (
     closed_candle_atr,
     should_refresh_trailing_stop_loss,
+    stop_loss_base_price,
 )
 from streaming.base import BaseStreaming
 from streaming.context_evaluator import (
@@ -655,7 +656,7 @@ class Lifecycle:
                 )
 
         if self.execution.active_bot.deal.stop_loss_price == 0:
-            entry_price = self.execution.active_bot.deal.opening_price
+            entry_price = stop_loss_base_price(self.execution.active_bot)
             low_price_stop_floor_pct = evaluation.policy.low_price_stop_floor_pct
             if (
                 low_price_stop_floor_pct is not None
