@@ -6,7 +6,10 @@ import {
   useGetBenchmarkQuery,
 } from "../../../features/balanceApiSlice";
 import { useGetBotsQuery } from "../../../features/bots/botsApiSlice";
-import { useBtcCloseSeriesQuery } from "../../../features/kucoinApiSlice";
+import {
+  useBtcCloseSeriesQuery,
+  useBtcWeekCloseSeriesQuery,
+} from "../../../features/kucoinApiSlice";
 import {
   useFastestMoversQuery,
   useGainersLosersAggregateQuery,
@@ -88,6 +91,15 @@ vi.mock("../../../features/marketApiSlice", () => ({
 vi.mock("../../../features/kucoinApiSlice", async (importOriginal) => ({
   ...(await importOriginal()),
   useBtcCloseSeriesQuery: vi.fn(() => ({
+    data: {
+      symbol: "XBTUSDTM",
+      interval: "15m",
+      timestamp: ["2026-08-10T10:00:00Z"],
+      close: [65000],
+    },
+    isLoading: false,
+  })),
+  useBtcWeekCloseSeriesQuery: vi.fn(() => ({
     data: {
       symbol: "XBTUSDTM",
       interval: "15m",
@@ -280,6 +292,9 @@ describe("Dashboard page", () => {
     vi.mocked(useBtcCloseSeriesQuery).mockReturnValueOnce({
       isLoading: true,
     } as unknown as ReturnType<typeof useBtcCloseSeriesQuery>);
+    vi.mocked(useBtcWeekCloseSeriesQuery).mockReturnValueOnce({
+      isLoading: true,
+    } as unknown as ReturnType<typeof useBtcWeekCloseSeriesQuery>);
 
     renderDashboard();
 

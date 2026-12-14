@@ -74,10 +74,7 @@ describeBlock("BalanceAnalysis risk beta", () => {
     );
   });
 
-  testCase.each([
-    { beta: null, isLoading: true, label: "Calculating..." },
-    { beta: null, isLoading: false, label: "Unavailable" },
-  ])(
+  testCase.each([{ beta: null, isLoading: true, label: "Calculating..." }])(
     "shows $label while beta cannot be displayed",
     ({ beta, isLoading, label }) => {
       useRiskBeta.mockReturnValue({ beta, isLoading });
@@ -90,6 +87,17 @@ describeBlock("BalanceAnalysis risk beta", () => {
       expectValue(rtlScreen.getByText(label)).toBeInTheDocument();
     },
   );
+
+  testCase("leaves beta blank when it cannot be computed", () => {
+    useRiskBeta.mockReturnValue({ beta: null, isLoading: false });
+
+    renderBalanceAnalysis({
+      pair: "HAEDALUSDTM",
+      market_type: MarketType.FUTURES,
+    });
+
+    expectValue(rtlScreen.queryByText("Unavailable")).toBeNull();
+  });
 
   testCase("follows bot replacement and symbol edits in botSlice", () => {
     useRiskBeta.mockReturnValue({ beta: 1, isLoading: false });

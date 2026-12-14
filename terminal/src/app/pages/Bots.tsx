@@ -236,7 +236,7 @@ export const BotsPage: FC<{}> = () => {
   return (
     <SpinnerContext.Provider value={{ spinner, setSpinner }}>
       <Box w="100%">
-        <Flex id="bot-profits" gap="md" wrap="wrap" mb="md">
+        <Flex id="bot-profits" gap="md" wrap="wrap" align="end" mb="md">
           {data?.bots?.ids.length > 0 && (
             <>
               <Badge
@@ -265,15 +265,15 @@ export const BotsPage: FC<{}> = () => {
               </Badge>
             </>
           )}
-        </Flex>
-        <Flex id="filters" wrap="wrap" gap="md" align="end" mb="lg">
-          <Box flex="1 1 180px">
+          <Box w="25%" miw={200}>
             <SymbolSearch
               name="pair"
               placeholder="Search by pair"
               onBlur={handleSearchBySymbol}
             />
           </Box>
+        </Flex>
+        <Flex id="filters" w="100%" wrap="wrap" gap="md" align="end" mb="lg">
           <BotsActions
             defaultValue={bulkActions}
             handleChange={(e) => setBulkActions(e.target.value as BulkAction)}

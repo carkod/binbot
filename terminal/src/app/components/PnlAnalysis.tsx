@@ -50,7 +50,7 @@ export default function PnlAnalysis() {
               }
             >
               {value === null
-                ? "Unavailable"
+                ? "\u00A0"
                 : `${value > 0 ? "+" : ""}${value.toFixed(2)} ${currency}`}
             </Text>
           </Grid.Col>
