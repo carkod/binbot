@@ -3,9 +3,14 @@ import logging
 import random
 import signal
 import sys
+from html import escape
 from pathlib import Path
 from threading import Event
 from time import monotonic, time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from streaming.base import BaseStreaming
 
 HEARTBEAT_PATH = Path("/tmp/binbot_streaming.heartbeat")
 SWEEP_INTERVAL_SECONDS = 15
@@ -31,6 +36,22 @@ def touch_heartbeat() -> None:
     HEARTBEAT_PATH.write_text(f"{time()}\n", encoding="utf-8")
 
 
+def report_position_failure(bs: "BaseStreaming", symbol: str, failure: str) -> None:
+    """Record a failed position sweep on the bot and alert once on Telegram."""
+    bot = bs.get_current_bot(symbol)
+    message = f"#{escape(symbol)}\nStreaming failed: {escape(failure)}"
+    if bot is not None:
+        bs.bot_controller.update_logs(f"Streaming failed: {failure}", bot)
+        dashboard = (
+            f"{bs.config.frontend_domain.rstrip('/')}/bots/futures/edit/{bot.id}"
+        )
+        message = (
+            f"<strong>{escape(bot.name)}</strong> {message}\n"
+            f'<a href="{escape(dashboard, quote=True)}">Dashboard</a>'
+        )
+    bs.telegram_delivery.send_once(message)
+
+
 def run_positions(stop: Event) -> None:
     """Keep blocking position work sequential and off the collector event loop."""
     from api.databases.utils import get_db_session
@@ -38,16 +59,32 @@ def run_positions(stop: Event) -> None:
     from streaming.position_manager import BaseStreaming, PositionManager
 
     bs = BaseStreaming()
+    # Last failure reported per symbol: a repeating error alerts once, and a
+    # symbol that recovers will alert again if it fails again.
+    reported_failures: dict[str, str] = {}
     try:
         while not stop.is_set():
             sweep_started_at = monotonic()
             for symbol in tuple(bs.active_bot_pairs):
                 if stop.is_set():
                     return
-                manager = PositionManager(bs, symbol)
-                manager.process_deal()
-                with get_db_session() as session:
-                    GridLadderLifecycle(bs, session).process_symbol(symbol)
+                # One failing symbol must not stop the sweep for the others.
+                try:
+                    manager = PositionManager(bs, symbol)
+                    manager.process_deal()
+                    with get_db_session() as session:
+                        GridLadderLifecycle(bs, session).process_symbol(symbol)
+                except Exception as error:
+                    log.exception("Position processing failed for %s", symbol)
+                    failure = f"{type(error).__name__}: {error}"[:300]
+                    if reported_failures.get(symbol) != failure:
+                        reported_failures[symbol] = failure
+                        try:
+                            report_position_failure(bs, symbol, failure)
+                        except Exception:
+                            log.exception("Unable to report failure for %s", symbol)
+                else:
+                    reported_failures.pop(symbol, None)
                 touch_heartbeat()
 
             if stop.is_set():

@@ -50,16 +50,19 @@ for the per-symbol bot-detail tab.
 
 ## Telegram alerts
 
-Active futures bots send ephemeral Telegram alerts when last traded price reaches an
-armed stop-loss or trailing-stop threshold. Each qualifying sweep attempts a
-message before order reconciliation; completed bots do not notify. Messages
-contain the bot name, symbol, stop type, threshold, and dashboard link. Delivery
-does not confirm an exchange fill and is neither stored nor retried.
+Telegram is used for errors only. Streaming does not send trailing stop, stop
+loss or order execution updates; those are visible on the bot page.
+
+When processing a symbol raises an error, streaming logs the traceback, writes
+`Streaming failed: <error>` to the bot's logs and sends one Telegram message with
+the bot name, symbol, error and dashboard link. A bot that keeps failing with the
+same error alerts once; it alerts again if the error changes or after the symbol
+processes successfully and fails later. The failing bot keeps its status and is
+retried on the next sweep; other symbols are not affected.
 
 Set `TELEGRAM_BOT_KEY` and `TELEGRAM_USER_ID` in the streaming environment.
 `TelegramDelivery` in pybinbot loads these from the application's `.env` during
-initialization. Deploy pybinbot 1.13.7 with these changes; publish that release
-and refresh the application lockfile before a registry-based deployment.
+initialization. Delivery is neither stored nor retried.
 
 ## KuCoin futures recovery
 
@@ -67,7 +70,7 @@ Futures bot stop-loss and trailing-stop orders, including recovery closes, and
 grid protective stops use KuCoin's last traded price (`stopPriceType=TP`).
 Pybinbot 2.1.2 defaults conditional futures orders to last price. Binbot also
 passes the trigger type explicitly.
-Streaming lifecycle decisions and stop alerts use the futures last-trade ticker
+Streaming lifecycle decisions use the futures last-trade ticker
 through Pybinbot's `KucoinFutures.get_ticker_price()` method, which validates the
 exchange response. This application requires Pybinbot 2.1.2 or newer.
 Trigger levels, limit prices, quantities, and market fallback rules are

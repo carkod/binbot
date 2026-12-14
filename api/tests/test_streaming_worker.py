@@ -1,8 +1,9 @@
 import asyncio
 import signal
+from types import SimpleNamespace
 from contextlib import asynccontextmanager
 from threading import Event, get_ident
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -142,6 +143,84 @@ def test_quiet_position_sweeps_refresh_health_and_shutdown_interrupts_sleep(
 
     base.get_all_active_pairs.assert_called_once()
     heartbeat.assert_called_once()
+
+
+def run_failing_sweeps(
+    monkeypatch, outcomes: list[bool], *, telegram_down: bool = False
+):
+    """Sweep STRKUSDTM once per outcome: True means the symbol fails."""
+    from api.grid_ladders import lifecycle as grid_lifecycle
+    from streaming import position_manager
+
+    stop = Event()
+    bot = SimpleNamespace(id="bot-1", name="agent")
+    base = Mock(active_bot_pairs=["STRKUSDTM", "KOMAUSDTM"])
+    base.get_current_bot.return_value = bot
+    base.config.frontend_domain = "https://terminal.example/"
+    if telegram_down:
+        base.telegram_delivery.send_once.side_effect = OSError("network down")
+    sweeps = iter(outcomes)
+    current: dict[str, bool] = {}
+    processed: list[str] = []
+
+    def next_sweep():
+        try:
+            current["fails"] = next(sweeps)
+        except StopIteration:
+            stop.set()
+
+    base.get_all_active_pairs.side_effect = next_sweep
+    current["fails"] = next(sweeps)
+    monkeypatch.setattr(position_manager, "BaseStreaming", Mock(return_value=base))
+
+    class Manager:
+        def __init__(self, _base, symbol):
+            self.symbol = symbol
+
+        def process_deal(self):
+            if self.symbol == "STRKUSDTM" and current["fails"]:
+                raise RuntimeError("Unexpected order payload")
+            processed.append(self.symbol)
+
+    monkeypatch.setattr(position_manager, "PositionManager", Manager)
+    monkeypatch.setattr(grid_lifecycle, "GridLadderLifecycle", Mock())
+    monkeypatch.setattr("api.databases.utils.get_db_session", MagicMock())
+    monkeypatch.setattr(main, "touch_heartbeat", Mock())
+    monkeypatch.setattr(main, "SWEEP_INTERVAL_SECONDS", 0)
+
+    main.run_positions(stop)
+    return base, bot, processed
+
+
+def test_failing_symbol_does_not_stop_the_sweep_for_other_bots(monkeypatch):
+    base, bot, processed = run_failing_sweeps(monkeypatch, [True])
+
+    assert processed == ["KOMAUSDTM"]
+    base.bot_controller.update_logs.assert_called_once_with(
+        "Streaming failed: RuntimeError: Unexpected order payload", bot
+    )
+    base.telegram_delivery.send_once.assert_called_once_with(
+        "<strong>agent</strong> #STRKUSDTM\n"
+        "Streaming failed: RuntimeError: Unexpected order payload\n"
+        '<a href="https://terminal.example/bots/futures/edit/bot-1">Dashboard</a>'
+    )
+
+
+def test_a_repeating_failure_alerts_once_until_the_symbol_recovers(monkeypatch):
+    base, _, processed = run_failing_sweeps(
+        monkeypatch, [True, True, False, True, True]
+    )
+
+    assert processed.count("STRKUSDTM") == 1
+    assert base.bot_controller.update_logs.call_count == 2
+    assert base.telegram_delivery.send_once.call_count == 2
+
+
+def test_failure_reporting_errors_do_not_stop_the_sweep(monkeypatch):
+    base, _, processed = run_failing_sweeps(monkeypatch, [True], telegram_down=True)
+
+    assert processed == ["KOMAUSDTM"]
+    base.get_all_active_pairs.assert_called_once()
 
 
 @pytest.mark.asyncio

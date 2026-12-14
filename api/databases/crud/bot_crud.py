@@ -190,6 +190,7 @@ class BotTableCrud:
                 bot_row.logs.append(f"[{ts}] {log_message}")
 
             flag_modified(bot_row, "logs")
+            bot_row.updated_at = timestamp()
 
             s.add(bot_row)
             s.commit()
@@ -348,6 +349,7 @@ class BotTableCrud:
                     "deal_id",
                     "recovery_mode_id",
                     "recovery_params",
+                    "updated_at",
                 }:
                     continue
                 # Streaming snapshots can predate a terminal edit. Only an
@@ -372,6 +374,12 @@ class BotTableCrud:
                     setattr(
                         bot_row.deal, field_name, getattr(data_table.deal, field_name)
                     )
+
+            # Check before the order queries below: their autoflush clears
+            # the change history.
+            changed = s.is_modified(bot_row) or s.is_modified(bot_row.deal)
+            if bot_row.recovery_params is not None:
+                changed = changed or s.is_modified(bot_row.recovery_params)
 
             # Sync orders
             for order_data in data_table.orders:
@@ -399,9 +407,14 @@ class BotTableCrud:
 
                 if existing:
                     self._sync_order_fields(existing, order_data)
+                    changed = changed or s.is_modified(existing)
                 else:
                     new_order = self._build_order_row(order_data, bot_id=bot_row.id)
                     s.add(new_order)
+                    changed = True
+
+            if changed:
+                bot_row.updated_at = timestamp()
 
             s.add(bot_row)
             s.flush()
@@ -481,6 +494,11 @@ class BotTableCrud:
                 setattr(bot_row, field, getattr(merged, field))
             if "recovery_params" in sent:
                 self._apply_recovery_params(s, bot_row, merged.recovery_params)
+            if s.is_modified(bot_row) or (
+                bot_row.recovery_params is not None
+                and s.is_modified(bot_row.recovery_params)
+            ):
+                bot_row.updated_at = timestamp()
             s.add(bot_row)
             s.flush()
             if self._commit:
