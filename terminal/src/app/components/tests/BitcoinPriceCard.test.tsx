@@ -17,6 +17,7 @@ type PlotlyTrace = {
 type PlotlyProps = {
   data: PlotlyTrace[];
   layout: {
+    shapes?: { x0: string; x1: string; fillcolor: string }[];
     yaxis?: {
       title?: { text?: string; standoff?: number };
     };
@@ -39,6 +40,7 @@ vi.mock("../PlotlyChart", () => ({
   default: plotlyChartMock,
 }));
 
+import { CHOP_SHADE } from "../../../utils/chopRuns";
 import BitcoinPriceCard from "../BitcoinPriceCard";
 
 const btcCloseSeries = {
@@ -82,9 +84,69 @@ describeBlock("BitcoinPriceCard", () => {
     });
   });
 
-  testCase("shows the latest close price", () => {
-    render(<BitcoinPriceCard btcCloseSeries={btcCloseSeries} />);
+  testCase(
+    "shows the percentage change from the first to the latest close",
+    () => {
+      render(<BitcoinPriceCard btcCloseSeries={btcCloseSeries} />);
 
-    expectValue(rtlScreen.getByText("65,125.5")).toBeInTheDocument();
+      expectValue(rtlScreen.getByText("+0.5%")).toBeInTheDocument();
+    },
+  );
+
+  // 26 contiguous bars: the first 24 only give the next bars their six hours.
+  const sixHourSeries = (
+    closeAt: (index: number) => number,
+    spread: number,
+  ) => {
+    const start = Date.parse("2026-08-10T00:15:00Z");
+
+    const close = Array.from({ length: 26 }, (_, index) => closeAt(index));
+
+    return {
+      symbol: "BTC-USDT" as const,
+      interval: "15m" as const,
+      timestamp: close.map((_, index) =>
+        new Date(start + index * 15 * 60 * 1000).toISOString(),
+      ),
+      high: close.map((value) => value + spread),
+      low: close.map((value) => value - spread),
+      close,
+    };
+  };
+
+  testCase(
+    "shades bars whose close the previous six hours crossed 3 or more times",
+    () => {
+      // Every candle's range spans the flat close, so each one is a crossing.
+      const series = sixHourSeries(() => 65000, 50);
+
+      render(<BitcoinPriceCard btcCloseSeries={series} />);
+
+      expectValue(latestPlotlyProps().layout.shapes).toEqual([
+        expectValue.objectContaining({
+          x0: new Date(
+            Date.parse(series.timestamp[24]) - 15 * 60 * 1000,
+          ).toISOString(),
+          x1: series.timestamp[25],
+          fillcolor: CHOP_SHADE,
+        }),
+      ]);
+      expectValue(
+        rtlScreen.getByText(/Shaded: 3 or more price crossings/),
+      ).toHaveTextContent("(2 of 2 bars)");
+    },
+  );
+
+  testCase("does not shade a trend that never revisits a close", () => {
+    render(
+      <BitcoinPriceCard
+        btcCloseSeries={sixHourSeries((index) => 65000 + index * 100, 10)}
+      />,
+    );
+
+    expectValue(latestPlotlyProps().layout.shapes).toEqual([]);
+    expectValue(
+      rtlScreen.getByText(/Shaded: 3 or more price crossings/),
+    ).toHaveTextContent("(0 of 2 bars)");
   });
 });

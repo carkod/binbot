@@ -188,3 +188,115 @@ describeBlock("futuresLiquidity query", () => {
     expectValue(result.data).toBeUndefined();
   });
 });
+
+describeBlock("btcWeekCloseSeries query", () => {
+  const CANDLE_S = 15 * 60;
+
+  const NOW_S = 1_800_000_000 - (1_800_000_000 % CANDLE_S);
+
+  // KuCoin spot rows, newest first: [open time (s), open, close, high, low, ...].
+  const spotCandles = (count: number) =>
+    Array.from({ length: count }, (_, index) => {
+      const open = NOW_S - index * CANDLE_S;
+
+      return [String(open), "100", String(open), "200", "50", "1", "100"];
+    });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const runQuery = async (response: unknown) => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW_S * 1000 + 30_000);
+    vi.stubGlobal("Request", MockRequest);
+
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify(response), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const store = configureStore({
+      reducer: { [kucoinApiSlice.reducerPath]: kucoinApiSlice.reducer },
+      middleware: (getDefaultMiddleware) =>
+        getDefaultMiddleware().concat(kucoinApiSlice.middleware),
+    });
+
+    const result = await store.dispatch(
+      kucoinApiSlice.endpoints.btcWeekCloseSeries.initiate(),
+    );
+
+    store.dispatch(kucoinApiSlice.util.resetApiState());
+    return { result, fetchMock };
+  };
+
+  testCase(
+    "loads the 7 days of the gainers vs losers chart from BTC spot in one request",
+    async () => {
+      const { result, fetchMock } = await runQuery({
+        code: "200000",
+        data: spotCandles(673),
+      });
+
+      expectValue(fetchMock).toHaveBeenCalledTimes(1);
+
+      const url = new URL(
+        (fetchMock.mock.calls[0] as unknown as [MockRequest])[0].url,
+        "http://localhost",
+      );
+
+      expectValue(url.pathname).toBe("/kucoin/api/v1/market/candles");
+      expectValue(Object.fromEntries(url.searchParams)).toEqual({
+        symbol: "BTC-USDT",
+        type: "15min",
+        startAt: String(NOW_S + 30 - 672 * CANDLE_S),
+        endAt: String(NOW_S + 30),
+      });
+
+      const timestamps = result.data?.timestamp ?? [];
+
+      expectValue(result.data?.symbol).toBe("BTC-USDT");
+      expectValue(timestamps).toHaveLength(672);
+      expectValue(timestamps.at(-1)).toBe(
+        new Date((NOW_S + CANDLE_S) * 1000).toISOString(),
+      );
+      expectValue(timestamps[0]).toBe(
+        new Date((NOW_S - 670 * CANDLE_S) * 1000).toISOString(),
+      );
+    },
+  );
+
+  testCase(
+    "reads spot columns as open, close, high, low, unlike futures",
+    async () => {
+      const { result } = await runQuery({
+        code: "200000",
+        data: [[String(NOW_S), "1", "2", "3", "0.5", "9", "18"]],
+      });
+
+      expectValue(result.data).toMatchObject({
+        close: [2],
+        high: [3],
+        low: [0.5],
+      });
+    },
+  );
+
+  testCase("fails on a KuCoin application error", async () => {
+    const { result } = await runQuery({
+      code: "400100",
+      msg: "Too many requests",
+    });
+
+    expectValue(result.error).toMatchObject({
+      status: "CUSTOM_ERROR",
+      error: "Too many requests",
+    });
+    expectValue(result.data).toBeUndefined();
+  });
+});

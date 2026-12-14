@@ -43,7 +43,7 @@ type KucoinFuturesKlineResponse = {
 };
 
 export interface BtcCloseSeries {
-  symbol: "XBTUSDTM";
+  symbol: "XBTUSDTM" | "BTC-USDT";
   interval: "15m";
   timestamp: string[];
   high: number[];
@@ -52,6 +52,9 @@ export interface BtcCloseSeries {
 }
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
+
+/** Seven days of 15-minute candles, the window of the gainers vs losers chart. */
+export const BTC_WEEK_CANDLES = 672;
 
 export const transformBtcCloseSeries = ({
   data,
@@ -71,6 +74,53 @@ export const transformBtcCloseSeries = ({
     close: chronologicalCandles.map((candle) => Number(candle[4])),
   };
 };
+
+/** KuCoin spot candle: [open time (s), open, close, high, low, volume, turnover]. */
+type KucoinSpotCandle = [
+  timestamp: string,
+  open: string,
+  close: string,
+  high: string,
+  low: string,
+  volume: string,
+  turnover: string,
+];
+
+type KucoinSpotCandlesResponse = {
+  code: string;
+  msg?: string;
+  data?: KucoinSpotCandle[];
+};
+
+/**
+ * Latest week of BTC-USDT spot candles, timestamped at each candle's close.
+ * Spot columns are ordered open, close, high, low, unlike futures.
+ */
+export const transformBtcSpotWeek = (
+  candles: KucoinSpotCandle[],
+): BtcCloseSeries => {
+  const latest = candles
+    .map((candle) => ({
+      closeTime: Number(candle[0]) * 1000 + FIFTEEN_MINUTES_MS,
+      close: Number(candle[2]),
+      high: Number(candle[3]),
+      low: Number(candle[4]),
+    }))
+    .sort((left, right) => left.closeTime - right.closeTime)
+    .slice(-BTC_WEEK_CANDLES);
+
+  return {
+    symbol: "BTC-USDT",
+    interval: "15m",
+    timestamp: latest.map(({ closeTime }) => new Date(closeTime).toISOString()),
+    high: latest.map(({ high }) => high),
+    low: latest.map(({ low }) => low),
+    close: latest.map(({ close }) => close),
+  };
+};
+
+/** KuCoin spot API, which returns up to 1,500 candles a request. */
+const kucoinSpotBaseQuery = fetchBaseQuery({ baseUrl: "/kucoin/api/v1" });
 
 /**
  * Kucoin Futures API slice
@@ -174,6 +224,43 @@ export const kucoinApiSlice = createApi({
       }),
       transformResponse: transformBtcCloseSeries,
     }),
+    btcWeekCloseSeries: build.query<BtcCloseSeries, void>({
+      async queryFn(_arg, api, extraOptions) {
+        const endAt = Math.floor(Date.now() / 1000);
+
+        const result = await kucoinSpotBaseQuery(
+          {
+            url: "/market/candles",
+            params: {
+              symbol: "BTC-USDT",
+              type: "15min",
+              startAt: endAt - (BTC_WEEK_CANDLES * FIFTEEN_MINUTES_MS) / 1000,
+              endAt,
+            },
+          },
+          api,
+          extraOptions,
+        );
+
+        if (result.error) return { error: result.error };
+
+        const response = result.data as KucoinSpotCandlesResponse;
+
+        if (response?.code !== "200000" || !Array.isArray(response.data)) {
+          return {
+            error: {
+              status: "CUSTOM_ERROR",
+              error: getApiErrorMessage(
+                { data: response },
+                "KuCoin BTC candles request failed",
+              ),
+            },
+          };
+        }
+
+        return { data: transformBtcSpotWeek(response.data) };
+      },
+    }),
     futuresRankings: build.query<any, void>({
       query: () => ({
         url: `${import.meta.env.VITE_KUCOIN_TICKER_24}`,
@@ -243,6 +330,7 @@ export const kucoinApiSlice = createApi({
 export const {
   useFuturesLiquidityQuery,
   useBtcCloseSeriesQuery,
+  useBtcWeekCloseSeriesQuery,
   useFuturesRankingsQuery,
   useFuturesContractQuery,
   useFuturesTradesQuery,

@@ -1,7 +1,13 @@
 import { Badge, Box, Card, Grid, Group, Text, Title } from "@mantine/core";
 import moment from "moment";
-import { type FC } from "react";
+import { useMemo, type FC } from "react";
 import type { BtcCloseSeries } from "../../features/kucoinApiSlice";
+import { CHOP_SHADE, chopRuns } from "../../utils/chopRuns";
+import {
+  CHOP_CROSSING_THRESHOLD,
+  CHOP_LOOKBACK_HOURS,
+  priceCrossingsSeries,
+} from "../../utils/priceCrossings";
 import PlotlyChart from "./PlotlyChart";
 
 type BitcoinPriceCardProps = {
@@ -9,7 +15,27 @@ type BitcoinPriceCardProps = {
 };
 
 const BitcoinPriceCard: FC<BitcoinPriceCardProps> = ({ btcCloseSeries }) => {
+  const firstClose = btcCloseSeries.close.at(0);
+
   const latestClose = btcCloseSeries.close.at(-1);
+
+  const percentChange =
+    firstClose && latestClose !== undefined
+      ? ((latestClose - firstClose) / firstClose) * 100
+      : undefined;
+
+  // Bars without six hours of candles before them, and the forming candle,
+  // have no crossings count, so they are plotted but never shaded.
+  const crossings = useMemo(
+    () => priceCrossingsSeries(btcCloseSeries, Date.now()),
+    [btcCloseSeries],
+  );
+
+  const crossingsByTimestamp = new Map(
+    crossings.map((point) => [point.timestamp, point]),
+  );
+
+  const chopBars = crossings.filter((point) => point.chop).length;
 
   return (
     <Card mb="md">
@@ -34,16 +60,25 @@ const BitcoinPriceCard: FC<BitcoinPriceCardProps> = ({ btcCloseSeries }) => {
               }}
             >
               <span>BTC Price Trend</span>
-              {latestClose !== undefined && (
-                <Badge color="secondary" variant="light">
-                  {latestClose.toLocaleString(undefined, {
-                    maximumFractionDigits: 2,
-                  })}
+              {percentChange !== undefined && (
+                <Badge
+                  color={
+                    percentChange > 0
+                      ? "success"
+                      : percentChange < 0
+                        ? "danger"
+                        : "secondary"
+                  }
+                  variant="light"
+                >
+                  {percentChange > 0 ? "+" : ""}
+                  {percentChange.toFixed(1)}%
                 </Badge>
               )}
             </Title>
             <Text>
-              {btcCloseSeries.symbol} 15-minute candlestick close price.
+              {btcCloseSeries.symbol} 15-minute candle closes over the past 7
+              days, the same window as the gainers vs losers trend.
             </Text>
           </Grid.Col>
         </Grid>
@@ -59,14 +94,33 @@ const BitcoinPriceCard: FC<BitcoinPriceCardProps> = ({ btcCloseSeries }) => {
               name: "BTC close",
               line: { color: "#f7931a", width: 2 },
               marker: { size: 5 },
+              customdata: btcCloseSeries.timestamp.map((timestamp) => {
+                const point = crossingsByTimestamp.get(timestamp);
+
+                return point
+                  ? [point.crossings, point.chop ? "Chop" : "—"]
+                  : ["—", "—"];
+              }),
               hovertemplate:
-                "%{x|%d/%m %H:%M}<br>Close: %{y:,.2f}<extra>BTC</extra>",
+                "%{x|%d/%m %H:%M}<br>Close: %{y:,.2f}<br>Price crossings: %{customdata[0]}<br>%{customdata[1]}<extra>BTC</extra>",
             },
           ]}
           layout={{
             autosize: true,
             height: 380,
             margin: { t: 30, l: 85, r: 20, b: 60 },
+            shapes: chopRuns(crossings).map((run) => ({
+              type: "rect",
+              xref: "x",
+              yref: "paper",
+              x0: run.x0,
+              x1: run.x1,
+              y0: 0,
+              y1: 1,
+              fillcolor: CHOP_SHADE,
+              line: { width: 0 },
+              layer: "below",
+            })),
             xaxis: {
               title: { text: "Time", standoff: 14 },
               automargin: true,
@@ -86,6 +140,13 @@ const BitcoinPriceCard: FC<BitcoinPriceCardProps> = ({ btcCloseSeries }) => {
           useResizeHandler={true}
         />
       </Box>
+      {crossings.length > 0 && (
+        <Text c="dimmed" fz=".75rem" mt="sm">
+          Shaded: {CHOP_CROSSING_THRESHOLD} or more price crossings in the
+          previous {CHOP_LOOKBACK_HOURS}h ({chopBars} of {crossings.length}{" "}
+          bars).
+        </Text>
+      )}
       <Group mt="sm" c="dimmed">
         <hr />
         {btcCloseSeries.timestamp.length > 0 && (

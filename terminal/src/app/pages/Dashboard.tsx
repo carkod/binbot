@@ -14,7 +14,10 @@ import {
   useGetBenchmarkQuery,
 } from "../../features/balanceApiSlice";
 import { useGetBotsQuery } from "../../features/bots/botsApiSlice";
-import { useBtcCloseSeriesQuery } from "../../features/kucoinApiSlice";
+import {
+  useBtcCloseSeriesQuery,
+  useBtcWeekCloseSeriesQuery,
+} from "../../features/kucoinApiSlice";
 import {
   useFastestMoversQuery,
   useGainersLosersAggregateQuery,
@@ -60,6 +63,9 @@ export const DashboardPage: FC<{}> = () => {
 
   const { data: btcCloseSeries, isLoading: loadingBtcCloseSeries } =
     useBtcCloseSeriesQuery(undefined, { pollingInterval: 5 * 60 * 1000 });
+
+  const { data: btcWeekCloseSeries, isLoading: loadingBtcWeekCloseSeries } =
+    useBtcWeekCloseSeriesQuery(undefined, { pollingInterval: 5 * 60 * 1000 });
 
   const activeBotsCount = activeBotEntities?.bots.ids.length ?? 0;
 
@@ -367,16 +373,16 @@ export const DashboardPage: FC<{}> = () => {
             )}
           </Box>
           <Box className="dashboard-trend">
-            {loadingBtcCloseSeries ? (
+            {loadingBtcWeekCloseSeries ? (
               <CardLoadingSpinner label="Bitcoin price trend" />
             ) : (
-              btcCloseSeries && (
+              btcWeekCloseSeries && (
                 <motion.div
                   initial="hidden"
                   animate="visible"
                   variants={chartRevealVariants}
                 >
-                  <BitcoinPriceCard btcCloseSeries={btcCloseSeries} />
+                  <BitcoinPriceCard btcCloseSeries={btcWeekCloseSeries} />
                 </motion.div>
               )
             )}
