@@ -53,6 +53,19 @@ dispatch a resize event after revealing a chart or changing the sidebar width.
 From this directory, validate changes with `npm run lint`, `npm run type-check`,
 `npm test`, and `npm run build`.
 
+The dashboard candidate charts refresh every five minutes and use enabled KuCoin
+USDT perpetuals outside cooldown. Relative turnover compares the latest completed
+15-minute candle's quote turnover with the preceding 96-candle mean. OI acceleration
+is the percentage-point difference between growth in two consecutive 15-minute or
+one-hour windows, using OI in contracts. Coverage excludes missing or stale history;
+public requests are paced and scans stop on rate limits. The initial scan can take
+longer for a large eligible universe.
+
+Ranks 6–10 retain their positions in the hourly movers feed before eligibility
+filtering. Rank climb compares two distinct, same-side snapshots saved in this
+browser, at most 30 minutes apart. New top-10 entrants have an unknown previous
+rank. A first visit or a longer gap requires another snapshot to measure a climb.
+
 ## UI animations
 
 Motion is installed as `motion`; import components and hooks from `motion/react`.

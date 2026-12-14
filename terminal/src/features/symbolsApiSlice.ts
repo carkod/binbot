@@ -44,16 +44,14 @@ export interface ISymbol {
 
 export interface GetSymbolsParams {
   market_type?: string;
+  active?: boolean;
 }
 
 export const symbolsApiSlice = userApiSlice.injectEndpoints({
   endpoints: (build) => ({
     getSymbols: build.query<ISymbol[], GetSymbolsParams | void>({
       query: (params) => {
-        const queryParams =
-          params && params.market_type
-            ? { market_type: params.market_type }
-            : undefined;
+        const queryParams = params || undefined;
 
         return {
           url: `${import.meta.env.VITE_SYMBOLS}`,
