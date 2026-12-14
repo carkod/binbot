@@ -14,10 +14,7 @@ import {
   useGetBenchmarkQuery,
 } from "../../features/balanceApiSlice";
 import { useGetBotsQuery } from "../../features/bots/botsApiSlice";
-import {
-  useBtcCloseSeriesQuery,
-  useBtcWeekCloseSeriesQuery,
-} from "../../features/kucoinApiSlice";
+import { useBtcWeekCloseSeriesQuery } from "../../features/kucoinApiSlice";
 import {
   useFastestMoversQuery,
   useGainersLosersAggregateQuery,
@@ -26,9 +23,8 @@ import { BotStatus, MarketType } from "../../utils/enums";
 import { roundDecimals } from "../../utils/math";
 import { chartRevealVariants } from "../../utils/motion";
 import BitcoinPriceCard from "../components/BitcoinPriceCard";
-import BtcChopCard from "../components/BtcChopCard";
-import BtcPriceCrossingsCard from "../components/BtcPriceCrossingsCard";
 import CardLoadingSpinner from "../components/CardLoadingSpinner";
+import CandidateRankingCharts from "../components/CandidateRankingCharts";
 import FastestMovers from "../components/FastestMovers";
 import GainersLosers from "../components/GainersLosers";
 import GainersLosersHistoryCard from "../components/GainersLosersHistoryCard";
@@ -60,9 +56,6 @@ export const DashboardPage: FC<{}> = () => {
     useGainersLosersAggregateQuery(undefined, {
       pollingInterval: 15 * 60 * 1000,
     });
-
-  const { data: btcCloseSeries, isLoading: loadingBtcCloseSeries } =
-    useBtcCloseSeriesQuery(undefined, { pollingInterval: 5 * 60 * 1000 });
 
   const { data: btcWeekCloseSeries, isLoading: loadingBtcWeekCloseSeries } =
     useBtcWeekCloseSeriesQuery(undefined, { pollingInterval: 5 * 60 * 1000 });
@@ -388,38 +381,7 @@ export const DashboardPage: FC<{}> = () => {
             )}
           </Box>
         </SimpleGrid>
-      </Box>
-      <Box aria-labelledby="btc-regime-heading" mb={48} component="section">
-        <Title
-          id="btc-regime-heading"
-          order={2}
-          mt={0}
-          mb={24}
-          c="dimmed"
-          size="h4"
-        >
-          BTC regime
-        </Title>
-        <SimpleGrid cols={{ base: 1, lg: 2 }}>
-          <Box className="dashboard-trend">
-            <BtcChopCard />
-          </Box>
-          <Box className="dashboard-trend">
-            {loadingBtcCloseSeries ? (
-              <CardLoadingSpinner label="BTC price crossings" />
-            ) : (
-              btcCloseSeries && (
-                <motion.div
-                  initial="hidden"
-                  animate="visible"
-                  variants={chartRevealVariants}
-                >
-                  <BtcPriceCrossingsCard btcCloseSeries={btcCloseSeries} />
-                </motion.div>
-              )
-            )}
-          </Box>
-        </SimpleGrid>
+        <CandidateRankingCharts fastestMovers={fastestMovers} />
       </Box>
     </div>
   );

@@ -6,10 +6,7 @@ import {
   useGetBenchmarkQuery,
 } from "../../../features/balanceApiSlice";
 import { useGetBotsQuery } from "../../../features/bots/botsApiSlice";
-import {
-  useBtcCloseSeriesQuery,
-  useBtcWeekCloseSeriesQuery,
-} from "../../../features/kucoinApiSlice";
+import { useBtcWeekCloseSeriesQuery } from "../../../features/kucoinApiSlice";
 import {
   useFastestMoversQuery,
   useGainersLosersAggregateQuery,
@@ -90,15 +87,6 @@ vi.mock("../../../features/marketApiSlice", () => ({
 
 vi.mock("../../../features/kucoinApiSlice", async (importOriginal) => ({
   ...(await importOriginal()),
-  useBtcCloseSeriesQuery: vi.fn(() => ({
-    data: {
-      symbol: "XBTUSDTM",
-      interval: "15m",
-      timestamp: ["2026-08-10T10:00:00Z"],
-      close: [65000],
-    },
-    isLoading: false,
-  })),
   useBtcWeekCloseSeriesQuery: vi.fn(() => ({
     data: {
       symbol: "XBTUSDTM",
@@ -125,6 +113,10 @@ vi.mock("../../components/FastestMovers", () => ({
   default: () => <div>FastestMovers</div>,
 }));
 
+vi.mock("../../components/CandidateRankingCharts", () => ({
+  default: () => <div>CandidateRankingCharts</div>,
+}));
+
 vi.mock("../../components/PortfolioBenchmark", () => ({
   default: () => <div>PortfolioBenchmarkChart</div>,
 }));
@@ -135,14 +127,6 @@ vi.mock("../../components/GainersLosersHistoryCard", () => ({
 
 vi.mock("../../components/BitcoinPriceCard", () => ({
   default: () => <div>BitcoinPriceCard</div>,
-}));
-
-vi.mock("../../components/BtcChopCard", () => ({
-  default: () => <div>BtcChopCard</div>,
-}));
-
-vi.mock("../../components/BtcPriceCrossingsCard", () => ({
-  default: () => <div>BtcPriceCrossingsCard</div>,
 }));
 
 describe("Dashboard page", () => {
@@ -166,31 +150,17 @@ describe("Dashboard page", () => {
     expect(account).toContainElement(rtlScreen.getByText("Total Balance"));
     expect(market).toContainElement(rtlScreen.getByText("FastestMovers"));
     expect(market).toContainElement(
+      rtlScreen.getByText("CandidateRankingCharts"),
+    );
+    expect(market).toContainElement(
       rtlScreen.getByText("GainersLosersHistoryCard"),
     );
     expect(market).toContainElement(rtlScreen.getByText("BitcoinPriceCard"));
-    for (const name of ["Account overview", "Market analysis", "BTC regime"]) {
+    for (const name of ["Account overview", "Market analysis"]) {
       expect(
         rtlScreen.getByRole("heading", { name, level: 2 }).parentElement,
       ).toHaveAttribute("aria-labelledby");
     }
-  });
-
-  it("shows BTC chop in the BTC regime section", () => {
-    renderDashboard();
-    expect(
-      rtlScreen.getByRole("region", { name: "BTC regime" }),
-    ).toContainElement(rtlScreen.getByText("BtcChopCard"));
-    expect(
-      rtlScreen.getByRole("region", { name: "BTC regime" }),
-    ).toContainElement(rtlScreen.getByText("BtcPriceCrossingsCard"));
-    expect(
-      rtlScreen.getByText("BtcChopCard").closest(".mantine-SimpleGrid-root"),
-    ).toBe(
-      rtlScreen
-        .getByText("BtcPriceCrossingsCard")
-        .closest(".mantine-SimpleGrid-root"),
-    );
   });
 
   it("renders BTC sharpe in the risk efficiency section", () => {
@@ -214,14 +184,6 @@ describe("Dashboard page", () => {
     expect(
       rtlScreen.getByText("BitcoinPriceCard").closest(".dashboard-trend"),
     ).toBeInTheDocument();
-  });
-
-  it("polls BTC candles as often as the BTC chop card so both badges stay fresh", () => {
-    renderDashboard();
-
-    expect(useBtcCloseSeriesQuery).toHaveBeenCalledWith(undefined, {
-      pollingInterval: 5 * 60 * 1000,
-    });
   });
 
   it("reveals a loaded chart once and keeps it visible on refresh", async () => {
@@ -289,9 +251,6 @@ describe("Dashboard page", () => {
     vi.mocked(useGainersLosersAggregateQuery).mockReturnValueOnce({
       isLoading: true,
     } as unknown as ReturnType<typeof useGainersLosersAggregateQuery>);
-    vi.mocked(useBtcCloseSeriesQuery).mockReturnValueOnce({
-      isLoading: true,
-    } as unknown as ReturnType<typeof useBtcCloseSeriesQuery>);
     vi.mocked(useBtcWeekCloseSeriesQuery).mockReturnValueOnce({
       isLoading: true,
     } as unknown as ReturnType<typeof useBtcWeekCloseSeriesQuery>);
@@ -300,7 +259,7 @@ describe("Dashboard page", () => {
 
     const spinners = rtlScreen.getAllByRole("status");
 
-    expect(spinners).toHaveLength(10);
+    expect(spinners).toHaveLength(9);
     spinners.forEach((spinner) => {
       expect(spinner.closest(".mantine-Card-root")).toBeInTheDocument();
     });
