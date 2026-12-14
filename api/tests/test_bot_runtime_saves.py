@@ -185,6 +185,55 @@ def test_sizing_fallback_saves_its_configuration_without_restoring_old_exit_para
     assert refreshed["trailing_deviation"] == 1.65
 
 
+def test_updated_at_moves_only_when_a_save_changes_the_bot(runtime_bot, monkeypatch):
+    clock = iter([1_000.0, 2_000.0, 3_000.0])
+    monkeypatch.setattr("api.databases.crud.bot_crud.timestamp", lambda: next(clock))
+    controller = BotTableCrud(runtime_only=True)
+    created_at = controller.get_one(bot_id=str(runtime_bot.id)).updated_at
+    tick = BotModel.dump_from_table(controller.get_one(bot_id=str(runtime_bot.id)))
+
+    controller.save(tick)
+    assert controller.get_one(bot_id=str(runtime_bot.id)).updated_at == created_at
+
+    tick.deal.current_price = 7.35
+    controller.save(tick)
+    assert controller.get_one(bot_id=str(runtime_bot.id)).updated_at == 1_000.0
+
+    tick.orders.append(
+        OrderModel(
+            order_id=f"updated-at-{runtime_bot.id}",
+            order_type="limit",
+            time_in_force="GTC",
+            pair=tick.pair,
+            order_side="buy",
+            deal_type=DealType.base_order,
+            status=OrderStatus.NEW,
+            price=7.35,
+            qty=43,
+        )
+    )
+    controller.save(tick)
+    assert controller.get_one(bot_id=str(runtime_bot.id)).updated_at == 2_000.0
+
+    tick.orders[0].status = OrderStatus.FILLED
+    controller.save(tick)
+    assert controller.get_one(bot_id=str(runtime_bot.id)).updated_at == 3_000.0
+
+
+def test_stale_snapshot_does_not_rewind_updated_at(runtime_bot, monkeypatch):
+    monkeypatch.setattr("api.databases.crud.bot_crud.timestamp", lambda: 5_000.0)
+    crud = BotTableCrud()
+    stale = BotModel.dump_from_table(crud.get_one(bot_id=str(runtime_bot.id)))
+    fresh = BotModel.dump_from_table(crud.get_one(bot_id=str(runtime_bot.id)))
+    fresh.deal.current_price = 7.35
+    crud.save(fresh)
+
+    stale.updated_at = 1.0
+    crud.save(stale)
+
+    assert crud.get_one(bot_id=str(runtime_bot.id)).updated_at == 5_000.0
+
+
 @pytest.fixture
 def planned_entry_bot(create_test_tables):
     crud = BotTableCrud()
