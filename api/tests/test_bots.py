@@ -706,27 +706,6 @@ def test_get_public_bots(client: TestClient):
         assert "closing_price" in bot["deal"] or "current_price" in bot["deal"]
 
 
-def test_recovery_cannot_be_enabled_with_an_unsettled_sizing_order(
-    client, create_test_tables
-):
-    response = client.post(
-        "/bot", json={"pair": f"PENDING-SIZING-{uuid4()}", "market_type": "FUTURES"}
-    )
-    bot_id = response.json()["data"]["id"]
-    with Session(create_test_tables) as session:
-        row = session.get(BotTable, UUID(bot_id))
-        assert row is not None
-        row.deal.position_size_order = {"client_oid": "pending-adjustment"}
-        session.add(row)
-        session.commit()
-    edited = client.put(
-        f"/bot/{bot_id}",
-        json={"pair": "TESTUSDTM", "market_type": "FUTURES", "recovery_params": {}},
-    )
-    assert edited.status_code == 422
-    assert "unsettled" in edited.json()["detail"]
-
-
 @fixture()
 def saved_futures_bot(client: TestClient, create_test_tables):
     """A futures bot with settings that differ from every BotBase default."""
@@ -844,23 +823,6 @@ def test_a_partial_edit_with_an_invalid_value_is_rejected_and_changes_nothing(
     assert after["stop_loss"] == 3 and after["position"] == "short"
 
 
-def test_rules_that_span_fields_still_apply_to_a_partial_edit(
-    client: TestClient, saved_futures_bot
-):
-    """Dynamic sizing needs 0 < stop_loss < 100; sending only stop_loss must fail."""
-    bot_id = saved_futures_bot["id"]
-    enabled = client.put(
-        f"/bot/{bot_id}", json={"dynamic_position_sizing": True, "stop_loss": 3}
-    )
-    assert enabled.status_code == 200
-
-    response = client.put(f"/bot/{bot_id}", json={"stop_loss": 0})
-
-    assert response.status_code == 422
-    assert "Dynamic sizing requires" in str(response.json()["detail"])
-    assert client.get(f"/bot/{bot_id}").json()["data"]["stop_loss"] == 3
-
-
 def test_a_partial_edit_that_makes_the_bot_inconsistent_is_rejected(
     client: TestClient, saved_futures_bot
 ):
@@ -885,25 +847,15 @@ def test_a_partial_edit_can_clear_a_field_that_may_be_empty(
     assert client.get(f"/bot/{bot_id}").json()["data"]["signal_id"] is None
 
 
-# What streaming persists before it submits a scale-in order to the exchange.
-SIZING_INTENT = {
-    "client_oid": "pending-sizing-1",
-    "submission_phase": "submitting",
-    "not_found_count": 0,
-    "not_found_since_ms": 0,
-    "reducing": False,
-    "quantity_before": 24.0,
-    "entry_price_before": 100.0,
-    "requested_qty": 6.0,
-    "signal_price": 100.5,
-}
+# What streaming persists before it submits the entry order to the exchange.
+STREAMING_ENTRY_OID = "streaming-entry-oid"
 
 
 @mark.parametrize("body", ["partial", "whole"])
 def test_an_edit_does_not_overwrite_a_deal_change_committed_while_it_runs(
     client: TestClient, create_test_tables, saved_futures_bot, monkeypatch, body
 ):
-    """Streaming records a sizing order's client id after the edit read the bot.
+    """Streaming records the entry order's client id after the edit read the bot.
 
     The edit used to copy the whole deal from its earlier read and erase it.
     """
@@ -917,7 +869,7 @@ def test_an_edit_does_not_overwrite_a_deal_change_committed_while_it_runs(
             with Session(create_test_tables) as session:
                 stored = session.get(BotTable, UUID(bot_id))
                 assert stored is not None
-                stored.deal.position_size_order = SIZING_INTENT
+                stored.deal.entry_client_oid = STREAMING_ENTRY_OID
                 session.add(stored)
                 session.commit()
         return original(cls, row)
@@ -938,7 +890,7 @@ def test_an_edit_does_not_overwrite_a_deal_change_committed_while_it_runs(
         stored = session.get(BotTable, UUID(bot_id))
         assert stored is not None
         assert stored.stop_loss == 2.5
-        assert stored.deal.position_size_order == SIZING_INTENT
+        assert stored.deal.entry_client_oid == STREAMING_ENTRY_OID
 
 
 def test_an_edit_never_rewrites_the_deal_or_the_orders(

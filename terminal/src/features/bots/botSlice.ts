@@ -44,20 +44,11 @@ export const botSlice = createAppSlice({
     ),
     setToggle: create.reducer(
       (state, { payload }: PayloadAction<BotDetailsFormFieldBoolean>) => {
-        // Position sizing and recovery are mutually exclusive.
-        if (
-          payload.name === "dynamic_position_sizing" &&
-          payload.value &&
-          state.bot.recovery_params !== null
-        ) {
-          return;
-        }
         state.bot[payload.name] = payload.value;
       },
     ),
     setRecoveryParams: create.reducer(
       (state, { payload }: PayloadAction<RecoveryParams | null>) => {
-        if (payload !== null && state.bot.dynamic_position_sizing) return;
         state.bot.recovery_params = payload;
         if (payload === null) {
           state.bot.recovery_mode_id = null;

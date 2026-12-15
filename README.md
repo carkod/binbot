@@ -93,10 +93,7 @@ requested quantity and trigger separate from executed quantity and price.
 Source completion and creation of its uniquely linked recovery child commit
 in one transaction. Manual/algorithmic closes cancel recovery eligibility.
 
-Recovery and dynamic position sizing are mutually exclusive, including any
-unsettled sizing order. Binquant configures `top_gainer_short` to use position
-sizing with recovery disabled; the execution engine accepts recovery for any
-strategy when sizing is disabled. Its trailing-deviation and six-hour crossing
+The execution engine accepts recovery for any strategy. `top_gainer_short` has recovery disabled. Its trailing-deviation and six-hour crossing
 exits remain in place.
 
 Deploy the companion pybinbot changes with this application and binquant, and

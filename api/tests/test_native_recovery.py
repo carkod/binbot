@@ -204,20 +204,6 @@ def test_child_creation_failure_rolls_back_source_completion(
         assert stored_source.status == Status.active
 
 
-def test_recovery_and_position_sizing_are_rejected_together():
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        BotBase(
-            pair="TESTUSDTM",
-            market_type=MarketType.FUTURES,
-            dynamic_position_sizing=True,
-            recovery_params=RecoveryParams(),
-            stop_loss=2,
-            take_profit=2,
-            trailing_profit=2,
-            trailing_deviation=1,
-        )
-
-
 def reconciler(engine, details):
     engine.kucoin_futures_api.retrieve_order.return_value = details
     engine.kucoin_futures_api.get_futures_position.return_value = SimpleNamespace(
@@ -660,7 +646,6 @@ def test_confirmed_native_close_creates_opposite_pending_bot_then_uses_normal_en
         assert child.recovery_params is not None
         assert child.recovery_params.source_bot_id == row.id
         assert child.recovery_params.source_close_order_id == "confirmed-native-close"
-        assert child.dynamic_position_sizing is False
         assert child.orders == []
         engine.open_deal = Mock(return_value=child)
         lifecycle.exit(98)

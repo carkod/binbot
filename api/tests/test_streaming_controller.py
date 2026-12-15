@@ -158,7 +158,6 @@ class TestPositionManager:
         bot.pair = pair
         bot.fiat = "USDC"
         bot.position = position
-        bot.dynamic_position_sizing = False
         bot.recovery_params = None
         bot.trailing = False
         bot.trailing_profit = 0.0

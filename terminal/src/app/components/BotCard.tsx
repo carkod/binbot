@@ -61,7 +61,7 @@ const BotCard: FC<BotCardProps> = ({
           <Grid>
             <Grid.Col span={{ base: 12, md: 7 }}>
               <Title order={3} size="h5" mt={0} c="dimmed">
-                {bot.pair.replace(bot.fiat, "")}
+                {bot.pair.replace(`${bot.quote_asset}M`, "")}
               </Title>
               <Text c="dimmed">
                 {bot.market_type === MarketType.FUTURES

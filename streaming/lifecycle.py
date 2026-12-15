@@ -34,7 +34,6 @@ from api.tools.price_grid import (
     protective_stop_price,
     to_decimal,
 )
-from api.exchange_apis.kucoin.futures.position_sizing import DynamicPositionSizing
 from api.exchange_apis.kucoin.futures.utils import (
     closed_candle_atr,
     should_refresh_trailing_stop_loss,
@@ -455,7 +454,6 @@ class Lifecycle:
             market_type=source.market_type,
             close_condition=source.close_condition,
             cooldown=source.cooldown,
-            dynamic_position_sizing=False,
             name=source.name,
             position=target,
             mode=source.mode,
@@ -502,16 +500,6 @@ class Lifecycle:
             return self.recover_closed_position()
 
         if self.execution.active_bot.status == Status.completed:
-            if self.execution.active_bot.deal.position_size_order is not None:
-                # A native stop can fill while an increase is still settling.
-                # Cancel it and flatten any residual before retiring the bot.
-                return self.execution.close_all(
-                    deal_type=(
-                        DealType.trailing_profit
-                        if self.execution.active_bot.deal.trailing_stop_loss_price > 0
-                        else DealType.stop_loss
-                    )
-                )
             return self.execution.active_bot
 
         if self.execution.awaiting_close_confirmation():
@@ -605,18 +593,6 @@ class Lifecycle:
             )
             return self.execution.close_all(algorithmic_close=True, market_only=True)
 
-        if self.execution.active_bot.deal.position_size_order is not None:
-            try:
-                DynamicPositionSizing(self.execution).process(current_price)
-            except RestError as exc:
-                self.execution.controller.update_logs(
-                    f"Pending sizing order lookup failed ({exc.response.message}); "
-                    "continuing protective exits.",
-                    self.execution.active_bot,
-                )
-            if self.execution.active_bot.status == Status.completed:
-                return self.execution.active_bot
-
         self._apply_strategy_signal(evaluation)
 
         is_1_5_days = (
@@ -697,12 +673,7 @@ class Lifecycle:
                 self.execution.reconcile_trailing_stop_loss()
 
             # First activation: derive the next trailing trigger from entry or the last trailing stop.
-            if (
-                self.execution.active_bot.dynamic_position_sizing
-                and self.execution.active_bot.deal.trailing_profit_price > 0
-            ):
-                trailing_price = self.execution.active_bot.deal.trailing_profit_price
-            elif self.execution.active_bot.deal.trailing_stop_loss_price == 0:
+            if self.execution.active_bot.deal.trailing_stop_loss_price == 0:
                 trailing_price = self.execution.active_bot.deal.opening_price * (
                     1 + direction * (self.execution.active_bot.trailing_profit / 100)
                 )
@@ -804,10 +775,6 @@ class Lifecycle:
                     or self.execution.awaiting_close_confirmation()
                 ):
                     return self.execution.active_bot
-                if self.execution.active_bot.dynamic_position_sizing:
-                    DynamicPositionSizing(self.execution).process(
-                        current_price, trailing_profit_reached=True
-                    )
 
         exit_intent = evaluation.signal.exit_intent
         if (
@@ -873,7 +840,7 @@ class Lifecycle:
         bot = self.execution.active_bot
         if bot.status in {Status.error, Status.inactive, Status.closed}:
             return bot
-        if bot.status == Status.completed and bot.deal.position_size_order is None:
+        if bot.status == Status.completed:
             return bot
 
         if bot.status != Status.completed:
@@ -903,8 +870,6 @@ class Lifecycle:
             self.execution.active_bot.deal.current_price = close_price
             self.execution.controller.save(self.execution.active_bot)
 
-        # A protective fill may complete the bot while an increase remains live.
-        # exit() cancels that order and flattens any residual before retirement.
         try:
             self.execution.active_bot = self.exit(close_price)
             return self.execution.active_bot

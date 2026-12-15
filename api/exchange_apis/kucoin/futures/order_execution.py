@@ -218,14 +218,6 @@ class OrderExecution(TakeProfit):
                         f"Take profit cancellation unconfirmed ({error}); continuing the emergency exit. "
                         "order_updates will finish native protection cleanup."
                     )
-        if self.active_bot.deal.position_size_order is not None:
-            # Stop recovery before cancelling: a restart must never replay an
-            # uncertain increase after the position's protective exit.
-            self.active_bot.dynamic_position_sizing = False
-            self.controller.save(
-                self.active_bot, configuration_fields={"dynamic_position_sizing"}
-            )
-            self.kucoin_futures_api.cancel_all_futures_orders(self.kucoin_symbol)
         position = self.kucoin_futures_api.get_futures_position(self.kucoin_symbol)
 
         if position and float(position.current_qty) != 0:

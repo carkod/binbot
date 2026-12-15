@@ -582,7 +582,6 @@ const BaseOrderTab: FC<{
                 name="recovery_mode"
                 aria-label={`Recovery mode ${recoveryEnabled ? "On" : "Off"}`}
                 checked={recoveryEnabled}
-                disabled={bot.dynamic_position_sizing}
                 onChange={() =>
                   dispatch(
                     setRecoveryParams(
@@ -593,53 +592,7 @@ const BaseOrderTab: FC<{
                 label={recoveryEnabled ? "On" : "Off"}
               />
             </Group>
-            {bot.dynamic_position_sizing && (
-              <Input.Description display="block">
-                Recovery is unavailable while position sizing is enabled.
-              </Input.Description>
-            )}
           </Stack>
-          {bot.market_type === MarketType.FUTURES && (
-            <Stack gap={4} mb="sm">
-              <Input.Label labelElement="div">
-                Dynamic position sizing
-              </Input.Label>
-              <br />
-              <Group gap="xs">
-                <Switch
-                  id="dynamic_position_sizing"
-                  name="dynamic_position_sizing"
-                  aria-label={`Dynamic position sizing ${bot.dynamic_position_sizing ? "On" : "Off"}`}
-                  checked={bot.dynamic_position_sizing}
-                  disabled={
-                    recoveryEnabled ||
-                    isBusyBot ||
-                    bot.status === BotStatus.PENDING
-                  }
-                  onChange={() => {
-                    const enabled = !bot.dynamic_position_sizing;
-
-                    dispatch(
-                      setToggle({
-                        name: "dynamic_position_sizing",
-                        value: enabled,
-                      }),
-                    );
-                    // Scale-ins only run inside the trailing logic.
-                    if (enabled) {
-                      dispatch(setToggle({ name: "trailing", value: true }));
-                    }
-                  }}
-                  label={bot.dynamic_position_sizing ? "On" : "Off"}
-                />
-              </Group>
-              <Input.Description display="block">
-                {recoveryEnabled
-                  ? "Unavailable while recovery mode is enabled."
-                  : "Adds contracts (25% by default) each time price moves trailing profit in your favour. Turns trailing on."}
-              </Input.Description>
-            </Stack>
-          )}
         </SimpleGrid>
       </Box>
     </Tabs.Panel>

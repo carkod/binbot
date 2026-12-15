@@ -71,7 +71,6 @@ class BotTable(SQLModel, table=True):
     entry_expires_at: float = Field(
         default_factory=lambda: timestamp() + 15 * 60 * 1000, nullable=False
     )
-    dynamic_position_sizing: bool = Field(default=False)
     logs: list = Field(default_factory=list, sa_column=Column(JSON))
     mode: str = Field(default="manual")
     market_type: MarketType = Field(
