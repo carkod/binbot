@@ -18,11 +18,13 @@ from pybinbot import (
     ExchangeId,
     MarketType,
     OrderStatus,
+    RecoveryParams,
     Status,
 )
 
 from api.databases.crud.bot_crud import BotTableCrud
 from streaming.futures_position import FuturesPosition
+from streaming.lifecycle import Lifecycle
 from tests.test_kucoin_futures_take_profit import (
     _not_found,
     _placed_response,
@@ -159,6 +161,109 @@ def test_rejected_take_profit_is_logged_and_does_not_block_panic_close(native_or
     assert crud.get_active_for_symbol(closed.pair) is None
 
 
+@pytest.mark.parametrize("filled_type", [DealType.take_profit, DealType.stop_loss])
+def test_native_close_stays_active_until_remaining_protection_cancellation_is_confirmed(
+    native_order, filled_type
+):
+    position, deal, crud = native_order
+    bot = deal.active_bot
+    remaining_type = (
+        DealType.stop_loss
+        if filled_type == DealType.take_profit
+        else DealType.take_profit
+    )
+    filled_id, remaining_id = f"filled-{bot.id}", f"remaining-{bot.id}"
+    bot.orders.extend(
+        [
+            _take_profit_row(order_id=filled_id, deal_type=filled_type),
+            _take_profit_row(order_id=remaining_id, deal_type=remaining_type),
+        ]
+    )
+    live = [True]
+    cancel_attempts = []
+    api = deal.kucoin_futures_api
+
+    def details(order_id):
+        filled = order_id == filled_id
+        return GetOrderByOrderIdResp(
+            id=order_id,
+            status="done" if filled or not live[0] else "open",
+            filled_size=10 if filled else 0,
+            avg_deal_price="105" if filled else "0",
+            price="105",
+            created_at=1,
+            is_active=not filled and live[0],
+        )
+
+    def cancel(order_id):
+        # Completion must never be persisted ahead of the exchange cancellation.
+        assert crud.get_one(bot_id=str(bot.id)).status == Status.active
+        cancel_attempts.append(order_id)
+        if len(cancel_attempts) == 1:
+            raise TimeoutError("Cancellation response lost")
+        live[0] = False
+        return CancelOrderByIdResp(cancelled_order_ids=[order_id])
+
+    api.retrieve_order = Mock(side_effect=details)
+    api.cancel_futures_order = Mock(side_effect=cancel)
+    api.get_futures_position.return_value = SimpleNamespace(current_qty=0)
+    crud.save(bot)
+    position.order_updates()
+
+    saved = BotModel.dump_from_table(crud.get_one(bot_id=str(bot.id)))
+    assert saved.status == Status.active
+    assert saved.deal.closing_qty == 10
+    assert saved.deal.current_position_qty == 0
+    assert crud.get_active_for_symbol(bot.pair).id == bot.id
+
+    # Restart from the saved state; retry cleanup without submitting another exit.
+    deal.active_bot = saved
+    position.order_updates()
+    saved = BotModel.dump_from_table(crud.get_one(bot_id=str(bot.id)))
+    assert cancel_attempts == [remaining_id, remaining_id]
+    assert saved.status == Status.completed
+    assert saved.orders[-1].status == OrderStatus.CANCELED
+    assert saved.deal.closing_price == 105
+    api.place_futures_order.assert_not_called()
+
+
+def test_recovery_handoff_waits_for_the_source_take_profit_to_be_resolved(native_order):
+    position, deal, crud = native_order
+    bot = deal.active_bot
+    bot.recovery_params = RecoveryParams()
+    stop_id = f"stop-{bot.id}"
+    bot.orders.append(
+        _take_profit_row(order_id=stop_id, deal_type=DealType.stop_loss, stop_price=98)
+    )
+    api = deal.kucoin_futures_api
+    api.place_futures_order.side_effect = TimeoutError("Submission response lost")
+    deal.place_take_profit(10)
+    api.retrieve_order = Mock(
+        return_value=GetOrderByOrderIdResp(
+            id=stop_id,
+            status="done",
+            filled_size=10,
+            avg_deal_price="98",
+            price="98",
+            created_at=1,
+            is_active=False,
+        )
+    )
+    api.get_futures_position.return_value = SimpleNamespace(current_qty=0)
+    position.order_updates()
+
+    handoff = Mock()
+    deal.controller.complete_with_recovery = handoff
+    lifecycle = Lifecycle(execution=deal, base_streaming=position.base_streaming)
+    lifecycle.exit(98)
+
+    assert bot.status == Status.active
+    assert bot.deal.closing_price == 98
+    assert bot.orders[-1].status == OrderStatus.NEW
+    assert crud.get_active_for_symbol(bot.pair).id == bot.id
+    handoff.assert_not_called()
+
+
 def test_activation_after_rejection_uses_a_new_identity_and_keeps_rejection_history(
     native_order,
 ):
@@ -179,7 +284,7 @@ def test_activation_after_rejection_uses_a_new_identity_and_keeps_rejection_hist
     assert rejected.client_oid != deal.active_bot.orders[-1].client_oid
 
 
-def test_completed_cleanup_is_processed_before_a_new_active_bot_on_the_same_symbol(
+def test_pending_entry_is_selected_after_the_previous_trade_completed(
     native_order,
 ):
     position, deal, crud = native_order
@@ -191,23 +296,21 @@ def test_completed_cleanup_is_processed_before_a_new_active_bot_on_the_same_symb
     bot.deal.closing_qty = 10
     bot.deal.closing_price = 99
     bot.deal.current_position_qty = 0
+    bot.orders.append(
+        _take_profit_row(
+            order_id=f"panic-{bot.id}",
+            deal_type=DealType.panic_close,
+            qty=10,
+            price=99,
+            status=OrderStatus.FILLED,
+        )
+    )
     crud.save(bot)
     new_bot = crud.create(
-        BotBase(pair=bot.pair, market_type=MarketType.FUTURES, status=Status.active)
+        BotBase(pair=bot.pair, market_type=MarketType.FUTURES, status=Status.pending)
     )
     try:
         assert bot.pair in crud.get_active_pairs()
-        assert crud.get_active_for_symbol(bot.pair).id == bot.id
-        api.retrieve_order_by_client_oid.side_effect = None
-        api.retrieve_order_by_client_oid.return_value = GetOrderByOrderIdResp(
-            id=f"resolved-{bot.id}",
-            status="open",
-            filled_size=0,
-            avg_deal_price="0",
-            price="105",
-            created_at=1,
-        )
-        position.order_updates()
         assert crud.get_active_for_symbol(bot.pair).id == new_bot.id
     finally:
         crud.delete([str(new_bot.id)])
@@ -282,7 +385,7 @@ def test_pending_take_profit_is_logged_after_stop_cancellation_and_does_not_bloc
     api.get_futures_position.return_value = SimpleNamespace(current_qty=10)
     closed = deal.close_all(deal_type=DealType.stop_loss, market_only=True)
     assert events[:2] == ["stop", "market"]
-    assert closed.status == Status.completed
+    assert closed.status == Status.active
     assert closed.deal.closing_qty == 10
     assert pending.status == OrderStatus.NEW
     assert crud.get_active_for_symbol(bot.pair).id == bot.id
@@ -375,18 +478,19 @@ def test_stop_fill_cleans_up_a_lost_ack_take_profit_even_when_lookup_is_delayed(
     api.retrieve_order_by_client_oid.side_effect = _not_found() if delayed else None
     api.retrieve_order_by_client_oid.return_value = details(tp_id)
     position.order_updates()
-    assert bot.status == Status.completed
+    assert bot.status == (Status.active if delayed else Status.completed)
     assert bot.deal.closing_qty == 10
 
     if delayed:
         assert live[0]
         assert crud.get_active_for_symbol(bot.pair).id == bot.id
-        # A fresh streaming pass must still pick up this completed bot.
+        # A fresh streaming pass must still pick up this unsettled close.
         deal.active_bot = BotModel.dump_from_table(crud.get_active_for_symbol(bot.pair))
         api.retrieve_order_by_client_oid.side_effect = None
         position.order_updates()
 
     assert not live[0]
+    assert deal.active_bot.status == Status.completed
     api.cancel_futures_order.assert_called_once_with(tp_id)
     assert api.retrieve_order_by_client_oid.call_args.args[0] == client_id
     assert crud.get_active_for_symbol(bot.pair) is None
@@ -402,10 +506,20 @@ def test_absent_take_profit_submission_expires_without_losing_its_client_identit
     bot = deal.active_bot
     pending = bot.orders[-1]
     original_id = pending.client_oid
-    bot.status = Status.completed
+    bot.status = Status.active
     bot.deal.closing_qty = 10
     bot.deal.closing_price = 99
     bot.deal.current_position_qty = 0
+    bot.orders.insert(
+        1,
+        _take_profit_row(
+            order_id=f"panic-{bot.id}",
+            deal_type=DealType.panic_close,
+            qty=10,
+            price=99,
+            status=OrderStatus.FILLED,
+        ),
+    )
     crud.save(bot)
     monkeypatch.setattr(
         "streaming.futures_position.datetime",
@@ -579,11 +693,11 @@ def test_malformed_take_profit_match_keeps_pending_identity_and_reconciles_stop_
     assert pending.order_id == f"pending:{original_id}"
     assert pending.client_oid == original_id
     assert pending.status == OrderStatus.NEW
-    assert bot.status == Status.completed
+    assert bot.status == Status.active
     assert bot.deal.closing_qty == 10
     assert bot.deal.closing_price == 98
     assert any("acknowledgement still unresolved" in log for log in bot.logs)
-    # Completion retains the cleanup obligation until the TP can be resolved.
+    # The bot stays active until its unresolved TP is retired.
     assert crud.get_active_for_symbol(bot.pair).id == bot.id
 
 

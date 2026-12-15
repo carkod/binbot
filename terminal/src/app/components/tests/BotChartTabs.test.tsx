@@ -94,7 +94,7 @@ describe("bot chart tabs", () => {
     expect(selectSymbol).toHaveBeenCalledWith("PROMUSDTM");
     expect(useCvdSymbolQuery).toHaveBeenCalledWith(
       "PROMUSDTM",
-      expect.objectContaining({ skip: false, pollingInterval: 30_000 }),
+      expect.objectContaining({ skip: false, pollingInterval: 5_000 }),
     );
 
     const analysis = testingScreen.getByText("Shared order book charts");
@@ -110,7 +110,7 @@ describe("bot chart tabs", () => {
     ).toBeInTheDocument();
     expect(useCvdSymbolQuery).toHaveBeenLastCalledWith(
       "PROMUSDTM",
-      expect.objectContaining({ skip: false, pollingInterval: 30_000 }),
+      expect.objectContaining({ skip: false, pollingInterval: 5_000 }),
     );
     fireEvent.click(testingScreen.getByRole("tab", { name: "Chart" }));
     expect(testingScreen.getByText("Shared order book charts")).toBe(analysis);

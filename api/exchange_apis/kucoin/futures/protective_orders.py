@@ -6,6 +6,7 @@ from typing import Type
 
 from kucoin_universal_sdk.generate.futures.order import (
     GetStopOrderListItems,
+    GetTradeHistoryItems,
     GetTradeHistoryReq,
 )
 from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
@@ -23,9 +24,7 @@ from pybinbot import (
     Position,
     Status,
     convert_to_kucoin_symbol,
-    decimal_places,
     resolve_tick_size,
-    round_numbers,
     stop_limit_price,
 )
 
@@ -150,6 +149,7 @@ class ProtectiveOrders(KucoinBaseBalance):
         return (
             params is not None
             and params.reversal_path == "source"
+            and self.active_bot.name != "agent"
             and not self.active_bot.dynamic_position_sizing
         )
 
@@ -205,64 +205,151 @@ class ProtectiveOrders(KucoinBaseBalance):
         start_at = self.active_bot.deal.opening_timestamp
         now_ms = int(time() * 1000)
 
-        fills = self.kucoin_futures_api.get_fills(
-            side=side,
-            symbol=self.kucoin_symbol,
-            start_at=start_at,
-            end_at=now_ms,
-        )
+        # Fetch both sides so fees can be replaced from authoritative history,
+        # rather than added again every time a flat position is reconciled.
+        history: dict[str, GetTradeHistoryItems] = {}
+        page = 1
+        while True:
+            fills = self.kucoin_futures_api.get_fills(
+                symbol=self.kucoin_symbol,
+                start_at=start_at,
+                end_at=now_ms,
+                current_page=page,
+                page_size=100,
+            )
+            for fill in fills.items or []:
+                if (
+                    not fill.trade_id
+                    or not fill.order_id
+                    or fill.side is None
+                    or fill.symbol != self.kucoin_symbol
+                    or float(fill.size or 0) <= 0
+                    or float(fill.price or 0) <= 0
+                ):
+                    raise BinbotErrors("Cannot backfill an incomplete exchange fill")
+                history[fill.trade_id] = fill
+            if page >= (fills.total_page or 1):
+                break
+            page += 1
+        closing_fills: dict[str, list[GetTradeHistoryItems]] = {}
+        for fill in history.values():
+            if fill.side is not None and fill.side.value == side.value:
+                closing_fills.setdefault(str(fill.order_id), []).append(fill)
         self.active_bot.add_log(
-            f"Fetched fills history to check for position updates. Number of fills found: {len(fills.items)}."
+            f"Fetched fills history to check for position updates. Number of fills found: {len(history)}."
         )
-        if len(fills.items) > 0:
-            total_qty = sum(abs(float(fill.size)) for fill in fills.items)
-            order_resp = fills.items[0]
-            total_notional = sum(
-                abs(float(fill.size)) * float(fill.price) for fill in fills.items
-            )
-            closing_price = (
-                round_numbers(
-                    total_notional / total_qty, decimal_places(self.tick_size)
+        if closing_fills:
+            bot = self.active_bot
+            intent = bot.deal.conditional_close_order
+            if intent is not None and intent.order_id is None:
+                # Submission can succeed even when its acknowledgement is lost.
+                # Resolve ownership before an unmatched fill disables recovery.
+                try:
+                    details = self.kucoin_futures_api.retrieve_order_by_client_oid(
+                        intent.client_oid
+                    )
+                    if (
+                        not details.id
+                        or details.client_oid != intent.client_oid
+                        or details.symbol != self.kucoin_symbol
+                    ):
+                        raise BinbotErrors(
+                            "Exchange lookup did not confirm the conditional close identity"
+                        )
+                except Exception as exc:
+                    bot.add_log(
+                        f"Deferring close backfill until conditional close "
+                        f"{intent.client_oid} is resolved: {exc}"
+                    )
+                    return bot
+                intent.order_id = str(details.id)
+                self.controller.save(bot)
+            for order_id, executions in closing_fills.items():
+                quantity = sum(float(fill.size or 0) for fill in executions)
+                price = (
+                    sum(
+                        float(fill.size or 0) * float(fill.price or 0)
+                        for fill in executions
+                    )
+                    / quantity
                 )
-                if total_qty > 0
-                else float(order_resp.price)
-            )
-            if self.active_bot.position == Position.short:
-                deal_type = (
-                    DealType.take_profit
-                    if (closing_price < self.active_bot.deal.opening_price)
-                    else DealType.stop_loss
+                executed_at = max(
+                    int(fill.trade_time) // 1_000_000
+                    if fill.trade_time is not None
+                    else int(fill.created_at or 0)
+                    for fill in executions
                 )
-            else:
-                deal_type = (
-                    DealType.take_profit
-                    if (closing_price > self.active_bot.deal.opening_price)
-                    else DealType.stop_loss
+                order = next(
+                    (row for row in bot.orders if str(row.order_id) == order_id), None
                 )
-
-            exit_order = OrderModel(
-                order_id=order_resp.order_id,
-                order_type=order_resp.order_type.value,
-                pair=order_resp.symbol,
-                timestamp=order_resp.created_at,
-                order_side=order_resp.side.value,
-                qty=total_qty,
-                price=closing_price,
-                status=OrderStatus.FILLED,
-                # no data, assumed
-                time_in_force="GTC",
-                deal_type=deal_type,
+                if order is None:
+                    owned_intent = (
+                        intent
+                        if intent is not None and intent.order_id == order_id
+                        else None
+                    )
+                    first = executions[0]
+                    order = OrderModel(
+                        order_id=order_id,
+                        client_oid=owned_intent.client_oid
+                        if owned_intent is not None
+                        else None,
+                        requested_qty=owned_intent.requested_qty
+                        if owned_intent is not None
+                        else quantity,
+                        stop_price=owned_intent.stop_price
+                        if owned_intent is not None
+                        else 0,
+                        order_type=first.order_type.value
+                        if first.order_type is not None
+                        else "market",
+                        time_in_force="GTC",
+                        pair=self.kucoin_symbol,
+                        timestamp=executed_at,
+                        order_side=side.value,
+                        qty=quantity,
+                        price=price,
+                        status=(
+                            OrderStatus.PARTIALLY_FILLED
+                            if owned_intent is not None
+                            and quantity < owned_intent.requested_qty
+                            else OrderStatus.FILLED
+                        ),
+                        deal_type=owned_intent.deal_type
+                        if owned_intent is not None
+                        else DealType.panic_close,
+                    )
+                    bot.orders.append(order)
+                    if owned_intent is None:
+                        # Price alone cannot prove a stop filled. An external
+                        # manual close must never authorize an opposite trade.
+                        bot.deal.recovery_cancelled = True
+                if quantity < order.qty:
+                    raise BinbotErrors("Exchange fill history is behind recorded fills")
+                order.qty = quantity
+                order.price = price
+                if order.status not in self.TERMINAL_STOP_ORDER_STATUSES:
+                    order.status = (
+                        OrderStatus.FILLED
+                        if order.requested_qty > 0 and quantity >= order.requested_qty
+                        else OrderStatus.PARTIALLY_FILLED
+                    )
+                bot.deal.closing_timestamp = max(
+                    bot.deal.closing_timestamp, executed_at
+                )
+            self.active_bot.deal.closing_qty = sum(
+                float(fill.size or 0)
+                for executions in closing_fills.values()
+                for fill in executions
             )
-            self.active_bot.orders.append(exit_order)
-            self.active_bot.deal.closing_price = closing_price
-            self.active_bot.deal.closing_qty = total_qty
-            self.active_bot.deal.closing_timestamp = order_resp.created_at
-            self.active_bot.deal.total_commissions += float(order_resp.fee)
+            self.active_bot.deal.total_commissions = sum(
+                float(fill.fee or 0) for fill in history.values()
+            )
             self.active_bot.deal.current_position_qty = 0
-            self.active_bot.status = Status.completed
             self.active_bot.add_log(
-                f"Position size updated from fills history. New size: {total_qty}."
+                f"Position size updated from fills history. New size: {self.active_bot.deal.closing_qty}."
             )
+            self.finalize_close()
             return self.active_bot
 
         else:
@@ -600,9 +687,10 @@ class ProtectiveOrders(KucoinBaseBalance):
             self.active_bot.deal.conditional_close_order = None
         self.controller.save(self.active_bot)
 
-    def cleanup_native_protection_after_close(self) -> None:
-        """Remove exchange-native protection after a confirmed close."""
+    def cleanup_native_protection_after_close(self) -> bool:
+        """Confirm all owned protection is retired after the position closes."""
 
+        cleanup_complete = True
         for deal_type in (None, DealType.take_profit):
             if deal_type == DealType.take_profit and any(
                 order.deal_type == DealType.take_profit
@@ -613,14 +701,67 @@ class ProtectiveOrders(KucoinBaseBalance):
                 self.active_bot.add_log(
                     "Take profit cleanup deferred until order_updates resolves its acknowledgement."
                 )
+                cleanup_complete = False
                 continue
             try:
                 self.cancel_current_sl(deal_type=deal_type)
             except Exception as exc:
-                # The position is already confirmed closed. A stale reduce-only
-                # order cannot reopen it, so cleanup failure is safe to retry
-                # later.
                 self.active_bot.add_log(
                     "Could not clean up exchange-native protection after the "
                     f"confirmed close ({exc})."
                 )
+                cleanup_complete = False
+        return (
+            cleanup_complete
+            and self.active_bot.deal.conditional_close_order is None
+            and all(
+                order.status in self.TERMINAL_STOP_ORDER_STATUSES
+                for order in self.active_bot.orders
+                if order.deal_type
+                in {DealType.stop_loss, DealType.trailing_profit, DealType.take_profit}
+            )
+        )
+
+    def finalize_close(self) -> bool:
+        """Finish exit accounting and protection cleanup before completing a bot.
+
+        A flat bot remains active while acknowledgements, cancellation or fill
+        prices are unresolved. Recovery sources remain active after cleanup so
+        the lifecycle can commit the completed source and recovery together.
+        """
+        bot = self.active_bot
+        if bot.deal.current_position_qty != 0 or bot.deal.closing_qty <= 0:
+            return False
+        cleanup_complete = self.cleanup_native_protection_after_close()
+        closing_orders = [
+            order
+            for order in bot.orders
+            if order.deal_type
+            in {
+                DealType.stop_loss,
+                DealType.trailing_profit,
+                DealType.take_profit,
+                DealType.panic_close,
+                DealType.algorithmic_close,
+            }
+            and order.qty > 0
+        ]
+        if not closing_orders or any(
+            order.price <= 0 or order.status not in self.TERMINAL_STOP_ORDER_STATUSES
+            for order in closing_orders
+        ):
+            return False
+        bot.deal.closing_qty = sum(order.qty for order in closing_orders)
+        bot.deal.closing_price = (
+            sum(order.qty * order.price for order in closing_orders)
+            / bot.deal.closing_qty
+        )
+        if not cleanup_complete:
+            return False
+        if not (
+            self.recovery_source_enabled()
+            and not bot.deal.recovery_cancelled
+            and any(order.deal_type == DealType.stop_loss for order in closing_orders)
+        ):
+            bot.status = Status.completed
+        return True

@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import pytest
 from requests import HTTPError
 
-from streaming.shared.kucoin_futures import public_request
+from cronjobs.cvd.kucoin_futures import public_request
 
 
 @pytest.mark.parametrize(
@@ -19,7 +19,7 @@ def test_public_requests_return_data_without_account_credentials(path, method, d
     response = Mock()
     response.json.return_value = {"code": "200000", "data": data}
     with patch(
-        "streaming.shared.kucoin_futures.requests.request", return_value=response
+        "cronjobs.cvd.kucoin_futures.requests.request", return_value=response
     ) as request:
         assert public_request(path, method) == data
     request.assert_called_once_with(
@@ -31,9 +31,7 @@ def test_public_requests_return_data_without_account_credentials(path, method, d
 def test_exchange_error_code_is_rejected_even_with_successful_http_status():
     response = Mock()
     response.json.return_value = {"code": "429000", "msg": "Too many requests"}
-    with patch(
-        "streaming.shared.kucoin_futures.requests.request", return_value=response
-    ):
+    with patch("cronjobs.cvd.kucoin_futures.requests.request", return_value=response):
         with pytest.raises(ValueError, match="429000"):
             public_request("/api/v1/bullet-public", "POST")
 
@@ -41,8 +39,6 @@ def test_exchange_error_code_is_rejected_even_with_successful_http_status():
 def test_http_errors_propagate_to_collector_retry():
     response = Mock()
     response.raise_for_status.side_effect = HTTPError("Service unavailable")
-    with patch(
-        "streaming.shared.kucoin_futures.requests.request", return_value=response
-    ):
+    with patch("cronjobs.cvd.kucoin_futures.requests.request", return_value=response):
         with pytest.raises(HTTPError, match="Service unavailable"):
             public_request("/api/v1/contracts/active")

@@ -8,10 +8,8 @@ from pybinbot import (
     BotBase,
     BotModel,
     BotUpdate,
-    DealType,
     MarketType,
     OrderModel,
-    OrderStatus,
     Position,
     RecoveryParams,
     SaveBotError,
@@ -21,7 +19,6 @@ from pybinbot import (
 )
 from sqlalchemy.orm import QueryableAttribute, selectinload
 from sqlalchemy.orm.attributes import flag_modified
-from sqlalchemy import and_, or_
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, asc, case, col, desc, func, select
 
@@ -40,33 +37,8 @@ ACTIVE_BOT_STATUSES = (Status.active, Status.pending)
 
 
 def streaming_bot_filter() -> ColumnElement[bool]:
-    """Keep confirmed closes eligible until all native protection is retired."""
-    cleanup_due = (
-        select(ExchangeOrderTable.id)
-        .where(
-            ExchangeOrderTable.bot_id == BotTable.id,
-            col(ExchangeOrderTable.deal_type).in_(
-                (DealType.stop_loss, DealType.trailing_profit, DealType.take_profit)
-            ),
-            col(ExchangeOrderTable.status).not_in(
-                (
-                    OrderStatus.FILLED,
-                    OrderStatus.CANCELED,
-                    OrderStatus.EXPIRED,
-                    OrderStatus.REJECTED,
-                )
-            ),
-        )
-        .exists()
-    )
-    return or_(
-        col(BotTable.status).in_(ACTIVE_BOT_STATUSES),
-        and_(
-            col(BotTable.status) == Status.completed,
-            col(BotTable.market_type) == MarketType.FUTURES,
-            cleanup_due,
-        ),
-    )
+    """Unsettled exits remain active until their native protection is retired."""
+    return col(BotTable.status).in_(ACTIVE_BOT_STATUSES)
 
 
 class BotEditRejected(ValueError):
@@ -676,7 +648,6 @@ class BotTableCrud:
             select(BotTable)
             .where(BotTable.pair == symbol)
             .where(streaming_bot_filter())
-            .order_by(case((BotTable.status == Status.completed, 0), else_=1))
             .options(selectinload(BOT_DEAL_REL))
             .options(selectinload(BOT_ORDERS_REL))
             .options(selectinload(BOT_RECOVERY_REL))

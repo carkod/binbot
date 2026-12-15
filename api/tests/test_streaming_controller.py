@@ -23,6 +23,7 @@ from pybinbot import (
 
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
+from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
 from streaming.base import BaseStreaming
 from streaming.futures_position import FuturesPosition
 from streaming.position_manager import PositionManager
@@ -514,18 +515,19 @@ class TestPositionManager:
 
         backfill_called = {"value": False}
 
-        class FakeExecution:
+        class FakeExecution(KucoinPositionDeal):
             def __init__(self, bot, controller, **kwargs):
-                self.active_bot = bot
-                self.controller = controller
-                self.bot_crud = types.SimpleNamespace(
+                stub = cast(Any, self)
+                stub.active_bot = bot
+                stub.controller = controller
+                stub.bot_crud = types.SimpleNamespace(
                     delete_order=lambda **kwargs: None
                 )
-                self.price_precision = 4
-                self.symbol_info = types.SimpleNamespace(qty_precision=4)
-                self.cancel_current_sl = lambda: None
-                self.cleanup_native_protection_after_close = lambda: None
-                self.matching_exchange_fill_timestamp = lambda order, **kwargs: (
+                stub.price_precision = 4
+                stub.symbol_info = types.SimpleNamespace(qty_precision=4)
+                stub.cancel_current_sl = lambda: None
+                stub.cleanup_native_protection_after_close = lambda: True
+                stub.matching_exchange_fill_timestamp = lambda order, **kwargs: (
                     order.timestamp
                 )
 
@@ -537,7 +539,7 @@ class TestPositionManager:
                     self.active_bot.status = Status.completed
                     return self.active_bot
 
-                self.backfill_position_from_fills = backfill
+                stub.backfill_position_from_fills = backfill
 
         class FakeLifecycle:
             def __init__(self, execution, base_streaming):
@@ -695,12 +697,13 @@ class TestPositionManager:
         fp.base_streaming = base
         fp.price_precision = 4
         fp.qty_precision = 4
-        fp.execution = types.SimpleNamespace(
+        fp.execution = cast(Any, object.__new__(KucoinPositionDeal))
+        fp.execution.__dict__.update(
             active_bot=bot,
             controller=base.bot_controller,
             bot_crud=types.SimpleNamespace(delete_order=lambda **kwargs: None),
             backfill_position_from_fills=lambda: bot,
-            cleanup_native_protection_after_close=lambda: None,
+            cleanup_native_protection_after_close=lambda: True,
             matching_exchange_fill_timestamp=lambda order, **kwargs: filled_at,
         )
 

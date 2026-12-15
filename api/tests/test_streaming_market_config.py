@@ -6,7 +6,7 @@ from pybinbot import ExchangeId, KucoinKlineIntervals
 
 from api.databases.tables.autotrade_table import AutotradeTable
 from streaming.base import BaseStreaming
-from streaming.cvd.contracts import load_contracts
+from cronjobs.cvd.contracts import load_contracts
 from streaming.position_market import PositionMarket
 
 

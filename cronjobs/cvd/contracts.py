@@ -10,7 +10,7 @@ from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
 from api.databases.utils import engine
-from streaming.shared.kucoin_futures import public_request
+from cronjobs.cvd.kucoin_futures import public_request
 
 
 def discover_contracts(contracts: list[dict], registered: set[str]) -> dict[str, float]:

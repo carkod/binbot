@@ -1,17 +1,74 @@
-"""Host CVD shards, refresh contracts and checkpoint within streaming.main."""
+"""Host CVD shards, refresh contracts and checkpoint within cronjobs.main."""
 
 import asyncio
 from functools import partial
 import logging
+import random
 import time
+from threading import Lock
+from time import monotonic
 
-from streaming.cvd.contracts import load_contracts
-from streaming.cvd.flow import Flow, handle_message
-from streaming.cvd.storage import owner_connection, persist, restore
-from streaming.shared.kucoin_futures import stream_executions
+from api.databases.crud.cvd_crud import save_cvd_checkpoint
+from cronjobs.cvd.contracts import load_contracts
+from cronjobs.cvd.flow import Flow, handle_message
+from cronjobs.cvd.storage import owner_connection, restore
+from cronjobs.cvd.kucoin_futures import stream_executions
 
 log = logging.getLogger("cvd")
 SHARD_SIZE = 100  # Operational choice; Classic Futures currently has no topic cap.
+CHECKPOINT_INTERVAL_SECONDS = 5
+
+
+class CvdCollector:
+    """A blocking scheduler job owning the collector's WebSocket event loop."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._shutdown_requested = False
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop: asyncio.Event | None = None
+
+    def run(self) -> None:
+        with asyncio.Runner() as runner:
+            stop = asyncio.Event()
+            with self._lock:
+                if self._shutdown_requested:
+                    return
+                self._loop = runner.get_loop()
+                self._stop = stop
+            try:
+                runner.run(supervise_cvd(stop))
+            finally:
+                with self._lock:
+                    self._loop = None
+                    self._stop = None
+
+    def stop(self) -> None:
+        """Wake collection from the scheduler thread and allow its final flush."""
+        with self._lock:
+            self._shutdown_requested = True
+            if self._loop is not None and self._stop is not None:
+                self._loop.call_soon_threadsafe(self._stop.set)
+
+
+async def supervise_cvd(stop: asyncio.Event) -> None:
+    """Restart collection failures while the other cronjobs continue."""
+    failures = 0
+    while not stop.is_set():
+        started = monotonic()
+        try:
+            await run(stop)
+            if stop.is_set():
+                return
+            raise RuntimeError("CVD collection exited unexpectedly")
+        except Exception:
+            failures = 1 if monotonic() - started >= 60 else min(failures + 1, 6)
+            delay = min(60, 2**failures) + random.uniform(0, 1)
+            log.exception("CVD collection failed; restarting in %.1fs", delay)
+            try:
+                await asyncio.wait_for(stop.wait(), delay)
+            except TimeoutError:
+                pass
 
 
 async def run(stop: asyncio.Event) -> None:
@@ -25,6 +82,7 @@ async def run(stop: asyncio.Event) -> None:
         graceful = False
         try:
             while not stop.is_set():
+                checkpoint_started = monotonic()
                 now = time.time()
                 flow.tick(now)
                 if now >= next_refresh:
@@ -74,7 +132,9 @@ async def run(stop: asyncio.Event) -> None:
                         raise RuntimeError("CVD shard exited unexpectedly")
                 snapshot = flow.snapshot(now)
                 try:
-                    await asyncio.to_thread(persist, connection, snapshot, now)
+                    await asyncio.to_thread(
+                        save_cvd_checkpoint, connection, snapshot, now
+                    )
                 except Exception:
                     log.exception(
                         "flush failed; stopping owner, restart will retain saved totals and mark uncertainty"
@@ -94,7 +154,14 @@ async def run(stop: asyncio.Event) -> None:
                     flow.rejected,
                 )
                 try:
-                    await asyncio.wait_for(stop.wait(), 10)
+                    await asyncio.wait_for(
+                        stop.wait(),
+                        max(
+                            0,
+                            CHECKPOINT_INTERVAL_SECONDS
+                            - (monotonic() - checkpoint_started),
+                        ),
+                    )
                 except TimeoutError:
                     pass
             graceful = True
@@ -107,5 +174,8 @@ async def run(stop: asyncio.Event) -> None:
             flow.disconnect(list(flow.contracts), time.time() - 30)
             if graceful and not connection.invalidated:
                 await asyncio.to_thread(
-                    persist, connection, flow.snapshot(time.time()), time.time()
+                    save_cvd_checkpoint,
+                    connection,
+                    flow.snapshot(time.time()),
+                    time.time(),
                 )

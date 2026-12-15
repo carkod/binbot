@@ -1,3 +1,7 @@
+import signal
+from types import FrameType
+
+from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 from api.account.controller import ConsolidatedAccounts
 from api.databases.crud.signals_crud import SignalsCrud
@@ -9,11 +13,11 @@ from api.charts.controllers import MarketDominationController
 from api.databases.utils import independent_session
 from pybinbot import configure_logging
 from api.tools.config import Config
+from cronjobs.cvd.collector import CvdCollector
 
 
-def main():
+def create_scheduler() -> BlockingScheduler:
     config = Config()
-    configure_logging(force=True)
     scheduler = BlockingScheduler()
     consolidated_accounts = ConsolidatedAccounts(session=independent_session())
     market_domination = MarketDominationController()
@@ -78,7 +82,37 @@ def main():
         misfire_grace_time=60,
         id="ingest_top_gainers_losers",
     )
-    scheduler.start()
+    return scheduler
+
+
+def main() -> None:
+    configure_logging(force=True)
+    collector = CvdCollector()
+    scheduler = create_scheduler()
+    scheduler.add_executor(ThreadPoolExecutor(max_workers=1), alias="cvd")
+    scheduler.add_job(
+        collector.run,
+        trigger="date",
+        id="collect_cvd",
+        executor="cvd",
+        max_instances=1,
+        misfire_grace_time=None,
+    )
+
+    def shutdown(_signum: int, _frame: FrameType | None) -> None:
+        collector.stop()
+        if scheduler.running:
+            scheduler.shutdown(wait=True)
+
+    previous_handlers = {
+        sig: signal.signal(sig, shutdown) for sig in (signal.SIGTERM, signal.SIGINT)
+    }
+    try:
+        scheduler.start()
+    finally:
+        shutdown(0, None)
+        for sig, previous in previous_handlers.items():
+            signal.signal(sig, previous)
 
 
 if __name__ == "__main__":

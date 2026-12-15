@@ -15,7 +15,7 @@ const SymbolCvdCard = ({
     symbol,
     {
       skip: !enabled || !symbol || !supportsCvd,
-      pollingInterval: 30000,
+      pollingInterval: 5000,
       refetchOnMountOrArgChange: true,
       refetchOnFocus: true,
       refetchOnReconnect: true,

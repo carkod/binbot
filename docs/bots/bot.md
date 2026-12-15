@@ -116,7 +116,7 @@ The selected symbol's spread/depth polling continues across terminal navigation
 while the terminal is open. Switching symbols resets that in-memory history;
 reloading also clears it. CVD uses the same centrally stored per-symbol buckets
 as the Dashboard aggregate: one-minute points over a rolling 15-minute window,
-refreshed every 30 seconds. The existing streaming worker collects CVD for the
+refreshed every five seconds. The cronjobs worker collects CVD for the
 registered futures universe regardless of which bot or browser is open. See
 [stored CVD coverage and history limits](../market-cvd.md).
 
@@ -188,7 +188,10 @@ trailing stop keep their own missed-candle close. That close is not part of
   A pending TP does not block emergency exits. A target edit made during an
   unresolved acknowledgement is reported as unapplied; activate again after
   `order_updates` resolves the order to apply it.
-- Completed bots with non-terminal native protection stay eligible for cleanup.
+- A flat bot remains `active` until its remaining native protection is confirmed
+  cancelled and its closing fills are reconciled, then becomes `completed`.
+  Pending acknowledgements and cancellation failures are retried by streaming
+  before completion; recovery handoff also waits for cleanup.
   Definitive submission rejections are retired immediately. An unresolved TP
   expires after five minutes only if its client-ID lookup, native stops, active
   limits and finished-order history all fail to find it.

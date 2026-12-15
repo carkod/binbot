@@ -160,8 +160,25 @@ TP submission problems are recorded in bot logs after stop-loss handling. A
 pending TP never blocks panic close or the stop-limit market fallback. Definitive
 rejections retire the placeholder; ambiguous submissions retain their client ID
 for polling. After five minutes without a client-ID match in native stops,
-active limits or finished orders, the placeholder expires. Completed bots remain eligible for
-streaming cleanup while any native protective order is non-terminal.
+active limits or finished orders, the placeholder expires. A flat bot remains
+`active` while native protection or closing-fill accounting is unresolved.
+Streaming reconciles its exit orders and confirms cancellation of the remaining
+protection before setting `completed`. Strategy updates and recovery handoff wait
+for this cleanup. Streaming selects only `active` and `pending` bots.
+
+When a flat position is backfilled from exchange executions, fills are paginated,
+deduplicated by trade ID and grouped by exchange order ID. Existing order rows
+are updated in place; closing quantity and weighted price never include both a
+history aggregate and the same recorded partial fill. Fees are replaced from
+the entry/exit history, so repeating the backfill does not add them again.
+Only a matching owned stop row or persisted conditional-stop identity establishes
+a stop-loss exit. Unmatched exchange closes are recorded as manual/panic exits
+and cancel recovery; a losing price alone never authorizes an opposite trade.
+If only a stop's client ID was persisted, backfill first resolves its exchange
+order ID and verifies the client ID and contract. An ambiguous lookup defers
+classification for a later tick. Bots named `agent` never initiate automatic
+recovery, even if recovery parameters are attached; binquant's agent owns that
+decision.
 
 A TP edit made before its acknowledgement resolves is logged as deferred and
 reported as unapplied by activation. Activate again after `order_updates`
