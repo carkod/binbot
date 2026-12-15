@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import Connection, Table, delete, select, text
+from sqlalchemy import Connection, Table, delete, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import RowMapping
 from sqlmodel import Session
@@ -39,7 +39,9 @@ def save_cvd_checkpoint(
 
     Never reconnect an invalidated owner: restart collection and restore its
     saved totals instead. Absolute replacement makes ambiguous commits safe to
-    retry without counting executions twice.
+    retry without counting executions twice. Refresh the current minute's
+    heartbeat on every checkpoint, but only rewrite older buckets when their
+    values, coverage or finalization change.
     """
     if connection.invalidated:
         raise RuntimeError("CVD database owner connection lost")
@@ -56,6 +58,14 @@ def save_cvd_checkpoint(
                         for column in buckets.columns
                         if column.name not in keys
                     },
+                    where=or_(
+                        buckets.c.minute == int(now) // 60 * 60,
+                        *(
+                            column.is_distinct_from(statement.excluded[column.name])
+                            for column in buckets.columns
+                            if column.name not in {*keys, "updated_at"}
+                        ),
+                    ),
                 )
             )
         connection.execute(

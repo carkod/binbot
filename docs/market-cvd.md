@@ -26,7 +26,7 @@ joining the executors.
    to finalize.
 
 Deploy terminal after the schema and API. Futures bot detail shows the stored
-symbol buckets (15 minutes, one-minute points, 30-second polling) and handles
+symbol buckets (15 minutes, one-minute points, five-second polling) and handles
 empty history while collection starts. There is no market-wide CVD: it was
 almost always flat, so the rollup table and its endpoint were removed.
 
@@ -39,7 +39,13 @@ endpoint defaults to `market_type=FUTURES` and returns the same error for
 
 ## Storage and recovery
 
-- Save absolute per-symbol minute buckets atomically every ten seconds. Each row
+- Save absolute per-symbol minute buckets atomically on a five-second cadence,
+  including checkpoint processing time. Current-minute values are immediately
+  readable while provisional; the two-minute late-arrival allowance determines
+  finalization, not when observations become available. Combined with terminal
+  polling, normal visible lag is about ten seconds plus database/network time.
+  Unchanged older buckets are not rewritten on every checkpoint, while current
+  buckets retain their freshness heartbeat. Each row
   carries `finalized` (its late-arrival window had passed) and `updated_at` (its
   checkpoint time). Retain seven days: about 1.12 million symbol rows/day for 780 symbols.
   Provision Postgres disk, autovacuum and I/O accordingly.

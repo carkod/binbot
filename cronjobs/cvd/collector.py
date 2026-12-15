@@ -6,6 +6,7 @@ import logging
 import random
 import time
 from threading import Lock
+from time import monotonic
 
 from api.databases.crud.cvd_crud import save_cvd_checkpoint
 from cronjobs.cvd.contracts import load_contracts
@@ -15,6 +16,7 @@ from cronjobs.cvd.kucoin_futures import stream_executions
 
 log = logging.getLogger("cvd")
 SHARD_SIZE = 100  # Operational choice; Classic Futures currently has no topic cap.
+CHECKPOINT_INTERVAL_SECONDS = 5
 
 
 class CvdCollector:
@@ -53,14 +55,14 @@ async def supervise_cvd(stop: asyncio.Event) -> None:
     """Restart collection failures while the other cronjobs continue."""
     failures = 0
     while not stop.is_set():
-        started = time.monotonic()
+        started = monotonic()
         try:
             await run(stop)
             if stop.is_set():
                 return
             raise RuntimeError("CVD collection exited unexpectedly")
         except Exception:
-            failures = 1 if time.monotonic() - started >= 60 else min(failures + 1, 6)
+            failures = 1 if monotonic() - started >= 60 else min(failures + 1, 6)
             delay = min(60, 2**failures) + random.uniform(0, 1)
             log.exception("CVD collection failed; restarting in %.1fs", delay)
             try:
@@ -80,6 +82,7 @@ async def run(stop: asyncio.Event) -> None:
         graceful = False
         try:
             while not stop.is_set():
+                checkpoint_started = monotonic()
                 now = time.time()
                 flow.tick(now)
                 if now >= next_refresh:
@@ -151,7 +154,14 @@ async def run(stop: asyncio.Event) -> None:
                     flow.rejected,
                 )
                 try:
-                    await asyncio.wait_for(stop.wait(), 10)
+                    await asyncio.wait_for(
+                        stop.wait(),
+                        max(
+                            0,
+                            CHECKPOINT_INTERVAL_SECONDS
+                            - (monotonic() - checkpoint_started),
+                        ),
+                    )
                 except TimeoutError:
                     pass
             graceful = True

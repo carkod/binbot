@@ -301,6 +301,58 @@ def cvd_engine():
     engine.dispose()
 
 
+def test_frequent_checkpoints_refresh_live_data_and_preserve_unchanged_history(
+    cvd_engine,
+):
+    flow = flow_at_start()
+    for second in (0, 20, 40, 60):
+        flow.tick(START + second)
+    buckets = getattr(CvdBucketTable, "__table__")
+    with cvd_engine.connect() as connection:
+        save_cvd_checkpoint(connection, flow.snapshot(START + 60), START + 60)
+        save_cvd_checkpoint(connection, flow.snapshot(START + 65), START + 65)
+        rows = {
+            row["minute"]: row
+            for row in connection.execute(buckets.select()).mappings()
+        }
+        assert rows[START]["updated_at"].replace(tzinfo=timezone.utc) == (
+            datetime.fromtimestamp(START + 60, timezone.utc)
+        )
+        assert rows[START + 60]["updated_at"].replace(tzinfo=timezone.utc) == (
+            datetime.fromtimestamp(START + 65, timezone.utc)
+        )
+        connection.rollback()
+
+        # A late execution still revises the closed minute immediately.
+        assert flow.trade(execution(trade_id="late", second=59), START + 70)
+        save_cvd_checkpoint(connection, flow.snapshot(START + 70), START + 70)
+        row = (
+            connection.execute(buckets.select().where(buckets.c.minute == START))
+            .mappings()
+            .one()
+        )
+        assert row["buy"] == pytest.approx(28.6952)
+        assert row["updated_at"].replace(tzinfo=timezone.utc) == (
+            datetime.fromtimestamp(START + 70, timezone.utc)
+        )
+        assert not row["finalized"]
+        connection.rollback()
+
+        # Coverage changes and finalization must also persist without new trades.
+        flow.disconnect(["SOLUSDTM"], START + 1)
+        save_cvd_checkpoint(connection, flow.snapshot(START + 180), START + 180)
+        row = (
+            connection.execute(buckets.select().where(buckets.c.minute == START))
+            .mappings()
+            .one()
+        )
+        assert row["finalized"]
+        assert not row["covered"]
+        assert row["updated_at"].replace(tzinfo=timezone.utc) == (
+            datetime.fromtimestamp(START + 180, timezone.utc)
+        )
+
+
 def test_restart_fences_saved_future_minutes_per_symbol_and_allows_new_late_trades(
     cvd_engine,
 ):

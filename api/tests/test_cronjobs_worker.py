@@ -150,6 +150,48 @@ async def test_embedded_collector_uses_worker_shutdown_and_flushes_final_checkpo
 
 
 @pytest.mark.asyncio
+async def test_checkpoint_interval_counts_write_time_and_catches_up_after_a_slow_write(
+    monkeypatch,
+):
+    stop = asyncio.Event()
+    connection = Mock(invalidated=False)
+    elapsed = [0.0]
+    write_durations = iter([3, 7, 0])
+    waits = []
+
+    @asynccontextmanager
+    async def owner():
+        yield connection
+
+    def persist(*args):
+        elapsed[0] += next(write_durations)
+
+    async def wait_for(awaitable, timeout):
+        waits.append(timeout)
+        awaitable.close()
+        if len(waits) == 2:
+            stop.set()
+        raise TimeoutError
+
+    async def stream(*args):
+        await stop.wait()
+
+    monkeypatch.setattr(collector, "owner_connection", owner)
+    monkeypatch.setattr(collector, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(collector, "load_contracts", lambda: {"SOLUSDTM": 0.1})
+    monkeypatch.setattr(collector, "restore", Mock())
+    monkeypatch.setattr(collector, "save_cvd_checkpoint", persist)
+    monkeypatch.setattr(collector, "stream_executions", stream)
+    monkeypatch.setattr(collector.asyncio, "wait_for", wait_for)
+
+    await collector.run(stop)
+
+    # Three seconds writing leaves two seconds until the next checkpoint;
+    # a write taking seven seconds starts its next checkpoint immediately.
+    assert waits == [2, 0]
+
+
+@pytest.mark.asyncio
 async def test_database_ownership_does_not_block_worker_event_loop(monkeypatch):
     connecting = Event()
     release_connection = Event()

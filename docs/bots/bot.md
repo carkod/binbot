@@ -116,7 +116,7 @@ The selected symbol's spread/depth polling continues across terminal navigation
 while the terminal is open. Switching symbols resets that in-memory history;
 reloading also clears it. CVD uses the same centrally stored per-symbol buckets
 as the Dashboard aggregate: one-minute points over a rolling 15-minute window,
-refreshed every 30 seconds. The cronjobs worker collects CVD for the
+refreshed every five seconds. The cronjobs worker collects CVD for the
 registered futures universe regardless of which bot or browser is open. See
 [stored CVD coverage and history limits](../market-cvd.md).
 

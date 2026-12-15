@@ -95,7 +95,7 @@ describe("stored symbol CVD", () => {
       "SOLUSDTM",
       expect.objectContaining({
         skip: false,
-        pollingInterval: 30_000,
+        pollingInterval: 5_000,
         refetchOnMountOrArgChange: true,
       }),
     );
