@@ -1,0 +1,187 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+from typing import cast
+
+import pytest
+from kucoin_universal_sdk.generate.futures.order import (
+    GetTradeHistoryItems,
+    GetTradeHistoryResp,
+)
+from pybinbot import BotModel, DealType, Position, RecoveryParams, Status
+from pybinbot.models.deal import ConditionalCloseOrder
+
+from streaming.lifecycle import Lifecycle
+from streaming.base import BaseStreaming
+from tests.test_kucoin_futures_take_profit import _take_profit_deal, _take_profit_row
+
+
+def fill(order_id, trade_id, qty, price, *, side="sell", at=2000, fee="0.01"):
+    return GetTradeHistoryItems(
+        order_id=order_id,
+        trade_id=trade_id,
+        symbol="BEATUSDTM",
+        order_type="market",
+        side=side,
+        size=qty,
+        price=str(price),
+        fee=fee,
+        trade_time=at * 1_000_000,
+        created_at=at,
+    )
+
+
+@pytest.mark.parametrize("position,price", [(Position.long, 98), (Position.short, 102)])
+@pytest.mark.parametrize("cleanup_complete", [True, False])
+def test_manual_exchange_loss_cannot_authorize_recovery(
+    position, price, cleanup_complete
+):
+    deal = _take_profit_deal(position)
+    bot = deal.active_bot
+    bot.recovery_params = RecoveryParams()
+    bot.deal.opening_qty = 10
+    bot.deal.current_position_qty = 10
+    deal.controller = Mock()
+    deal.cleanup_native_protection_after_close = Mock(return_value=cleanup_complete)
+    deal.kucoin_futures_api.get_fills = Mock(
+        return_value=GetTradeHistoryResp(
+            items=[
+                fill(
+                    "manual",
+                    "manual-fill",
+                    10,
+                    price,
+                    side="sell" if position == Position.long else "buy",
+                )
+            ]
+        )
+    )
+
+    deal.backfill_position_from_fills()
+    lifecycle = Lifecycle(
+        deal,
+        cast(
+            BaseStreaming,
+            SimpleNamespace(interval=SimpleNamespace(get_ms=lambda: 900000)),
+        ),
+    )
+    lifecycle.exit(price)
+
+    assert bot.deal.recovery_cancelled
+    assert bot.orders[-1].deal_type == DealType.panic_close
+    assert bot.deal.closing_qty == 10
+    assert bot.deal.closing_price == price
+    assert bot.status == (Status.completed if cleanup_complete else Status.active)
+    deal.controller.complete_with_recovery.assert_not_called()
+
+
+def test_backfill_updates_each_order_once_and_replaying_it_preserves_quantity_price_and_fees():
+    deal = _take_profit_deal()
+    bot = deal.active_bot
+    bot.orders = [_take_profit_row(order_id="tp", qty=4, price=105, status="FILLED")]
+    deal.controller = Mock()
+    deal.cleanup_native_protection_after_close = Mock(return_value=True)
+    opening = fill("entry", "entry-fill", 10, 100, side="buy", at=1000, fee="0.02")
+    take_profit = fill("tp", "tp-fill", 4, 105, fee="0.01")
+    manual = fill("manual", "manual-fill", 6, 95, at=3000, fee="0.03")
+    api = deal.kucoin_futures_api
+    api.get_fills = Mock(
+        side_effect=[
+            GetTradeHistoryResp(items=[opening, take_profit], total_page=2),
+            GetTradeHistoryResp(items=[take_profit, manual], total_page=2),
+        ]
+        * 2
+    )
+
+    deal.backfill_position_from_fills()
+    deal.active_bot = BotModel.model_validate(bot.model_dump())
+    deal.backfill_position_from_fills()
+    saved = deal.active_bot
+
+    assert [order.order_id for order in saved.orders] == ["tp", "manual"]
+    assert saved.orders[0].qty == 4
+    assert saved.orders[1].qty == 6
+    assert saved.deal.closing_qty == 10
+    assert saved.deal.closing_price == 99
+    assert saved.deal.closing_timestamp == 3000
+    assert saved.deal.total_commissions == pytest.approx(0.06)
+    assert saved.status == Status.completed
+    assert [call.kwargs["current_page"] for call in api.get_fills.call_args_list] == [
+        1,
+        2,
+        1,
+        2,
+    ]
+
+
+@pytest.mark.parametrize("from_intent", [False, True])
+def test_backfilled_stop_requires_a_matching_owned_order_or_persisted_intent(
+    from_intent,
+):
+    deal = _take_profit_deal()
+    bot = deal.active_bot
+    bot.recovery_params = RecoveryParams()
+    if from_intent:
+        bot.deal.conditional_close_order = ConditionalCloseOrder(
+            order_id="native-stop",
+            client_oid="owned-client",
+            requested_qty=10,
+            stop_price=98,
+        )
+    else:
+        bot.orders = [
+            _take_profit_row(
+                order_id="native-stop", deal_type=DealType.stop_loss, requested_qty=10
+            )
+        ]
+    deal.controller = Mock()
+    deal.cleanup_native_protection_after_close = Mock(return_value=True)
+    deal.kucoin_futures_api.get_fills = Mock(
+        return_value=GetTradeHistoryResp(
+            items=[fill("native-stop", "stop-fill", 10, 98)]
+        )
+    )
+
+    deal.backfill_position_from_fills()
+
+    assert bot.orders[-1].deal_type == DealType.stop_loss
+    assert bot.orders[-1].status == "FILLED"
+    assert bot.status == Status.active
+    assert not bot.deal.recovery_cancelled
+
+
+def test_partial_stop_followed_by_manual_close_retires_the_stop_remainder_without_recovery():
+    deal = _take_profit_deal()
+    bot = deal.active_bot
+    bot.recovery_params = RecoveryParams()
+    bot.deal.conditional_close_order = ConditionalCloseOrder(
+        order_id="native-stop",
+        client_oid="owned-client",
+        requested_qty=10,
+        stop_price=98,
+    )
+    deal.controller = Mock()
+    deal.kucoin_futures_api.get_fills = Mock(
+        return_value=GetTradeHistoryResp(
+            items=[
+                fill("native-stop", "partial-stop-fill", 4, 98),
+                fill("manual", "manual-fill", 6, 97),
+            ]
+        )
+    )
+
+    def cleanup():
+        stop = bot.orders[0]
+        assert stop.order_id == "native-stop"
+        assert stop.status == "PARTIALLY_FILLED"
+        assert stop.qty == 4
+        stop.status = "CANCELED"
+        bot.deal.conditional_close_order = None
+        return True
+
+    deal.cleanup_native_protection_after_close = cleanup
+    deal.backfill_position_from_fills()
+
+    assert bot.status == Status.completed
+    assert bot.deal.closing_qty == 10
+    assert bot.deal.closing_price == 97.4
+    assert bot.deal.recovery_cancelled
