@@ -20,6 +20,10 @@ _sources: OrderedDict[tuple[str, str, int], tuple[float, MarketObservation]] = (
 )
 _loading: dict[tuple[str, str, int], Future[MarketObservation]] = {}
 _source_lock = Lock()
+# Each (symbol, minutes) keeps its completed window, and the next read only
+# fetches from the newest kept bar onwards.
+_candle_history: OrderedDict[tuple[str, int], list[list]] = OrderedDict()
+_candle_history_lock = Lock()
 
 
 def public_market_data(path: str, params: dict[str, Any]) -> Any:
@@ -34,8 +38,13 @@ def public_market_data(path: str, params: dict[str, Any]) -> Any:
 def completed_candles(symbol: str, minutes: int, count: int, now_ms: int) -> list:
     interval = minutes * 60_000
     end = now_ms // interval * interval
-    cursor = end - count * interval
-    rows: dict[int, list] = {}
+    start = end - count * interval
+    with _candle_history_lock:
+        kept = _candle_history.get((symbol, minutes), [])
+    rows = {int(row[0]): row for row in kept if start <= int(row[0])}
+    # Read the newest kept bar again: a bar read just after it closed can still
+    # be corrected by KuCoin. It is in the same page, so it costs no extra weight.
+    cursor = max(rows) if rows else start
     while cursor < end:
         page_end = min(end, cursor + PAGE_BARS * interval)
         data = public_market_data(
@@ -44,10 +53,16 @@ def completed_candles(symbol: str, minutes: int, count: int, now_ms: int) -> lis
         )
         for row in data:
             timestamp = int(row[0])
-            if end - count * interval <= timestamp and timestamp + interval <= now_ms:
+            if start <= timestamp and timestamp + interval <= now_ms:
                 rows[timestamp] = row
         cursor = page_end
-    return [rows[key] for key in sorted(rows)]
+    candles = [rows[key] for key in sorted(rows)]
+    with _candle_history_lock:
+        _candle_history[(symbol, minutes)] = candles
+        _candle_history.move_to_end((symbol, minutes))
+        while len(_candle_history) > MAX_CACHED_SOURCES:
+            _candle_history.popitem(last=False)
+    return candles
 
 
 def observe_market_source(symbol: str, source: str, now_ms: int) -> MarketObservation:
