@@ -60,9 +60,14 @@ const BotCard: FC<BotCardProps> = ({
         <Box w="100%">
           <Grid>
             <Grid.Col span={{ base: 12, md: 7 }}>
-              <Title order={2} size="h4" mt={0} c="dimmed">
-                {bot.pair}
+              <Title order={3} size="h5" mt={0} c="dimmed">
+                {bot.pair.replace(bot.fiat, "")}
               </Title>
+              <Text c="dimmed">
+                {bot.market_type === MarketType.FUTURES
+                  ? `${bot.quote_asset}M`
+                  : bot.quote_asset}
+              </Text>
               <Text c="dimmed">{bot.name}</Text>
             </Grid.Col>
             <Grid.Col span={{ base: 12, md: 5 }}>
@@ -89,18 +94,14 @@ const BotCard: FC<BotCardProps> = ({
               >
                 <span>{bot.status && bot.status.toUpperCase()}</span>
               </Badge>
+              <br />
+              <Badge color="secondary" variant="light">
+                {(bot.market_type || MarketType.SPOT).toUpperCase()}
+              </Badge>
             </Grid.Col>
           </Grid>
           <Divider my="sm" />
           <Stack gap="xs">
-            <Grid>
-              <Grid.Col span={{ base: 7, md: 6 }}>
-                <Text>Market</Text>
-              </Grid.Col>
-              <Grid.Col span={{ base: 5, md: 6 }}>
-                <Text>{bot.market_type || MarketType.SPOT}</Text>
-              </Grid.Col>
-            </Grid>
             <Grid>
               <Grid.Col span={{ base: 7, md: 6 }}>
                 <Text>Mode</Text>
@@ -215,6 +216,16 @@ const BotCard: FC<BotCardProps> = ({
               </Grid>
             )}
 
+            {bot.deal?.closing_price > 0 && (
+              <Grid>
+                <Grid.Col span={{ base: 7, md: 6 }}>
+                  <Text>Close @</Text>
+                </Grid.Col>
+                <Grid.Col span={{ base: 5, md: 6 }}>
+                  <Text>{roundDecimals(bot.deal.closing_price, 6)}</Text>
+                </Grid.Col>
+              </Grid>
+            )}
             {bot.deal?.closing_timestamp > 0 && (
               <Grid>
                 <Grid.Col span={{ base: 7, md: 6 }}>

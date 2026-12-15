@@ -6,17 +6,20 @@ import {
   SimpleGrid,
   VisuallyHidden,
 } from "@mantine/core";
-import type { ChangeEvent, FC } from "react";
-import { useContext, useEffect, useState } from "react";
+import type { FC } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { useImmer } from "use-immer";
 import {
   useDeactivateBotMutation,
   useDeleteBotMutation,
   useGetBotsQuery,
-  useGetOneBySymbolQuery,
 } from "../../features/bots/botsApiSlice";
 import { useGetSymbolsQuery } from "../../features/symbolsApiSlice";
 import { BotStatus } from "../../utils/enums";
+import {
+  computeBotNetCount,
+  computeTotalProfit,
+} from "../../features/bots/profits";
 import { weekAgo } from "../../utils/time";
 import BotCard from "../components/BotCard";
 import BotsActions, { BulkAction } from "../components/BotsActions";
@@ -76,32 +79,25 @@ export const BotsPage: FC<{}> = () => {
     },
   );
 
-  const {
-    refetch: refetchSymbol,
-    data: symbolData,
-    isFetching: isFetchingSymbol,
-  } = useGetOneBySymbolQuery(symbolState, {
-    skip: !symbolState,
-    refetchOnFocus: true,
-  });
+  // Pair search narrows the already-loaded list, so the date range stays intact
+  const data = useMemo(() => {
+    if (!symbolState || !botsData) {
+      return botsData;
+    }
 
-  // Unified data and refetch
-  const data = symbolState
-    ? {
-        bots: {
-          ids: symbolData?.bot ? [symbolData.bot.id] : [],
-          entities: symbolData?.bot
-            ? { [symbolData.bot.id]: symbolData.bot }
-            : {},
-        },
-        totalProfit: 0,
-        botNetCount: 0,
-      }
-    : botsData;
+    const matches = Object.values(botsData.bots.entities).filter(
+      (bot) => bot.pair.toUpperCase() === symbolState.toUpperCase(),
+    );
 
-  const refetch = symbolState ? refetchSymbol : refetchBots;
-
-  const isFetching = symbolState ? isFetchingSymbol : isFetchingBots;
+    return {
+      bots: {
+        ids: matches.map((bot) => bot.id),
+        entities: Object.fromEntries(matches.map((bot) => [bot.id, bot])),
+      },
+      totalProfit: computeTotalProfit(matches),
+      botNetCount: computeBotNetCount(matches),
+    };
+  }, [botsData, symbolState]);
 
   // Symbols search dependencies
   const { data: allSymbols, isFetching: isFetchingSymbols } =
@@ -170,7 +166,7 @@ export const BotsPage: FC<{}> = () => {
       setDateFilterError("Start date cannot be greater than end date");
     } else {
       setDateFilterError(null);
-      dispatch(() => refetch());
+      dispatch(() => refetchBots());
     }
   };
 
@@ -180,33 +176,16 @@ export const BotsPage: FC<{}> = () => {
       setDateFilterError("End date cannot be less than start date");
     } else {
       setDateFilterError(null);
-      dispatch(() => refetch());
+      dispatch(() => refetchBots());
     }
   };
 
-  /**
-   * refetch will work without params
-   * if we set all the states correctly before refetching (spinner, startDate, endDate, filterStatus)
-   *
-   */
-  const handleSearchBySymbol = (e: ChangeEvent<HTMLInputElement>) => {
-    const pair = e.target.value;
-
-    if (pair && pair.length > 0) {
-      setSymbolState(pair);
-      setSpinner(true);
-      setFilterStatus(BotStatus.ALL);
-      // beginning of time
-      setStartDate(new Date("1970-01-01").getTime());
-      // tomorrow
-      setEndDate(new Date(Date.now() + 24 * 60 * 60 * 1000).getTime());
-      dispatch(() => refetch());
-      setSpinner(false);
-    }
+  const handleSearchBySymbol = (pair: string) => {
+    setSymbolState(pair.trim());
   };
 
   useEffect(() => {
-    if (isFetching || isDeactivating || isDeleting) {
+    if (isFetchingBots || isDeactivating || isDeleting) {
       setSpinner(true);
     }
     if (data?.bots || isDeleted || isDeactivated) {
@@ -222,7 +201,7 @@ export const BotsPage: FC<{}> = () => {
   }, [
     data?.bots?.ids,
     dispatch,
-    isFetching,
+    isFetchingBots,
     startDate,
     filterStatus,
     endDate,
@@ -269,7 +248,9 @@ export const BotsPage: FC<{}> = () => {
             <SymbolSearch
               name="pair"
               placeholder="Search by pair"
-              onBlur={handleSearchBySymbol}
+              onChange={handleSearchBySymbol}
+              onBlur={(e) => handleSearchBySymbol(e.target.value)}
+              onClear={() => setSymbolState("")}
             />
           </Box>
         </Flex>

@@ -1,4 +1,4 @@
-import { Autocomplete } from "@mantine/core";
+import { Autocomplete, CloseButton } from "@mantine/core";
 import type { ChangeEvent } from "react";
 import { useEffect, useState } from "react";
 import { useSymbolData } from "../hooks";
@@ -16,6 +16,7 @@ type SymbolSearchProps = {
   onChange?: (symbol: string) => void;
   onInputChange?: (symbol: string) => void;
   onBlur?: (e: ChangeEvent<HTMLInputElement>) => void;
+  onClear?: () => void;
   errors?: object;
 };
 
@@ -33,6 +34,7 @@ const SymbolSearch = ({
   size,
   onChange,
   onInputChange,
+  onClear,
 }: SymbolSearchProps) => {
   const [text, setText] = useState(value ?? defaultValue);
 
@@ -66,6 +68,19 @@ const SymbolSearch = ({
         onChange?.(next);
       }}
       onBlur={onBlur}
+      rightSection={
+        onClear && text ? (
+          <CloseButton
+            size="sm"
+            aria-label="Clear pair"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setText("");
+              onClear();
+            }}
+          />
+        ) : undefined
+      }
       comboboxProps={{ withinPortal: true }}
     />
   );

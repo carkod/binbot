@@ -732,57 +732,44 @@ def test_post_grid_ladder_rejects_second_active_ladder_for_same_symbol(
         assert any("Rejected grid ladder create" in log for log in ladder.logs)
 
 
-def test_post_grid_ladder_rejects_active_bot_for_same_symbol_and_logs(
-    client, monkeypatch, create_test_tables
+@pytest.mark.parametrize(
+    "bot_id,pair,name,status",
+    [
+        (
+            UUID("22222222-2222-2222-2222-222222222222"),
+            "QNTUSDTM",
+            "active_futures_bot",
+            Status.active,
+        ),
+        (
+            UUID("33333333-3333-3333-3333-333333333333"),
+            "PNDUSDTM",
+            "pending_reversal_bot",
+            Status.pending,
+        ),
+    ],
+    ids=["active", "pending"],
+)
+def test_post_grid_ladder_rejects_live_bot_for_same_symbol_and_logs(
+    client, monkeypatch, create_test_tables, bot_id, pair, name, status
 ):
     _patch_balance(monkeypatch, 10_000)
     _patch_contract_meta(monkeypatch)
-    bot_id = UUID("22222222-2222-2222-2222-222222222222")
 
     with Session(create_test_tables) as session:
         bot = BotTable(
             id=bot_id,
-            pair="QNTUSDTM",
+            pair=pair,
             fiat="USDC",
             market_type=MarketType.FUTURES,
-            name="active_futures_bot",
-            status=Status.active,
+            name=name,
+            status=status,
             deal=DealTable(),
         )
         session.add(bot)
         session.commit()
 
-    response = client.post("/grid-ladders", json=_payload("QNTUSDTM"))
-
-    assert response.status_code == 400
-    assert "active or pending bot" in response.json()["detail"]
-    with Session(create_test_tables) as session:
-        bot = session.get(BotTable, bot_id)
-        assert bot is not None
-        assert any("Rejected grid ladder create" in log for log in bot.logs)
-
-
-def test_post_grid_ladder_rejects_pending_bot_for_same_symbol_and_logs(
-    client, monkeypatch, create_test_tables
-):
-    _patch_balance(monkeypatch, 10_000)
-    _patch_contract_meta(monkeypatch)
-    bot_id = UUID("33333333-3333-3333-3333-333333333333")
-
-    with Session(create_test_tables) as session:
-        bot = BotTable(
-            id=bot_id,
-            pair="PNDUSDTM",
-            fiat="USDC",
-            market_type=MarketType.FUTURES,
-            name="pending_reversal_bot",
-            status=Status.pending,
-            deal=DealTable(),
-        )
-        session.add(bot)
-        session.commit()
-
-    response = client.post("/grid-ladders", json=_payload("PNDUSDTM"))
+    response = client.post("/grid-ladders", json=_payload(pair))
 
     assert response.status_code == 400
     assert "active or pending bot" in response.json()["detail"]
