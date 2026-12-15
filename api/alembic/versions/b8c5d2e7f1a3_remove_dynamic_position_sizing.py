@@ -30,8 +30,35 @@ def _columns(bind: sa.engine.Connection, table: str) -> set[str]:
     return {column["name"] for column in inspector.get_columns(table)}
 
 
+def _bots_with_unsettled_sizing_order(bind: sa.engine.Connection) -> list[str]:
+    """Live bots whose deal still stores a real sizing intent.
+
+    The intent holds the client ID of an increase that streaming has not yet
+    reconciled. Both SQL NULL and JSON null mean there is no intent.
+    """
+    if "position_size_order" not in _columns(bind, "deal"):
+        return []
+    if "deal_id" not in _columns(bind, "bot"):
+        return []
+    rows = bind.execute(
+        sa.text(
+            "SELECT bot.id FROM bot JOIN deal ON deal.id = bot.deal_id "
+            "WHERE CAST(bot.status AS TEXT) NOT IN ('completed', 'closed') "
+            "AND deal.position_size_order IS NOT NULL "
+            "AND CAST(deal.position_size_order AS TEXT) != 'null'"
+        )
+    )
+    return [str(row[0]) for row in rows]
+
+
 def upgrade() -> None:
     bind = op.get_bind()
+    unsettled = _bots_with_unsettled_sizing_order(bind)
+    if unsettled:
+        raise RuntimeError(
+            "Settle or cancel the pending sizing order on the previous release, "
+            f"or close these bots, before migrating: {', '.join(unsettled)}"
+        )
     for table, name, _, _ in COLUMNS:
         if name in _columns(bind, table):
             op.drop_column(table, name)

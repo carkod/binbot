@@ -58,3 +58,50 @@ def test_migration_drops_sizing_columns_and_replays(monkeypatch, state):
             "base_order_size",
         }
         assert connection.execute(text("SELECT name FROM bot")).scalar() == "kept"
+
+
+@pytest.mark.parametrize(
+    ("status", "order", "blocked"),
+    [
+        ("active", '\'{"client_oid": "x", "submission_phase": "submitting"}\'', True),
+        ("pending", '\'{"client_oid": "x"}\'', True),
+        ("active", "'null'", False),
+        ("active", "NULL", False),
+        ("completed", '\'{"client_oid": "x"}\'', False),
+        ("closed", '\'{"client_oid": "x"}\'', False),
+    ],
+)
+def test_migration_blocks_only_on_a_live_bots_real_sizing_order(
+    monkeypatch, status, order, blocked
+):
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE bot (id TEXT PRIMARY KEY, status TEXT, deal_id TEXT, "
+                "dynamic_position_sizing BOOLEAN)"
+            )
+        )
+        connection.execute(
+            text("CREATE TABLE deal (id TEXT PRIMARY KEY, position_size_order JSON)")
+        )
+        connection.execute(text("CREATE TABLE paper_trading (id INTEGER PRIMARY KEY)"))
+        connection.execute(text(f"INSERT INTO deal VALUES ('d1', {order})"))
+        connection.execute(
+            text(f"INSERT INTO bot VALUES ('bot-1', '{status}', 'd1', 0)")
+        )
+        monkeypatch.setattr(
+            migration, "op", Operations(MigrationContext.configure(connection))
+        )
+
+        if blocked:
+            with pytest.raises(RuntimeError, match="bot-1"):
+                migration.upgrade()
+            assert "position_size_order" in {
+                c["name"] for c in inspect(connection).get_columns("deal")
+            }
+        else:
+            migration.upgrade()
+            assert "position_size_order" not in {
+                c["name"] for c in inspect(connection).get_columns("deal")
+            }
