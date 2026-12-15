@@ -495,29 +495,18 @@ class KucoinPositionDeal(OrderExecution):
             trailing_profit_price = entry_price * (
                 1 + direction * (self.active_bot.trailing_profit / 100)
             )
-            if (
-                not self.active_bot.dynamic_position_sizing
-                or self.active_bot.deal.trailing_profit_price == 0
-            ):
-                self.active_bot.deal.trailing_profit_price = floor_price_to_tick(
-                    trailing_profit_price, self.tick_size
-                )
+            self.active_bot.deal.trailing_profit_price = floor_price_to_tick(
+                trailing_profit_price, self.tick_size
+            )
             # NOTE: trailing_stop_loss_price is intentionally preserved here.
-            # Resetting an armed trail every tick would (a) defeat dynamic
-            # trailing and (b) bypass the trailing-armed guard in
-            # reconcile_exchange_sl(). The "Update Deal" flow that needs to
-            # disarm the trail does so explicitly in open_deal().
+            # Resetting an armed trail every tick would bypass the
+            # trailing-armed guard in reconcile_exchange_sl(). The "Update Deal"
+            # flow that needs to disarm the trail does so explicitly in
+            # open_deal().
 
         return self.active_bot
 
     def open_deal(self) -> BotModel:
-        if (
-            self.active_bot.dynamic_position_sizing
-            and self.active_bot.recovery_params is not None
-        ):
-            raise BinbotErrors(
-                "Dynamic position sizing and recovery are mutually exclusive"
-            )
         base_order = next(
             (
                 bo_deal

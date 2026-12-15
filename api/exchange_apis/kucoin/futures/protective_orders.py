@@ -150,7 +150,6 @@ class ProtectiveOrders(KucoinBaseBalance):
             params is not None
             and params.reversal_path == "source"
             and self.active_bot.name != "agent"
-            and not self.active_bot.dynamic_position_sizing
         )
 
     def awaiting_close_confirmation(self) -> bool:

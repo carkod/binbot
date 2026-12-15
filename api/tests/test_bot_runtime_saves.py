@@ -24,7 +24,6 @@ from api.exchange_apis.kucoin.futures.utils import stop_loss_base_price
 from api.tools.price_grid import protective_stop_price
 from streaming.futures_position import FuturesPosition
 from api.databases.tables.order_table import ExchangeOrderTable
-from api.exchange_apis.kucoin.futures.position_sizing import DynamicPositionSizing
 from streaming.base import BaseStreaming
 from streaming.context_evaluator import LifecycleEvaluation
 from streaming.lifecycle import Lifecycle
@@ -154,36 +153,6 @@ def test_strategy_save_writes_only_the_configuration_it_changes(
     assert refreshed["trailing_profit"] == 4.0
     assert refreshed["trailing_deviation"] == 1.25
     assert refreshed["fiat_order_size"] == 24.0
-
-
-def test_sizing_fallback_saves_its_configuration_without_restoring_old_exit_params(
-    client: TestClient, runtime_bot
-):
-    controller = BotTableCrud(runtime_only=True)
-    bot = BotModel.dump_from_table(controller.get_one(bot_id=str(runtime_bot.id)))
-    bot.dynamic_position_sizing = True
-    bot.take_profit = 5.0
-    payload = BotBase.model_validate(bot.model_dump()).model_dump(mode="json")
-    assert (
-        client.put(
-            f"/bot/{bot.id}",
-            json={**payload, "trailing_deviation": 1.65, "take_profit": 5.0},
-        ).json()["error"]
-        == 0
-    )
-    execution = SimpleNamespace(
-        active_bot=bot,
-        controller=controller,
-        recompute_derived_prices=Mock(),
-        reconcile_exchange_sl=Mock(),
-    )
-
-    DynamicPositionSizing(cast(Any, execution)).fallback("insufficient funds")
-
-    refreshed = client.get(f"/bot/{bot.id}").json()["data"]
-    assert refreshed["dynamic_position_sizing"] is False
-    assert refreshed["trailing"] is True
-    assert refreshed["trailing_deviation"] == 1.65
 
 
 def test_updated_at_moves_only_when_a_save_changes_the_bot(runtime_bot, monkeypatch):

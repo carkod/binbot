@@ -7,7 +7,6 @@ from unittest.mock import Mock
 import pytest
 from pandas import DataFrame
 from pybinbot import (
-    BinanceKlineIntervals,
     BotModel,
     DealModel,
     ExchangeId,
@@ -16,10 +15,8 @@ from pybinbot import (
     MarketType,
     Position,
 )
-from pybinbot.models.deal import PositionSizeOrder
 from pybinbot.strategy.swing_protection import SwingProtection
 
-from streaming.base import BaseStreaming
 from streaming.context_evaluator import LifecycleContextEvaluator, LifecycleEvaluation
 from streaming.lifecycle import Lifecycle
 from streaming.strategies.base import LifecycleContext, LifecycleExitKind
@@ -369,62 +366,3 @@ def test_top_gainer_short_does_not_invent_crossings_from_invalid_history(case):
         TopGainerShortLifecycleStrategy().signal(replace(context, df=frame)).exit_intent
         is None
     )
-
-
-pytest.mark.parametrize("dynamic_sizing", [False, True])
-
-
-@pytest.mark.parametrize("dynamic_sizing", [False, True])
-def test_chop_market_exit_precedes_pending_sizing_and_trailing_increases(
-    monkeypatch, dynamic_sizing
-):
-    from unittest.mock import Mock
-    from pybinbot import Status
-
-    context = _crossing_context(3)
-    bot = context.bot
-    bot.status = Status.active
-    bot.dynamic_position_sizing = dynamic_sizing
-    bot.take_profit = 4.5
-    bot.deal.stop_loss_price = 105
-    bot.deal.trailing_profit_price = 100
-    bot.deal.position_size_order = PositionSizeOrder(
-        client_oid="pending-before-chop-exit",
-        reducing=False,
-        quantity_before=30,
-        entry_price_before=100,
-        requested_qty=7,
-        signal_price=95,
-    )
-    close = Mock(return_value=bot)
-    native = Mock()
-    api = Mock()
-    execution = types.SimpleNamespace(
-        active_bot=bot,
-        awaiting_close_confirmation=lambda: False,
-        price_precision=2,
-        _direction_multiplier=lambda: -1,
-        controller=types.SimpleNamespace(save=Mock(), update_logs=Mock()),
-        kucoin_futures_api=api,
-        close_all=close,
-        place_trailing_stop_loss=native,
-    )
-    lifecycle = Lifecycle(
-        cast(Any, execution),
-        cast(
-            BaseStreaming,
-            types.SimpleNamespace(interval=BinanceKlineIntervals.fifteen_minutes),
-        ),
-    )
-    lifecycle.klines = []
-    lifecycle.df = context.df
-    monkeypatch.setattr(
-        lifecycle,
-        "_evaluate_strategy",
-        lambda **kwargs: LifecycleContextEvaluator().evaluate(context),
-    )
-    assert lifecycle.exit(100) is bot
-    close.assert_called_once_with(algorithmic_close=True, market_only=True)
-    api.futures_order_api.get_order_by_client_oid.assert_not_called()
-    api.futures_order_api.add_order.assert_not_called()
-    native.assert_not_called()

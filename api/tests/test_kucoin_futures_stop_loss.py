@@ -128,7 +128,6 @@ def test_trailing_mode_ignores_a_retained_fixed_take_profit(position) -> None:
     deal.klines = []
     deal.btc_klines = []
     bot = deal.execution.active_bot
-    bot.dynamic_position_sizing = False
     bot.trailing = True
     bot.trailing_profit = 3.0
     bot.trailing_deviation = 1.0
@@ -1377,16 +1376,6 @@ def test_trailing_stop_resizes_after_scale_in_even_during_replace_cooldown(posit
     assert deal.active_bot.deal.trailing_stop_loss_price == exchange_price
 
 
-def test_dynamic_sizing_keeps_native_full_position_stop_loss():
-    deal = _make_deal()
-    deal.active_bot.dynamic_position_sizing = True
-    placed = []
-    deal.cancel_current_sl = lambda **kwargs: None
-    deal.place_stop_loss = lambda **kwargs: placed.append(True)
-    deal.reconcile_exchange_sl()
-    assert placed == [True]
-
-
 @pytest.mark.parametrize("fill_price", [0, 104])
 def test_immediately_filled_trailing_stop_waits_for_execution_reconciliation(
     fill_price,
@@ -1395,7 +1384,6 @@ def test_immediately_filled_trailing_stop_waits_for_execution_reconciliation(
 
     deal = _make_deal(trailing_stop_loss_price=104)
     deal.active_bot.status = Status.active
-    deal.active_bot.dynamic_position_sizing = True
     deal.active_bot.deal.opening_qty = 100
     filled = OrderBase(
         order_id="immediate-trailing-fill",
@@ -1421,103 +1409,3 @@ def test_immediately_filled_trailing_stop_waits_for_execution_reconciliation(
     assert deal.active_bot.deal.closing_price == 0
     assert deal.active_bot.orders[-1].price == fill_price
     assert deal.awaiting_close_confirmation()
-
-
-@pytest.mark.parametrize("position", [Position.long, Position.short])
-@pytest.mark.parametrize(
-    "protection",
-    ["emergency", "emergency_unknown_quantity", "trailing", "missing_trailing"],
-)
-def test_active_partial_increase_protects_confirmed_size_despite_stale_position(
-    position, protection
-):
-    from unittest.mock import Mock
-    from pybinbot.models.deal import PositionSizeOrder
-    from api.exchange_apis.kucoin.futures.position_sizing import DynamicPositionSizing
-
-    short = position == Position.short
-    trailing = protection in {"trailing", "missing_trailing"}
-    stop_price = (96 if short else 104) if trailing else (105 if short else 95)
-    deal = _make_deal(
-        position=position,
-        stop_loss_price=stop_price if not trailing else (105 if short else 95),
-        trailing_stop_loss_price=stop_price if trailing else 0,
-    )
-    bot = deal.active_bot
-    bot.status = Status.active
-    bot.dynamic_position_sizing = True
-    bot.deal.opening_qty = 100
-    bot.deal.current_position_qty = 100
-    bot.deal.position_size_order = PositionSizeOrder(
-        client_oid="active-partial-scale-in",
-        reducing=False,
-        quantity_before=100,
-        entry_price_before=100,
-        requested_qty=25,
-        signal_price=90 if short else 110,
-    )
-    now_ms = int(time() * 1000)
-    bot.orders = [
-        OrderModel(
-            order_id="original-stop",
-            pair=bot.pair,
-            order_type="market",
-            order_side="buy" if short else "sell",
-            qty=100,
-            price=stop_price,
-            timestamp=now_ms,
-            status=OrderStatus.NEW,
-            time_in_force="GTC",
-            deal_type=DealType.trailing_profit if trailing else DealType.stop_loss,
-        )
-    ]
-    stops = (
-        []
-        if protection == "missing_trailing"
-        else [
-            _stop_order(
-                id="original-stop",
-                stop_price=str(stop_price),
-                size=None if protection == "emergency_unknown_quantity" else 100,
-            )
-        ]
-    )
-    fill = types.SimpleNamespace(
-        is_active=True, filled_size=5, avg_deal_price=90 if short else 110
-    )
-    stale_position = Mock(return_value=_position(-100 if short else 100))
-    placed = []
-
-    def place(**kwargs):
-        placed.append(kwargs)
-        return OrderBase(
-            order_id="resized-stop",
-            pair=bot.pair,
-            order_type="market",
-            order_side=kwargs["side"].value,
-            qty=kwargs["size"],
-            price=kwargs["stop_price"],
-            timestamp=now_ms,
-            status=OrderStatus.NEW,
-            time_in_force="GTC",
-            deal_type=DealType.trailing_profit if trailing else DealType.stop_loss,
-        )
-
-    deal.kucoin_futures_api = types.SimpleNamespace(
-        futures_order_api=types.SimpleNamespace(
-            get_order_by_client_oid=lambda request: fill
-        ),
-        get_futures_position=stale_position,
-        get_all_stop_loss_orders=lambda symbol: stops,
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        place_futures_order=place,
-        retrieve_order=_done_order,
-    )
-    DynamicPositionSizing(deal).reconcile()
-    assert bot.deal.current_position_qty == 105
-    assert bot.deal.position_size_order is not None
-    assert len(placed) == 1
-    assert placed[0]["size"] == 105
-    assert placed[0]["reduce_only"] is True
-    assert placed[0]["stop_price"] == stop_price
-    stale_position.assert_not_called()

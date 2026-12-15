@@ -203,11 +203,11 @@ describe("BotsPage", () => {
   });
 
   describe("pair search", () => {
-    const botA = { ...singleBot, id: "a", pair: "EDENUSDC" };
+    const botA = { ...singleBot, id: "a", pair: "EDENUSDCM" };
 
-    const botB = { ...singleBot, id: "b", pair: "EDENUSDC" };
+    const botB = { ...singleBot, id: "b", pair: "EDENUSDCM" };
 
-    const botC = { ...singleBot, id: "c", pair: "BTCUSDC" };
+    const botC = { ...singleBot, id: "c", pair: "BTCUSDCM" };
 
     const mockBots = () => {
       const defaultGetBots = vi.mocked(useGetBotsQuery).getMockImplementation();
@@ -247,7 +247,7 @@ describe("BotsPage", () => {
 
       await user.type(
         testingScreen.getByPlaceholderText(/Search by pair/i),
-        "EDENUSDC",
+        "EDENUSDCM",
       );
       await user.tab();
 
@@ -270,7 +270,7 @@ describe("BotsPage", () => {
 
       await user.type(
         testingScreen.getByPlaceholderText(/Search by pair/i),
-        "EDENUSDC",
+        "EDENUSDCM",
       );
       await user.tab();
       await user.click(

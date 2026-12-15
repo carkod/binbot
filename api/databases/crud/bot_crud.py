@@ -423,7 +423,7 @@ class BotTableCrud:
 
         `save` copies the whole bot, including its deal and orders, from a copy
         loaded earlier; a deal change committed in between (streaming recording
-        a sizing order's client id) would be overwritten. This reads the bot and
+        an entry order's client id) would be overwritten. This reads the bot and
         writes the submitted columns in one transaction and never touches the
         deal or orders, so a concurrent deal write survives. The rules that
         span fields are checked on the merged bot, from this same read.
@@ -441,14 +441,6 @@ class BotTableCrud:
             ).first()
             if bot_row is None or bot_row.status == Status.closed:
                 raise BinbotErrors("Bot not found")
-            if (
-                "recovery_params" in sent
-                and update.recovery_params is not None
-                and bot_row.deal.position_size_order is not None
-            ):
-                raise BotEditRejected(
-                    "Recovery cannot be enabled while a position sizing order is unsettled"
-                )
             entry_fields = {"entry_mode", "entry_price", "entry_expires_at"}
             if bot_row.deal.entry_client_oid is not None or bot_row.orders:
                 if any(

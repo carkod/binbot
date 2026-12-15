@@ -62,7 +62,6 @@ export interface Bot {
   name: string;
   status: BotStatus;
   stop_loss: number;
-  dynamic_position_sizing: boolean;
   recovery_mode_id?: string | null;
   recovery_params?: RecoveryParams | null;
   take_profit: number;
@@ -124,7 +123,6 @@ export const singleBot: Bot = {
   },
   orders: [],
   stop_loss: 3,
-  dynamic_position_sizing: false,
   recovery_mode_id: null,
   recovery_params: null,
   position: BotPosition.LONG,

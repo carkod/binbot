@@ -96,7 +96,6 @@ and persistence model rather than the standard bot lifecycle.
 | `streaming/strategies/base.py` | Supplies lifecycle types, shared policy defaults, and the no-op fallback. |
 | `streaming/strategies/<path>.py` | Expresses only the lifecycle differences required by one entry strategy. |
 | `api/exchange_apis/kucoin/futures/futures_deal.py` | Performs exchange operations and persists the resulting bot state. |
-| `api/exchange_apis/kucoin/futures/position_sizing.py` | Increases futures quantity at trailing-profit triggers, reconciles fills, and disables increases when unaffordable without bypassing protective exits. |
 
 ### Top-gainer short chop exit
 
@@ -107,8 +106,7 @@ gaps, without counting a candle twice. It uses the shared
 `pybinbot.shared.price_crossings.price_crossings_six_hours` calculation also used
 by binquant. At **three or more crossings**, it closes the full live position
 with a reduce-only **market order**, bypassing the normal IOC limit leg. This
-exit runs before pending sizing recovery, new increases, and strategy parameter
-changes. An already breached trailing stop still takes precedence.
+exit runs before strategy parameter changes. An already breached trailing stop still takes precedence.
 
 This is a rolling history condition, not a six-hour minimum bot age. Exact
 touches do not count; incomplete, stale, or invalid candle history does
@@ -116,34 +114,11 @@ not produce a chop exit. Normal protective stops continue to apply. The
 binquant entry gate also rejects at three crossings; its per-crossing score penalty is unchanged.
 Release the updated shared `pybinbot` module before deploying these consumers.
 
-## Dynamic position sizing
+## Take profit and native protection
 
-`BotBase.dynamic_position_sizing` defaults to `false`. For a KuCoin futures bot
-with trailing enabled, it adds `deal.position_size_pct` percent of current
-contracts only when `Lifecycle.exit()` reaches `deal.trailing_profit_price`.
-The default increase is 25 percent, rounded down to exchange lots. Both long
-and short positions use their existing trailing-profit direction.
-
-Sizing does not own exits. Normal strategy evaluation, native stop-loss
-protection, and full-position stops continue to run. A breach of
-`deal.trailing_stop_loss_price`, including exact equality, closes the entire
-exchange position before any sizing lookup or increase. There are no new
-partial stop-loss reductions. Pending increases are disabled and open exchange
-orders cancelled before a full close reads the live position quantity.
-
-At a trailing-profit trigger, the lifecycle persists the next trigger and arms
-or tightens its trailing stop. A confirmed increase updates weighted entry and
-quantity without resetting those prices. The exchange trailing stop is resized
-to cover the new full quantity even during replacement cooldowns, preserving
-any tighter stop price. Restarting at the same price cannot repeat the increase.
-
-The sizing class checks wallet affordability with `required_margin_for_contracts`
-and the bot's persisted leverage. An unaffordable increase or a quantity below
-one exchange lot disables sizing while preserving trailing protection. A fixed
-take profit applies only when trailing is off: the terminal keeps the fixed
-percentage when trailing is switched on, so no take profit order is placed then
-and the position keeps trailing. `take_profit` does not define a separate sizing
-trigger.
+A fixed take profit applies only when trailing is off: the terminal keeps the
+fixed percentage when trailing is switched on, so no take profit order is placed
+then and the position keeps trailing.
 
 The fixed take profit is a KuCoin-native reduce-only conditional limit order,
 like the stop loss. It triggers on the trade price at `deal.take_profit_price`
@@ -196,20 +171,6 @@ cancels the other protective order. Nothing else closes a position at the take
 profit: the streaming lifecycle does not watch the price, and it does not close
 at market if a candle settles beyond the target. See "Take profit" in
 [bots/bot.md](bots/bot.md).
-
-`deal.position_size_order` persists an intent before submission. Recovery looks
-up the original client ID, retains active orders until their terminal fills,
-and retries missing increases with that same ID only after three missing-order
-responses over 60 seconds. Pending lookups do not suppress normal exits. Sizing
-only increases a position: every intent is a market order with `reduce_only`
-false. The `reducing` field on `PositionSizeOrder` is a leftover that the code
-ignores, so it must stay `false`. The legacy `position_size_reference_price` no
-longer controls sizing thresholds.
-
-The existing shared models and Alembic revision `a7b4e9c261f0` provide these
-fields. No additional migration is needed. See
-[dynamic position sizing](./bots/dynamic-position-sizing.md) for worked examples,
-recovery details, and validation commands.
 
 ## Strategy input and output
 
