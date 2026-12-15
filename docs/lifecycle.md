@@ -174,8 +174,11 @@ the entry/exit history, so repeating the backfill does not add them again.
 Only a matching owned stop row or persisted conditional-stop identity establishes
 a stop-loss exit. Unmatched exchange closes are recorded as manual/panic exits
 and cancel recovery; a losing price alone never authorizes an opposite trade.
-Already-completed bots from before this completion rule require the
-[one-off protection cutover](deployment.md#completed-bot-protection-cutover).
+If only a stop's client ID was persisted, backfill first resolves its exchange
+order ID and verifies the client ID and contract. An ambiguous lookup defers
+classification for a later tick. Bots named `agent` never initiate automatic
+recovery, even if recovery parameters are attached; binquant's agent owns that
+decision.
 
 A TP edit made before its acknowledgement resolves is logged as deferred and
 reported as unapplied by activation. Activate again after `order_updates`

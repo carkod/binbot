@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 from apscheduler.schedulers.blocking import BlockingScheduler
 
-from cronjobs import cvd, main
+from cronjobs import main
 from cronjobs.cvd import collector, storage
 
 
@@ -141,7 +141,7 @@ async def test_embedded_collector_uses_worker_shutdown_and_flushes_final_checkpo
     monkeypatch.setattr(collector, "restore", Mock())
     monkeypatch.setattr(collector, "save_cvd_checkpoint", persist)
 
-    await asyncio.wait_for(cvd.run(stop), 2)
+    await asyncio.wait_for(collector.run(stop), 2)
 
     assert len(persisted) == 2  # Regular flush, then graceful final checkpoint.
     assert persisted[0][0]["symbol"] == "SOLUSDTM"

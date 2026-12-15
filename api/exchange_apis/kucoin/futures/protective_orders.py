@@ -149,6 +149,7 @@ class ProtectiveOrders(KucoinBaseBalance):
         return (
             params is not None
             and params.reversal_path == "source"
+            and self.active_bot.name != "agent"
             and not self.active_bot.dynamic_position_sizing
         )
 
@@ -240,6 +241,29 @@ class ProtectiveOrders(KucoinBaseBalance):
         if closing_fills:
             bot = self.active_bot
             intent = bot.deal.conditional_close_order
+            if intent is not None and intent.order_id is None:
+                # Submission can succeed even when its acknowledgement is lost.
+                # Resolve ownership before an unmatched fill disables recovery.
+                try:
+                    details = self.kucoin_futures_api.retrieve_order_by_client_oid(
+                        intent.client_oid
+                    )
+                    if (
+                        not details.id
+                        or details.client_oid != intent.client_oid
+                        or details.symbol != self.kucoin_symbol
+                    ):
+                        raise BinbotErrors(
+                            "Exchange lookup did not confirm the conditional close identity"
+                        )
+                except Exception as exc:
+                    bot.add_log(
+                        f"Deferring close backfill until conditional close "
+                        f"{intent.client_oid} is resolved: {exc}"
+                    )
+                    return bot
+                intent.order_id = str(details.id)
+                self.controller.save(bot)
             for order_id, executions in closing_fills.items():
                 quantity = sum(float(fill.size or 0) for fill in executions)
                 price = (

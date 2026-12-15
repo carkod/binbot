@@ -4,6 +4,7 @@ from typing import cast
 
 import pytest
 from kucoin_universal_sdk.generate.futures.order import (
+    GetOrderByOrderIdResp,
     GetTradeHistoryItems,
     GetTradeHistoryResp,
 )
@@ -12,7 +13,11 @@ from pybinbot.models.deal import ConditionalCloseOrder
 
 from streaming.lifecycle import Lifecycle
 from streaming.base import BaseStreaming
-from tests.test_kucoin_futures_take_profit import _take_profit_deal, _take_profit_row
+from tests.test_kucoin_futures_take_profit import (
+    _not_found,
+    _take_profit_deal,
+    _take_profit_row,
+)
 
 
 def fill(order_id, trade_id, qty, price, *, side="sell", at=2000, fee="0.01"):
@@ -185,3 +190,78 @@ def test_partial_stop_followed_by_manual_close_retires_the_stop_remainder_withou
     assert bot.deal.closing_qty == 10
     assert bot.deal.closing_price == 97.4
     assert bot.deal.recovery_cancelled
+
+
+@pytest.mark.parametrize("name", ["terminal", "agent"])
+@pytest.mark.parametrize(
+    "unresolved",
+    [
+        "not-found",
+        "wrong-client",
+        "wrong-contract",
+        "missing-id",
+        "missing-client",
+        "missing-contract",
+    ],
+)
+def test_backfill_retries_ambiguous_client_only_stop_before_classifying_its_fill(
+    name, unresolved
+):
+    deal = _take_profit_deal()
+    bot = deal.active_bot
+    bot.name = name
+    bot.recovery_params = RecoveryParams()
+    bot.deal.current_position_qty = 10
+    bot.deal.conditional_close_order = ConditionalCloseOrder(
+        client_oid="owned-client", requested_qty=10, stop_price=98
+    )
+    deal.controller = Mock()
+    deal.cleanup_native_protection_after_close = Mock(return_value=True)
+    api = deal.kucoin_futures_api
+    api.get_fills = Mock(
+        return_value=GetTradeHistoryResp(
+            items=[fill("native-stop", "stop-fill", 10, 98)]
+        )
+    )
+    confirmed = GetOrderByOrderIdResp(
+        id="native-stop", client_oid="owned-client", symbol="BEATUSDTM"
+    )
+    ambiguous = confirmed.model_copy()
+    if unresolved == "wrong-client":
+        ambiguous.client_oid = "different-client"
+    elif unresolved == "wrong-contract":
+        ambiguous.symbol = "OTHERUSDTM"
+    elif unresolved == "missing-id":
+        ambiguous.id = None
+    elif unresolved == "missing-client":
+        ambiguous.client_oid = None
+    elif unresolved == "missing-contract":
+        ambiguous.symbol = None
+    api.retrieve_order_by_client_oid = Mock(
+        side_effect=[
+            _not_found() if unresolved == "not-found" else ambiguous,
+            confirmed,
+        ]
+    )
+
+    deal.backfill_position_from_fills()
+
+    assert bot.status == Status.active
+    assert bot.orders == []
+    assert not bot.deal.recovery_cancelled
+    assert bot.deal.conditional_close_order.order_id is None
+    assert bot.deal.closing_qty == 0
+    assert bot.deal.current_position_qty == 10
+    deal.cleanup_native_protection_after_close.assert_not_called()
+
+    deal.backfill_position_from_fills()
+
+    assert api.retrieve_order_by_client_oid.call_count == 2
+    assert bot.orders[0].order_id == "native-stop"
+    assert bot.orders[0].deal_type == DealType.stop_loss
+    assert bot.orders[0].status == "FILLED"
+    assert bot.deal.conditional_close_order.order_id == "native-stop"
+    assert not bot.deal.recovery_cancelled
+    assert bot.deal.closing_qty == 10
+    assert bot.deal.closing_price == 98
+    assert bot.status == (Status.completed if name == "agent" else Status.active)

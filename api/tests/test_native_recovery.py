@@ -395,7 +395,7 @@ def test_complete_native_fill_rechecks_lagging_position_before_handoff():
     assert engine.active_bot.status == Status.active
 
 
-@pytest.mark.parametrize("name", ["terminal", "top_gainer_short"])
+@pytest.mark.parametrize("name", ["terminal", "top_gainer_short", "agent"])
 @pytest.mark.parametrize("fill_price", [0, 98])
 def test_persisted_full_fill_respects_recovery_policy_after_worker_restart(
     create_test_tables, monkeypatch, name, fill_price
@@ -469,7 +469,9 @@ def test_persisted_full_fill_respects_recovery_policy_after_worker_restart(
         fp.order_updates()
         assert engine.active_bot.deal.current_position_qty == 0
         assert engine.active_bot.deal.closing_qty == 101
-        assert engine.active_bot.status == Status.active
+        assert engine.active_bot.status == (
+            Status.completed if name == "agent" and fill_price > 0 else Status.active
+        )
         if fill_price == 0:
             assert engine.active_bot.deal.closing_price == 0
             engine.kucoin_futures_api.get_order_execution.return_value = (101, 98, 50)
@@ -495,7 +497,7 @@ def test_persisted_full_fill_respects_recovery_policy_after_worker_restart(
             ),
         )
         result = lifecycle.exit(98)
-        if name == "top_gainer_short":
+        if name in {"top_gainer_short", "agent"}:
             assert result.id == row.id
             assert result.status == Status.completed
             assert result.position == Position.long
