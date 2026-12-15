@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import random
 import signal
 import sys
 from html import escape
@@ -99,43 +98,17 @@ def run_positions(stop: Event) -> None:
         bs.swing_protection_feed.close()
 
 
-async def supervise_cvd(stop: asyncio.Event) -> None:
-    """Restart collection failures without interrupting position management."""
-    from streaming.cvd import run
-
-    failures = 0
-    while not stop.is_set():
-        started = monotonic()
-        try:
-            await run(stop)
-            if stop.is_set():
-                return
-            raise RuntimeError("CVD collection exited unexpectedly")
-        except Exception:
-            failures = 1 if monotonic() - started >= 60 else min(failures + 1, 6)
-            delay = min(60, 2**failures) + random.uniform(0, 1)
-            log.exception("CVD collection failed; restarting in %.1fs", delay)
-            try:
-                await asyncio.wait_for(stop.wait(), delay)
-            except TimeoutError:
-                pass
-
-
 async def run_worker() -> None:
-    stop = asyncio.Event()
     positions_stop = Event()
     loop = asyncio.get_running_loop()
 
     def shutdown() -> None:
         positions_stop.set()
-        stop.set()
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, shutdown)
     try:
-        async with asyncio.TaskGroup() as group:
-            group.create_task(asyncio.to_thread(run_positions, positions_stop))
-            group.create_task(supervise_cvd(stop))
+        await asyncio.to_thread(run_positions, positions_stop)
     finally:
         shutdown()
         for sig in (signal.SIGTERM, signal.SIGINT):

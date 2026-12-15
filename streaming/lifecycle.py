@@ -397,6 +397,9 @@ class Lifecycle:
     def recover_closed_position(self) -> BotModel:
         """Create one opposite pending bot only after the source stop filled."""
         source = self.execution.active_bot
+        if not self.execution.finalize_close():
+            self.execution.controller.save(source)
+            return source
         strategy = self.context_evaluator.resolve(source.name)
         stop_filled = any(
             order.deal_type == DealType.stop_loss and order.qty > 0 and order.price > 0

@@ -323,6 +323,20 @@ def test_recovery_child_never_creates_another_recovery():
     engine.active_bot.deal.current_position_qty = 0
     engine.active_bot.deal.closing_qty = 101
     engine.active_bot.deal.closing_price = 98
+    engine.active_bot.orders = [
+        OrderModel(
+            order_id="recovery-stop",
+            order_type="market",
+            order_side="sell",
+            pair="TESTUSDTM",
+            time_in_force="GTC",
+            timestamp=1,
+            price=98,
+            qty=101,
+            status=OrderStatus.FILLED,
+            deal_type=DealType.stop_loss,
+        )
+    ]
     lifecycle = Lifecycle(
         engine,
         cast(

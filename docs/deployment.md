@@ -50,16 +50,20 @@ or `pg_upgrade` with both server versions. Changing the image tag, renaming the
 data directory, or editing `PG_VERSION` does not upgrade a cluster. See the
 [upstream major-upgrade discussion](https://github.com/docker-library/postgres/issues/37).
 
-## CVD in the streaming worker
+## CVD in the cronjobs worker
 
-The existing streaming service starts CVD collection automatically in the same
-Python process. Apply the CVD migration before restarting streaming; no extra
-service, image, or Compose profile is required. Allow 30 seconds for graceful
-shutdown. See [market CVD operations and protocol](market-cvd.md) for rollout,
+The cronjobs service starts continuous CVD collection alongside its scheduled
+maintenance jobs in the same Python process. Apply the CVD migration before
+starting collection; no extra service, image, or Compose profile is required.
+When upgrading from collection in streaming, restart streaming with its new
+image first to release the database ownership lock, then restart cronjobs.
+Allow cronjobs 30 seconds for graceful shutdown. See
+[market CVD operations and protocol](market-cvd.md) for rollout,
 retention, ownership, restart and gap semantics.
 
-The streaming image uses `uv sync --frozen` during its build, then runs
-`/app/.venv/bin/python -m streaming.main` directly. This avoids retaining a
+The streaming and cronjobs images use `uv sync --frozen` during their builds, then
+run `/app/.venv/bin/python -m streaming.main` and
+`/app/.venv/bin/python -m cronjobs.main` directly. This avoids retaining a
 separate `uv run` launcher process and checking dependencies on every startup
 and healthcheck. This follows uv's
 [installed-environment approach](https://docs.astral.sh/uv/guides/integration/docker/#using-the-environment).

@@ -160,8 +160,11 @@ TP submission problems are recorded in bot logs after stop-loss handling. A
 pending TP never blocks panic close or the stop-limit market fallback. Definitive
 rejections retire the placeholder; ambiguous submissions retain their client ID
 for polling. After five minutes without a client-ID match in native stops,
-active limits or finished orders, the placeholder expires. Completed bots remain eligible for
-streaming cleanup while any native protective order is non-terminal.
+active limits or finished orders, the placeholder expires. A flat bot remains
+`active` while native protection or closing-fill accounting is unresolved.
+Streaming reconciles its exit orders and confirms cancellation of the remaining
+protection before setting `completed`. Strategy updates and recovery handoff wait
+for this cleanup. Streaming selects only `active` and `pending` bots.
 
 A TP edit made before its acknowledgement resolves is logged as deferred and
 reported as unapplied by activation. Activate again after `order_updates`

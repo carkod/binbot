@@ -248,6 +248,10 @@ class OrderExecution(TakeProfit):
                 order_dict["price"] = avg_price
                 order_model = OrderModel(**order_dict)
                 order_model.deal_type = deal_type
+                # These IOC/market legs have confirmed fills; submission
+                # acknowledgements can still carry NEW in their response.
+                if order_model.status not in self.TERMINAL_STOP_ORDER_STATUSES:
+                    order_model.status = OrderStatus.FILLED
                 self.active_bot.orders.append(order_model)
                 total_filled_qty += filled_qty
                 weighted_notional += filled_qty * avg_price
@@ -291,27 +295,20 @@ class OrderExecution(TakeProfit):
                 order.timestamp for order, _, _ in fills
             )
             self.active_bot.deal.current_position_qty = 0
-            # Same rule as a native stop fill: a recovery source stays open so
-            # the streaming lifecycle can open its recovery leg.
-            if not (
-                deal_type == DealType.stop_loss
-                and self.active_bot.recovery_params is not None
-                and self.recovery_source_enabled()
-            ):
-                self.active_bot.status = Status.completed
-            self.cleanup_native_protection_after_close()
+            self.finalize_close()
             self.controller.update_logs(
                 bot=self.active_bot,
                 log_message=f"Futures position closed successfully ({deal_type.value})",
             )
 
         elif (
-            self.active_bot.status == Status.completed
+            self.active_bot.deal.closing_qty > 0
+            and self.active_bot.deal.current_position_qty == 0
             and self.active_bot.deal.closing_price > 0
         ):
             # A native stop already recorded the close; do not aggregate old
             # partial reductions into it when retiring a pending increase.
-            self.cleanup_native_protection_after_close()
+            self.finalize_close()
         elif (
             not self.active_bot.orders
             and self.active_bot.deal.opening_timestamp == 0

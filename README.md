@@ -44,8 +44,8 @@ flowchart LR
 
 ## Market analysis
 
-See [market-wide CVD](docs/market-cvd.md) for the optional Dashboard chart and
-collection inside the streaming worker, and [bot order book analysis](docs/bots/bot.md#order-book-analysis)
+See [stored per-symbol CVD](docs/market-cvd.md) for collection inside the cronjobs
+worker, and [bot order book analysis](docs/bots/bot.md#order-book-analysis)
 for the per-symbol bot-detail tab.
 
 ## Telegram alerts

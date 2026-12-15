@@ -9,7 +9,6 @@ import cronjobs.main as cronjobs
 
 def test_futures_snapshot_ingestion_uses_fixed_utc_half_hours(monkeypatch):
     scheduler = BlockingScheduler()
-    monkeypatch.setattr(scheduler, "start", Mock())
     monkeypatch.setattr(cronjobs, "BlockingScheduler", lambda: scheduler)
     monkeypatch.setattr(
         cronjobs, "Config", lambda: SimpleNamespace(timezone="Pacific/Auckland")
@@ -25,7 +24,7 @@ def test_futures_snapshot_ingestion_uses_fixed_utc_half_hours(monkeypatch):
     ):
         monkeypatch.setattr(cronjobs, name, Mock())
 
-    cronjobs.main()
+    cronjobs.create_scheduler()
 
     job = scheduler.get_job("ingest_top_gainers_losers")
     assert job is not None

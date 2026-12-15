@@ -82,7 +82,7 @@ unrelated renders do not restart transitions.
 
 Futures bot detail uses centrally stored per-symbol CVD: one-minute points over
 a rolling 15-minute window, refreshed every 30 seconds, from the collector hosted by
-the existing streaming worker. See [CVD operations](../docs/market-cvd.md)
+the cronjobs worker. See [CVD operations](../docs/market-cvd.md)
 for deployment, coverage and history limits.
 
 ## Deployment

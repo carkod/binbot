@@ -8,4 +8,4 @@ COPY . /app/
 WORKDIR /app
 RUN uv sync --frozen --no-cache
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["uv", "run", "-m", "cronjobs.main"]
+ENTRYPOINT ["/app/.venv/bin/python", "-m", "cronjobs.main"]

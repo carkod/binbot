@@ -1,17 +1,24 @@
 # Stored KuCoin Futures CVD
 
-The existing `streaming.main` worker collects public executions independently of
-bots and browsers, alongside position management in the same process/container.
+The `cronjobs.main` worker collects public executions independently of
+bots and browsers, alongside scheduled maintenance in the same process/container.
 No extra service, image, credentials or pybinbot release is required. Collection
 uses the registered, active linear USDTM futures universe, refreshed every 15
 minutes and independent of `autotrade_settings.fiat`. Minute delta is taker buy
 minus sell USDT notional
 (`price × contracts × multiplier`).
 
+`BlockingScheduler` starts collection once in a dedicated executor thread. That
+job owns the WebSocket event loop and restarts failed collection with backoff;
+the other maintenance jobs keep their normal scheduler executor. On shutdown,
+cronjobs signals the collector to stop and waits for its final checkpoint before
+joining the executors.
+
 ## Rollout and monitoring
 
 1. Run `uv run alembic upgrade head`, then deploy the updated API.
-2. Restart the existing streaming service. Keep one replica per database and
+2. Deploy the updated streaming image first to stop its previous collector,
+   then restart cronjobs. Keep one cronjobs replica per database and
    allow 30 seconds for graceful shutdown (`stop_grace_period: 30s`).
 3. Check checkpoint logs and `GET /charts/cvd-symbol?symbol=XBTUSDTM`: expected
    versus covered symbols, acknowledged subscriptions, freshness, rejected
@@ -51,8 +58,8 @@ endpoint defaults to `market_type=FUTURES` and returns the same error for
   [WebSocket buffer documentation](https://websockets.readthedocs.io/en/stable/topics/memory.html).
 - A session advisory lock on the writer connection prevents overlapping owners.
   Retried checkpoints replace totals without adding them again. Lost ownership
-  or database failures restart collection with backoff; position management
-  continues. The service healthcheck tracks positions; use CVD logs and API
+  or database failures restart collection with backoff; scheduled maintenance
+  continues. The streaming healthcheck tracks positions; use cronjobs CVD logs and API
   freshness/coverage to monitor collection.
 - History starts at collection startup. Reconnects do not backfill; unflushed
   executions may be lost. Restart restores saved totals, marks restored minutes
@@ -60,8 +67,11 @@ endpoint defaults to `market_type=FUTURES` and returns the same error for
   timestamp cutoff. Coverage resumes with full acknowledged minutes; quiet
   covered markets count as zero, while outages remain gaps.
 
-Collector code lives in [streaming/cvd](../streaming/cvd); unsigned REST and
-WebSocket transport lives in [streaming/shared](../streaming/shared). See
+Collector code and its unsigned REST/WebSocket transport live in
+[cronjobs/cvd](../cronjobs/cvd). Ownership locking, checkpoint reads/writes and
+retention use [cvd_crud.py](../api/databases/crud/cvd_crud.py), with every write
+using the same physical connection that holds the collector's ownership lock.
+The collector reconstructs its in-memory flow from those stored rows. See
 [KuCoin executions](https://www.kucoin.com/docs-new/3470084w0),
 [connection and heartbeat](https://www.kucoin.com/docs-new/websocket-api/base-info/introduction)
 and [rate limits](https://www.kucoin.com/docs-new/rate-limit-rule-classic).

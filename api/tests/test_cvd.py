@@ -22,10 +22,11 @@ from api.databases.tables.cvd_table import SOURCE, CvdBucketTable
 from api.databases.tables.autotrade_table import AutotradeTable
 from pybinbot import ExchangeId
 from api.databases.utils import get_session
-from streaming.cvd.contracts import discover_contracts, load_contracts
-from streaming.cvd.flow import Flow, handle_message
-from streaming.cvd.storage import acquire_owner, persist, restore
-from streaming.shared.kucoin_futures import stream_executions
+from cronjobs.cvd.contracts import discover_contracts, load_contracts
+from cronjobs.cvd.flow import Flow, handle_message
+from api.databases.crud.cvd_crud import acquire_cvd_owner, save_cvd_checkpoint
+from cronjobs.cvd.storage import restore
+from cronjobs.cvd.kucoin_futures import stream_executions
 
 # UTC aligned exchange minute, far above seconds/milliseconds timestamp ranges.
 START = 1_790_000_040
@@ -83,7 +84,7 @@ def test_execution_ids_stay_deduplicated_across_minutes_until_retention_expires(
 def test_execution_safety_cap_releases_capacity_after_persisted_minutes_expire(
     monkeypatch,
 ):
-    monkeypatch.setattr("streaming.cvd.flow.MAX_SEEN_TRADES", 2)
+    monkeypatch.setattr("cronjobs.cvd.flow.MAX_SEEN_TRADES", 2)
     flow = flow_at_start()
     assert flow.trade(execution(trade_id="first"), START + 2)
     assert flow.trade(execution(trade_id="second", second=61), START + 61)
@@ -188,7 +189,7 @@ def test_acknowledgement_and_invalid_payload_coverage():
     flow = flow_at_start()
     flow.disconnect(["SOLUSDTM"], START)
     pending = {"sub": ("SOLUSDTM", 0.0)}
-    with patch("streaming.cvd.flow.time.time", return_value=START + 1):
+    with patch("cronjobs.cvd.flow.time.time", return_value=START + 1):
         handle_message(flow, {"type": "ack", "id": "sub"}, pending, ["SOLUSDTM"])
     assert not pending
     assert flow.acknowledged["SOLUSDTM"] == START + 1
@@ -196,7 +197,7 @@ def test_acknowledgement_and_invalid_payload_coverage():
         handle_message(flow, {"type": "error"}, pending, ["SOLUSDTM"])
     for second in range(10, 71, 10):
         flow.tick(START + second)
-    with patch("streaming.cvd.flow.time.time", return_value=START + 71):
+    with patch("cronjobs.cvd.flow.time.time", return_value=START + 71):
         handle_message(
             flow,
             {
@@ -262,7 +263,7 @@ def test_cvd_load_keeps_usdtm_subscriptions_independent_of_autotrade_quote(
 ):
     settings = AutotradeTable(exchange_id=ExchangeId.KUCOIN, fiat=fiat)
     monkeypatch.setattr(
-        "streaming.cvd.contracts.AutotradeCrud.get_settings", lambda self: settings
+        "cronjobs.cvd.contracts.AutotradeCrud.get_settings", lambda self: settings
     )
     contracts = [
         {
@@ -281,8 +282,8 @@ def test_cvd_load_keeps_usdtm_subscriptions_independent_of_autotrade_quote(
         },
     ]
     with (
-        patch("streaming.cvd.contracts.engine") as engine,
-        patch("streaming.cvd.contracts.public_request", return_value=contracts),
+        patch("cronjobs.cvd.contracts.engine") as engine,
+        patch("cronjobs.cvd.contracts.public_request", return_value=contracts),
     ):
         connection = engine.connect.return_value.__enter__.return_value
         connection.execute.return_value.scalars.return_value = {"SOLUSDTM", "SOLUSDCM"}
@@ -444,15 +445,15 @@ def test_postgres_owner_snapshot_retry_and_restart(saved_second):
     engine = create_engine(os.environ["CVD_TEST_POSTGRES_URL"])
     getattr(CvdBucketTable, "__table__").create(engine, checkfirst=True)
     with engine.connect() as owner, engine.connect() as other:
-        acquire_owner(owner)
+        acquire_cvd_owner(owner)
         with pytest.raises(RuntimeError, match="Another"):
-            acquire_owner(other)
+            acquire_cvd_owner(other)
         other.rollback()
         flow = flow_at_start()
         assert flow.trade(execution(second=saved_second), START + 1)
         snapshot = flow.snapshot(START + 1)
-        persist(owner, snapshot, START + 1)
-        persist(owner, snapshot, START + 1)
+        save_cvd_checkpoint(owner, snapshot, START + 1)
+        save_cvd_checkpoint(owner, snapshot, START + 1)
         restarted = Flow(flow.contracts, (START + 2) * 10**9)
         restore(owner, restarted)
         assert restarted.minutes[START].symbols["SOLUSDTM"].buy == pytest.approx(
@@ -461,7 +462,7 @@ def test_postgres_owner_snapshot_retry_and_restart(saved_second):
         assert not restarted.minutes[START].symbols["SOLUSDTM"].covered
         assert not restarted.trade(execution(second=saved_second), START + 3)
         assert restarted.trade(execution(trade_id="after", second=5), START + 5)
-        persist(owner, restarted.snapshot(START + 5), START + 5)
+        save_cvd_checkpoint(owner, restarted.snapshot(START + 5), START + 5)
         assert owner.execute(
             text(
                 "SELECT buy FROM cvd_bucket WHERE symbol='SOLUSDTM' AND minute=:minute"
@@ -470,7 +471,7 @@ def test_postgres_owner_snapshot_retry_and_restart(saved_second):
         ).scalar_one() == pytest.approx(57.3904)
         owner.rollback()
         owner.invalidate()
-        acquire_owner(other)
+        acquire_cvd_owner(other)
         other.invalidate()
     engine.dispose()
 
@@ -536,7 +537,7 @@ async def test_websocket_ack_ping_and_reconnect_gap(monkeypatch, trade_count):
     async with serve(exchange, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         monkeypatch.setattr(
-            "streaming.shared.kucoin_futures.public_request",
+            "cronjobs.cvd.kucoin_futures.public_request",
             lambda *args: {
                 "token": "test",
                 "instanceServers": [
@@ -599,9 +600,9 @@ async def test_missing_ack_or_pong_invalidates_subscription(monkeypatch, missing
             closed.set()
 
     async with serve(exchange, "127.0.0.1", 0) as server:
-        monkeypatch.setattr("streaming.shared.kucoin_futures.ACK_TIMEOUT", 0.1)
+        monkeypatch.setattr("cronjobs.cvd.kucoin_futures.ACK_TIMEOUT", 0.1)
         monkeypatch.setattr(
-            "streaming.shared.kucoin_futures.public_request",
+            "cronjobs.cvd.kucoin_futures.public_request",
             lambda *args: {
                 "token": "test",
                 "instanceServers": [

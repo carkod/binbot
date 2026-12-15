@@ -658,30 +658,15 @@ class FuturesPosition(PositionMarket):
             total_quantity = sum(row.qty for row in closing_orders)
             self.execution.active_bot.deal.current_position_qty = 0
             self.execution.active_bot.deal.closing_qty = total_quantity
-            if all(
-                row.price > 0 and row.status in self.TERMINAL_ORDER_STATUSES
-                for row in closing_orders
-            ):
-                self.execution.active_bot.deal.closing_price = (
-                    sum(row.qty * row.price for row in closing_orders) / total_quantity
-                )
-                self.execution.active_bot.deal.closing_timestamp = (
-                    execution_timestamp
-                    or self.execution.matching_exchange_fill_timestamp(
-                        order,
-                        fallback_timestamp=fallback_timestamp,
-                        last_fill=True,
-                    )
-                )
-                if not (
-                    order.deal_type == DealType.stop_loss
-                    and self.execution.active_bot.recovery_params is not None
-                    and self.execution.recovery_source_enabled()
-                ):
-                    self.execution.active_bot.status = Status.completed
-                # A native fill ends the position; a stop-loss fill leaves the
-                # take profit resting and a take-profit fill leaves the stop.
-                self.execution.cleanup_native_protection_after_close()
+            self.execution.active_bot.deal.closing_timestamp = max(
+                self.execution.active_bot.deal.closing_timestamp,
+                execution_timestamp
+                or self.execution.matching_exchange_fill_timestamp(
+                    order,
+                    fallback_timestamp=fallback_timestamp,
+                    last_fill=True,
+                ),
+            )
 
     def order_updates(self) -> BotModel:
         """
@@ -692,7 +677,6 @@ class FuturesPosition(PositionMarket):
         # cleanup. This pass only reads exchange state; it never submits orders.
         resolved: dict[str, GetOrderByOrderIdResp] = {}
         bot = self.execution.active_bot
-        was_completed = bot.status == Status.completed
         for order in bot.orders:
             if not (
                 order.deal_type == DealType.take_profit
@@ -1194,9 +1178,9 @@ class FuturesPosition(PositionMarket):
                     )
                     raise
 
-        # A completed position may still own native protection after a lost
-        # acknowledgement. Its non-terminal rows keep it selected for cleanup.
-        if was_completed:
-            self.execution.cleanup_native_protection_after_close()
+        # A flat bot stays active until every owned exit has been reconciled
+        # and its remaining native protection has been cancelled.
+        if bot.deal.closing_qty > 0 and bot.deal.current_position_qty == 0:
+            self.execution.finalize_close()
             self.execution.controller.save(self.execution.active_bot)
         return self.execution.active_bot

@@ -259,10 +259,10 @@ class ProtectiveOrders(KucoinBaseBalance):
             self.active_bot.deal.closing_timestamp = order_resp.created_at
             self.active_bot.deal.total_commissions += float(order_resp.fee)
             self.active_bot.deal.current_position_qty = 0
-            self.active_bot.status = Status.completed
             self.active_bot.add_log(
                 f"Position size updated from fills history. New size: {total_qty}."
             )
+            self.finalize_close()
             return self.active_bot
 
         else:
@@ -600,9 +600,10 @@ class ProtectiveOrders(KucoinBaseBalance):
             self.active_bot.deal.conditional_close_order = None
         self.controller.save(self.active_bot)
 
-    def cleanup_native_protection_after_close(self) -> None:
-        """Remove exchange-native protection after a confirmed close."""
+    def cleanup_native_protection_after_close(self) -> bool:
+        """Confirm all owned protection is retired after the position closes."""
 
+        cleanup_complete = True
         for deal_type in (None, DealType.take_profit):
             if deal_type == DealType.take_profit and any(
                 order.deal_type == DealType.take_profit
@@ -613,14 +614,67 @@ class ProtectiveOrders(KucoinBaseBalance):
                 self.active_bot.add_log(
                     "Take profit cleanup deferred until order_updates resolves its acknowledgement."
                 )
+                cleanup_complete = False
                 continue
             try:
                 self.cancel_current_sl(deal_type=deal_type)
             except Exception as exc:
-                # The position is already confirmed closed. A stale reduce-only
-                # order cannot reopen it, so cleanup failure is safe to retry
-                # later.
                 self.active_bot.add_log(
                     "Could not clean up exchange-native protection after the "
                     f"confirmed close ({exc})."
                 )
+                cleanup_complete = False
+        return (
+            cleanup_complete
+            and self.active_bot.deal.conditional_close_order is None
+            and all(
+                order.status in self.TERMINAL_STOP_ORDER_STATUSES
+                for order in self.active_bot.orders
+                if order.deal_type
+                in {DealType.stop_loss, DealType.trailing_profit, DealType.take_profit}
+            )
+        )
+
+    def finalize_close(self) -> bool:
+        """Finish exit accounting and protection cleanup before completing a bot.
+
+        A flat bot remains active while acknowledgements, cancellation or fill
+        prices are unresolved. Recovery sources remain active after cleanup so
+        the lifecycle can commit the completed source and recovery together.
+        """
+        bot = self.active_bot
+        if bot.deal.current_position_qty != 0 or bot.deal.closing_qty <= 0:
+            return False
+        cleanup_complete = self.cleanup_native_protection_after_close()
+        closing_orders = [
+            order
+            for order in bot.orders
+            if order.deal_type
+            in {
+                DealType.stop_loss,
+                DealType.trailing_profit,
+                DealType.take_profit,
+                DealType.panic_close,
+                DealType.algorithmic_close,
+            }
+            and order.qty > 0
+        ]
+        if not closing_orders or any(
+            order.price <= 0 or order.status not in self.TERMINAL_STOP_ORDER_STATUSES
+            for order in closing_orders
+        ):
+            return False
+        bot.deal.closing_qty = sum(order.qty for order in closing_orders)
+        bot.deal.closing_price = (
+            sum(order.qty * order.price for order in closing_orders)
+            / bot.deal.closing_qty
+        )
+        if not cleanup_complete:
+            return False
+        if not (
+            self.recovery_source_enabled()
+            and not bot.deal.recovery_cancelled
+            and any(order.deal_type == DealType.stop_loss for order in closing_orders)
+        ):
+            bot.status = Status.completed
+        return True
