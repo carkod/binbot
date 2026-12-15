@@ -47,6 +47,19 @@ def _position(current_qty: int | None = None) -> GetPositionDetailsResp:
     return GetPositionDetailsResp(current_qty=current_qty)
 
 
+def _done_order(order_id: str) -> Any:
+    """KuCoin `retrieve_order` stub for an order that is no longer active."""
+    return types.SimpleNamespace(
+        id=order_id,
+        is_active=False,
+        filled_size=0,
+        avg_deal_price=0,
+        cancel_exist=True,
+        created_at=1,
+        status=types.SimpleNamespace(value="done"),
+    )
+
+
 def _make_deal(
     *,
     stop_loss: float = 2.0,
@@ -88,15 +101,7 @@ def _make_deal(
         get_all_stop_loss_orders=lambda symbol: [],
         batch_cancel_stop_loss_orders=lambda ids: None,
         place_futures_order=lambda **kwargs: None,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     return deal
 
@@ -205,19 +210,27 @@ def test_place_stop_loss_for_margin_short_uses_price_above_entry():
     assert captured["leverage"] == 1
 
 
-def test_place_stop_loss_prefers_live_position_quantity():
+@pytest.mark.parametrize(
+    "exchange_qty,stored_qty",
+    [
+        pytest.param(922, 1800, id="live_position_beats_stored_quantity"),
+        pytest.param(None, 922, id="falls_back_to_historical_quantity"),
+    ],
+)
+def test_place_stop_loss_sizes_from_the_live_position_then_history(
+    exchange_qty, stored_qty
+):
     deal = _make_deal()
-    deal.symbol_info.qty_precision = 0
     deal.active_bot.deal.opening_qty = 4522
-    deal.active_bot.deal.current_position_qty = 1800
+    deal.active_bot.deal.current_position_qty = stored_qty
     captured: dict[str, Any] = {}
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(922),
+        get_futures_position=lambda symbol: _position(exchange_qty),
         get_all_stop_loss_orders=lambda symbol: [],
         place_futures_order=lambda **kwargs: (
             captured.update(kwargs)
             or OrderBase(
-                order_id="live-sized-stop",
+                order_id="sized-stop",
                 order_type="market",
                 pair=kwargs["symbol"],
                 timestamp=1,
@@ -229,60 +242,13 @@ def test_place_stop_loss_prefers_live_position_quantity():
                 deal_type=DealType.stop_loss,
             )
         ),
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
 
     deal.place_stop_loss()
 
     assert captured["size"] == 922
     assert deal.active_bot.deal.current_position_qty == 922
-
-
-def test_place_stop_loss_falls_back_to_historical_position_quantity():
-    deal = _make_deal()
-    deal.active_bot.deal.opening_qty = 4522
-    deal.active_bot.deal.current_position_qty = 922
-    captured: dict[str, Any] = {}
-    deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(),
-        get_all_stop_loss_orders=lambda symbol: [],
-        place_futures_order=lambda **kwargs: (
-            captured.update(kwargs)
-            or OrderBase(
-                order_id="fallback-sized-stop",
-                order_type="market",
-                pair=kwargs["symbol"],
-                timestamp=1,
-                order_side="sell",
-                qty=kwargs["size"],
-                price=kwargs["stop_price"],
-                status=OrderStatus.NEW,
-                time_in_force="GTC",
-                deal_type=DealType.stop_loss,
-            )
-        ),
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
-    )
-
-    deal.place_stop_loss()
-
-    assert captured["size"] == 922
 
 
 def test_current_position_quantity_treats_exchange_zero_as_confirmed_flat():
@@ -322,15 +288,7 @@ def test_place_stop_loss_adopts_matching_kucoin_order_without_duplicate():
             )
         ],
         place_futures_order=record_place,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
 
     deal.place_stop_loss()
@@ -349,15 +307,7 @@ def test_reconcile_exchange_stop_replaces_stale_quantity():
         get_all_stop_loss_orders=lambda symbol: [
             _stop_order(id="oversized-stop", stop_price="98", size=1800)
         ],
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     cancelled: list[bool] = []
     replacements: list[float | None] = []
@@ -522,15 +472,7 @@ def test_reconcile_exchange_sl_keeps_existing_armed_trailing_stop():
             _stop_order(stop_price="99.0", id="trail-1")
         ],
         batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     deal.cancel_current_sl = lambda **kwargs: calls.append("cancel")
     deal.place_stop_loss = lambda **kwargs: calls.append("place")
@@ -549,15 +491,7 @@ def test_reconcile_trailing_stop_loss_replaces_worse_exchange_stop():
             _stop_order(stop_price="97.0", id="stale-emergency-sl")
         ],
         batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     deal.place_trailing_stop_loss = lambda **kwargs: calls.append("trailing")
 
@@ -574,15 +508,7 @@ def test_reconcile_trailing_stop_loss_keeps_better_exchange_stop():
             _stop_order(stop_price="100.0", id="manual-tighter-sl")
         ],
         batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     deal.place_trailing_stop_loss = lambda **kwargs: calls.append("trailing")
 
@@ -628,15 +554,7 @@ def test_reconcile_trailing_stop_loss_uses_tracked_trailing_order():
             _stop_order(stop_price="99.0", id="trail-1"),
         ],
         batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     deal.place_trailing_stop_loss = lambda **kwargs: calls.append("trailing")
 
@@ -659,15 +577,7 @@ def test_place_trailing_stop_loss_keeps_existing_exchange_stop_without_cancel():
         ],
         batch_cancel_stop_loss_orders=lambda ids: calls.append("cancel"),
         place_futures_order=lambda **kwargs: calls.append("place"),
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
 
     KucoinPositionDeal.place_trailing_stop_loss(deal)
@@ -755,15 +665,7 @@ def test_place_trailing_stop_loss_cancels_only_tracked_trailing_order():
         ],
         batch_cancel_stop_loss_orders=lambda ids: cancelled_ids.extend(ids),
         place_futures_order=fake_place_futures_order,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
 
     KucoinPositionDeal.place_trailing_stop_loss(deal)
@@ -806,15 +708,7 @@ def test_place_trailing_stop_loss_blocks_recent_trailing_replace():
         ],
         batch_cancel_stop_loss_orders=lambda ids: calls.append("cancel"),
         place_futures_order=lambda **kwargs: calls.append("place"),
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
 
     KucoinPositionDeal.place_trailing_stop_loss(deal)
@@ -896,15 +790,7 @@ def test_place_trailing_stop_loss_logs_new_status_as_armed_stop():
         get_all_stop_loss_orders=lambda symbol: [],
         batch_cancel_stop_loss_orders=lambda ids: None,
         place_futures_order=fake_place_futures_order,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
 
     KucoinPositionDeal.place_trailing_stop_loss(deal)
@@ -1337,15 +1223,7 @@ def test_reconcile_exchange_sl_skips_on_api_failure():
     deal.kucoin_futures_api = types.SimpleNamespace(
         get_all_stop_loss_orders=boom,
         batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     deal.cancel_current_sl = lambda **kwargs: calls.append("cancel")
     deal.place_stop_loss = lambda **kwargs: calls.append("place")
@@ -1379,15 +1257,7 @@ def test_reconcile_exchange_sl_adopts_exchange_drift_without_replacing():
             _stop_order(stop_price="97.5", id="x-1")
         ],
         batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     deal.cancel_current_sl = lambda **kwargs: calls.append("cancel")
     deal.place_stop_loss = lambda **kwargs: calls.append("place")
@@ -1434,15 +1304,7 @@ def test_reconcile_exchange_sl_replaces_after_drift_once_ratchet_is_material():
             _stop_order(stop_price="97.5", id="x-1")
         ],
         batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     deal.cancel_current_sl = lambda **kwargs: calls.append("cancel")
     deal.place_stop_loss = lambda **kwargs: calls.append("place")
@@ -1502,15 +1364,7 @@ def test_trailing_stop_resizes_after_scale_in_even_during_replace_cooldown(posit
         ],
         batch_cancel_stop_loss_orders=lambda ids: cancelled.extend(ids),
         place_futures_order=place,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     deal.reconcile_trailing_stop_loss()
     assert cancelled == ["trail-before-increase"]
@@ -1559,15 +1413,7 @@ def test_immediately_filled_trailing_stop_waits_for_execution_reconciliation(
         get_futures_position=Mock(side_effect=[_position(100), _position(0)]),
         get_all_stop_loss_orders=lambda symbol: [],
         place_futures_order=lambda **kwargs: filled,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     deal.place_trailing_stop_loss()
     assert deal.active_bot.status == Status.active
@@ -1665,15 +1511,7 @@ def test_active_partial_increase_protects_confirmed_size_despite_stale_position(
         get_all_stop_loss_orders=lambda symbol: stops,
         batch_cancel_stop_loss_orders=lambda ids: None,
         place_futures_order=place,
-        retrieve_order=lambda order_id: types.SimpleNamespace(
-            id=order_id,
-            is_active=False,
-            filled_size=0,
-            avg_deal_price=0,
-            cancel_exist=True,
-            created_at=1,
-            status=types.SimpleNamespace(value="done"),
-        ),
+        retrieve_order=_done_order,
     )
     DynamicPositionSizing(deal).reconcile()
     assert bot.deal.current_position_qty == 105

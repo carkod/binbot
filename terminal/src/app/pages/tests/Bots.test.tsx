@@ -202,23 +202,83 @@ describe("BotsPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("filters bots by symbol when searching", async () => {
-    const setSpinnerMock = vi.fn();
+  describe("pair search", () => {
+    const botA = { ...singleBot, id: "a", pair: "EDENUSDC" };
 
-    const { user } = renderWithProviders(<BotsPage />, {
-      store: makeStore(),
-      spinnerContextValue: {
-        spinner: false,
-        setSpinner: setSpinnerMock,
-      },
+    const botB = { ...singleBot, id: "b", pair: "EDENUSDC" };
+
+    const botC = { ...singleBot, id: "c", pair: "BTCUSDC" };
+
+    const mockBots = () => {
+      const defaultGetBots = vi.mocked(useGetBotsQuery).getMockImplementation();
+
+      onTestFinished(() => {
+        vi.mocked(useGetBotsQuery).mockImplementation(defaultGetBots);
+      });
+      vi.mocked(useGetBotsQuery).mockReturnValue({
+        refetch: mockRefetch,
+        data: {
+          bots: {
+            ids: ["a", "b", "c"],
+            entities: { a: botA, b: botB, c: botC },
+          },
+          totalProfit: 0,
+          botNetCount: 0,
+        },
+        isFetching: false,
+      } as unknown as ReturnType<typeof useGetBotsQuery>);
+    };
+
+    it("shows every loaded bot for the pair and keeps the date range", async () => {
+      mockBots();
+
+      const { user } = renderWithProviders(
+        <MemoryRouter>
+          <BotsPage />
+        </MemoryRouter>,
+        { store: makeStore() },
+      );
+
+      const startBefore = testingScreen.getByLabelText(
+        "Filter by start date",
+      ).textContent;
+
+      expect(testingScreen.getAllByText("BTC")).toHaveLength(1);
+
+      await user.type(
+        testingScreen.getByPlaceholderText(/Search by pair/i),
+        "EDENUSDC",
+      );
+      await user.tab();
+
+      expect(testingScreen.getAllByText("EDEN")).toHaveLength(2);
+      expect(testingScreen.queryByText("BTC")).not.toBeInTheDocument();
+      expect(
+        testingScreen.getByLabelText("Filter by start date"),
+      ).toHaveTextContent(startBefore ?? "");
     });
 
-    const input = testingScreen.getByPlaceholderText(/Search by pair/i);
+    it("restores the full list when the pair is cleared", async () => {
+      mockBots();
 
-    await user.type(input, "ARBTC");
-    await user.tab();
+      const { user } = renderWithProviders(
+        <MemoryRouter>
+          <BotsPage />
+        </MemoryRouter>,
+        { store: makeStore() },
+      );
 
-    expect(input).toHaveValue("ARBTC");
-    expect(setSpinnerMock).toHaveBeenCalledWith(true);
+      await user.type(
+        testingScreen.getByPlaceholderText(/Search by pair/i),
+        "EDENUSDC",
+      );
+      await user.tab();
+      await user.click(
+        testingScreen.getByRole("button", { name: "Clear pair" }),
+      );
+
+      expect(testingScreen.getAllByText("EDEN")).toHaveLength(2);
+      expect(testingScreen.getAllByText("BTC")).toHaveLength(1);
+    });
   });
 });

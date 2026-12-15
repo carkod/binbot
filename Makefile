@@ -1,4 +1,4 @@
-.PHONY: up down test test-streaming test-cronjobs \
+.PHONY: up down test test-fast test-streaming test-cronjobs \
         build build-api build-streaming build-cronjobs \
         migrate migrate-reset create-migration \
         format lint delete-revision upgrade-pybinbot export-bot-records
@@ -36,8 +36,14 @@ build: build-api build-streaming build-cronjobs  ## Build all service images
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
-test:  ## Run api test suite
-	uv run pytest api/tests/ -v
+test:  ## Run api test suite (compact output; pass args with a=...)
+	uv run --extra dev pytest $(a)
+
+test-fast:  ## Rerun only what failed last time, stop at first failure
+	@uv run --extra dev pytest --lf --last-failed-no-failures=none -x $(a); \
+	rc=$$?; \
+	if [ $$rc -eq 5 ]; then echo "No failed tests to rerun"; exit 0; fi; \
+	exit $$rc
 
 test-streaming:  ## Smoke-test streaming entry point (import check)
 	uv run python -c "import streaming.main; print('streaming.main OK')"
@@ -51,14 +57,14 @@ dump-fixtures:  ## Dump test fixtures from database (requires DB to be running)
 # ── Formatting & linting ──────────────────────────────────────────────────────
 
 format:  ## Format, lint, and type-check all service folders
-	@uv run ruff format .
-	@uv run ruff check . --fix
-	@uv run mypy .
+	@uv run --extra dev ruff format .
+	@uv run --extra dev ruff check . --fix
+	@uv run --extra dev mypy .
 
 lint:  ## Check formatting, lint, and types without modifying files
-	@uv run ruff format . --check
-	@uv run ruff check .
-	@uv run mypy .
+	@uv run --extra dev ruff format . --check
+	@uv run --extra dev ruff check .
+	@uv run --extra dev mypy .
 
 # ── Migrations ────────────────────────────────────────────────────────────────
 
