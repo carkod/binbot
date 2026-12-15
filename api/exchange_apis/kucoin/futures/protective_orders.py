@@ -6,6 +6,7 @@ from typing import Type
 
 from kucoin_universal_sdk.generate.futures.order import (
     GetStopOrderListItems,
+    GetTradeHistoryItems,
     GetTradeHistoryReq,
 )
 from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
@@ -23,9 +24,7 @@ from pybinbot import (
     Position,
     Status,
     convert_to_kucoin_symbol,
-    decimal_places,
     resolve_tick_size,
-    round_numbers,
     stop_limit_price,
 )
 
@@ -205,62 +204,126 @@ class ProtectiveOrders(KucoinBaseBalance):
         start_at = self.active_bot.deal.opening_timestamp
         now_ms = int(time() * 1000)
 
-        fills = self.kucoin_futures_api.get_fills(
-            side=side,
-            symbol=self.kucoin_symbol,
-            start_at=start_at,
-            end_at=now_ms,
-        )
+        # Fetch both sides so fees can be replaced from authoritative history,
+        # rather than added again every time a flat position is reconciled.
+        history: dict[str, GetTradeHistoryItems] = {}
+        page = 1
+        while True:
+            fills = self.kucoin_futures_api.get_fills(
+                symbol=self.kucoin_symbol,
+                start_at=start_at,
+                end_at=now_ms,
+                current_page=page,
+                page_size=100,
+            )
+            for fill in fills.items or []:
+                if (
+                    not fill.trade_id
+                    or not fill.order_id
+                    or fill.side is None
+                    or fill.symbol != self.kucoin_symbol
+                    or float(fill.size or 0) <= 0
+                    or float(fill.price or 0) <= 0
+                ):
+                    raise BinbotErrors("Cannot backfill an incomplete exchange fill")
+                history[fill.trade_id] = fill
+            if page >= (fills.total_page or 1):
+                break
+            page += 1
+        closing_fills: dict[str, list[GetTradeHistoryItems]] = {}
+        for fill in history.values():
+            if fill.side is not None and fill.side.value == side.value:
+                closing_fills.setdefault(str(fill.order_id), []).append(fill)
         self.active_bot.add_log(
-            f"Fetched fills history to check for position updates. Number of fills found: {len(fills.items)}."
+            f"Fetched fills history to check for position updates. Number of fills found: {len(history)}."
         )
-        if len(fills.items) > 0:
-            total_qty = sum(abs(float(fill.size)) for fill in fills.items)
-            order_resp = fills.items[0]
-            total_notional = sum(
-                abs(float(fill.size)) * float(fill.price) for fill in fills.items
-            )
-            closing_price = (
-                round_numbers(
-                    total_notional / total_qty, decimal_places(self.tick_size)
+        if closing_fills:
+            bot = self.active_bot
+            intent = bot.deal.conditional_close_order
+            for order_id, executions in closing_fills.items():
+                quantity = sum(float(fill.size or 0) for fill in executions)
+                price = (
+                    sum(
+                        float(fill.size or 0) * float(fill.price or 0)
+                        for fill in executions
+                    )
+                    / quantity
                 )
-                if total_qty > 0
-                else float(order_resp.price)
-            )
-            if self.active_bot.position == Position.short:
-                deal_type = (
-                    DealType.take_profit
-                    if (closing_price < self.active_bot.deal.opening_price)
-                    else DealType.stop_loss
+                executed_at = max(
+                    int(fill.trade_time) // 1_000_000
+                    if fill.trade_time is not None
+                    else int(fill.created_at or 0)
+                    for fill in executions
                 )
-            else:
-                deal_type = (
-                    DealType.take_profit
-                    if (closing_price > self.active_bot.deal.opening_price)
-                    else DealType.stop_loss
+                order = next(
+                    (row for row in bot.orders if str(row.order_id) == order_id), None
                 )
-
-            exit_order = OrderModel(
-                order_id=order_resp.order_id,
-                order_type=order_resp.order_type.value,
-                pair=order_resp.symbol,
-                timestamp=order_resp.created_at,
-                order_side=order_resp.side.value,
-                qty=total_qty,
-                price=closing_price,
-                status=OrderStatus.FILLED,
-                # no data, assumed
-                time_in_force="GTC",
-                deal_type=deal_type,
+                if order is None:
+                    owned_intent = (
+                        intent
+                        if intent is not None and intent.order_id == order_id
+                        else None
+                    )
+                    first = executions[0]
+                    order = OrderModel(
+                        order_id=order_id,
+                        client_oid=owned_intent.client_oid
+                        if owned_intent is not None
+                        else None,
+                        requested_qty=owned_intent.requested_qty
+                        if owned_intent is not None
+                        else quantity,
+                        stop_price=owned_intent.stop_price
+                        if owned_intent is not None
+                        else 0,
+                        order_type=first.order_type.value
+                        if first.order_type is not None
+                        else "market",
+                        time_in_force="GTC",
+                        pair=self.kucoin_symbol,
+                        timestamp=executed_at,
+                        order_side=side.value,
+                        qty=quantity,
+                        price=price,
+                        status=(
+                            OrderStatus.PARTIALLY_FILLED
+                            if owned_intent is not None
+                            and quantity < owned_intent.requested_qty
+                            else OrderStatus.FILLED
+                        ),
+                        deal_type=owned_intent.deal_type
+                        if owned_intent is not None
+                        else DealType.panic_close,
+                    )
+                    bot.orders.append(order)
+                    if owned_intent is None:
+                        # Price alone cannot prove a stop filled. An external
+                        # manual close must never authorize an opposite trade.
+                        bot.deal.recovery_cancelled = True
+                if quantity < order.qty:
+                    raise BinbotErrors("Exchange fill history is behind recorded fills")
+                order.qty = quantity
+                order.price = price
+                if order.status not in self.TERMINAL_STOP_ORDER_STATUSES:
+                    order.status = (
+                        OrderStatus.FILLED
+                        if order.requested_qty > 0 and quantity >= order.requested_qty
+                        else OrderStatus.PARTIALLY_FILLED
+                    )
+                bot.deal.closing_timestamp = max(
+                    bot.deal.closing_timestamp, executed_at
+                )
+            self.active_bot.deal.closing_qty = sum(
+                float(fill.size or 0)
+                for executions in closing_fills.values()
+                for fill in executions
             )
-            self.active_bot.orders.append(exit_order)
-            self.active_bot.deal.closing_price = closing_price
-            self.active_bot.deal.closing_qty = total_qty
-            self.active_bot.deal.closing_timestamp = order_resp.created_at
-            self.active_bot.deal.total_commissions += float(order_resp.fee)
+            self.active_bot.deal.total_commissions = sum(
+                float(fill.fee or 0) for fill in history.values()
+            )
             self.active_bot.deal.current_position_qty = 0
             self.active_bot.add_log(
-                f"Position size updated from fills history. New size: {total_qty}."
+                f"Position size updated from fills history. New size: {self.active_bot.deal.closing_qty}."
             )
             self.finalize_close()
             return self.active_bot

@@ -50,6 +50,40 @@ or `pg_upgrade` with both server versions. Changing the image tag, renaming the
 data directory, or editing `PG_VERSION` does not upgrade a cluster. See the
 [upstream major-upgrade discussion](https://github.com/docker-library/postgres/issues/37).
 
+## Completed-bot protection cutover
+
+Before enabling the streaming selection that only loads `active`/`pending` bots,
+retire outstanding native protection belonging to already-completed futures bots.
+A reduce-only order cannot reopen a flat position, but it can reduce a later
+position on the same contract.
+
+Run the following command using the API service's exchange credentials and
+database configuration. The default mode only reads state and emits a JSON audit:
+
+```bash
+uv run --frozen python -m api.maintenance.retire_completed_protection
+```
+
+Review the report, pause new entries for the cutover, and apply the cancellations:
+
+```bash
+uv run --frozen python -m api.maintenance.retire_completed_protection --apply
+```
+
+Use `--bot-id <uuid>` to inspect or retire one completed bot. The command cancels
+only exact recorded exchange order IDs, including identities recovered through
+client IDs. It checks native stops and paginated active limits, confirms the
+result after cancellation, and preserves completed status and deal accounting.
+It never cancels all orders for a symbol or closes a position.
+
+Both modes exit nonzero while any live or unresolved order remains. Resolve
+those entries and repeat the audit until `outstanding` is zero before starting
+the new streaming worker and resuming entries. An `absent` result means the
+exact order is absent from both complete live-order lists; its historical status
+is left unchanged unless a cancellation or terminal exchange response confirms it.
+Keep the JSON report as the cutover record. This is a one-off operator command;
+completed bots are not added back to normal streaming selection.
+
 ## CVD in the cronjobs worker
 
 The cronjobs service starts continuous CVD collection alongside its scheduled

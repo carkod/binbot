@@ -166,6 +166,17 @@ Streaming reconciles its exit orders and confirms cancellation of the remaining
 protection before setting `completed`. Strategy updates and recovery handoff wait
 for this cleanup. Streaming selects only `active` and `pending` bots.
 
+When a flat position is backfilled from exchange executions, fills are paginated,
+deduplicated by trade ID and grouped by exchange order ID. Existing order rows
+are updated in place; closing quantity and weighted price never include both a
+history aggregate and the same recorded partial fill. Fees are replaced from
+the entry/exit history, so repeating the backfill does not add them again.
+Only a matching owned stop row or persisted conditional-stop identity establishes
+a stop-loss exit. Unmatched exchange closes are recorded as manual/panic exits
+and cancel recovery; a losing price alone never authorizes an opposite trade.
+Already-completed bots from before this completion rule require the
+[one-off protection cutover](deployment.md#completed-bot-protection-cutover).
+
 A TP edit made before its acknowledgement resolves is logged as deferred and
 reported as unapplied by activation. Activate again after `order_updates`
 resolves the identity to apply the new target or disable the order.
