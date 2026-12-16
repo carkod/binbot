@@ -95,7 +95,8 @@ def test_series_is_fetched_once_per_completed_candle_and_failures_are_not_cached
     rows = calm_then(swings, spread=2.5)
     boundary_ms = 50_000 * CANDLE_MS
     with patch(
-        "api.charts.btc_chop.completed_candles", side_effect=[RuntimeError, rows, rows]
+        "api.charts.btc_chop.KucoinFutures.get_completed_klines",
+        side_effect=[RuntimeError, rows, rows],
     ) as fetch:
         with pytest.raises(RuntimeError):
             btc_chop_series(boundary_ms)

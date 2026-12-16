@@ -42,10 +42,11 @@ vi.mock("../PlotlyChart", () => ({
 
 import { CHOP_SHADE } from "../../../utils/chopRuns";
 import BitcoinPriceCard from "../BitcoinPriceCard";
+import { BinanceKlineIntervals } from "../../../utils/enums";
 
 const btcCloseSeries = {
   symbol: "XBTUSDTM" as const,
-  interval: "15m" as const,
+  interval: BinanceKlineIntervals.FIFTEEN_MINUTES as const,
   timestamp: [
     "2026-08-10T09:45:00Z",
     "2026-08-10T10:00:00Z",
@@ -104,7 +105,7 @@ describeBlock("BitcoinPriceCard", () => {
 
     return {
       symbol: "BTC-USDT" as const,
-      interval: "15m" as const,
+      interval: BinanceKlineIntervals.FIFTEEN_MINUTES as const,
       timestamp: close.map((_, index) =>
         new Date(start + index * 15 * 60 * 1000).toISOString(),
       ),

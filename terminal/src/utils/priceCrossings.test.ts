@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BtcCloseSeries } from "../features/kucoinApiSlice";
 import { priceCrossingsSeries } from "./priceCrossings";
+import { BinanceKlineIntervals } from "./enums";
 
 const CANDLE_MS = 15 * 60 * 1000;
 
@@ -12,7 +13,7 @@ const series = (
   gapAt?: number,
 ): BtcCloseSeries => ({
   symbol: "XBTUSDTM",
-  interval: "15m",
+  interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
   timestamp: candles.map((_, index) =>
     new Date(
       (index + 1) * CANDLE_MS +

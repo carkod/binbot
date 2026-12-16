@@ -70,3 +70,24 @@ healthcheck:
 Keep the existing healthcheck timings. Removing the launcher reduces process
 overhead; measure the resulting container memory after rollout because Docker's
 memory accounting also includes file cache and kernel allocations.
+
+## KuCoin proxy cache and limit
+
+The `binbot_nginx` image serves the terminal and proxies the dashboard's
+`/kucoin*` calls to KuCoin. KuCoin counts public request weight per connecting
+IP (2000 per 30 s), so those calls spend the same quota as the streaming
+service. `nginx.conf` guards that quota. It is baked into the image, so a change
+needs a new image and no change to the host-managed Compose file.
+
+- **Cache.** Identical GET requests are cached for 30 s in
+  `/var/cache/nginx/kucoin` (50 MB, inside the container, cleared on deploy).
+  The order book, trades and tickers are never cached. Check a request with
+  `curl -sI https://terminal.binbot.in/kucoin-futures/api/v1/contracts/active`
+  and read `X-Cache-Status` (`MISS`, `HIT`, `BYPASS`).
+- **Limit.** Only requests that miss the cache reach KuCoin, through the
+  internal `/kucoin-upstream/` locations, at 5 requests per second with a burst
+  of 20. More requests get HTTP 429, and the terminal's candidate scan then
+  stops and shows partial coverage. One key covers the whole server, because
+  every request arrives from the host proxy.
+- **Roll back** by deploying the previous `binbot_nginx` image.
+- The build runs `nginx -t` on the image before it is pushed.

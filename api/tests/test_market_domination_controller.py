@@ -97,8 +97,44 @@ def test_ingest_market_breadth_uses_binance_ticker_payload():
     assert rows[0].source == ExchangeId.BINANCE.value
 
 
-def test_ingest_market_breadth_uses_kucoin_futures_contracts():
+@pytest.fixture
+def registered_btc_contract():
+    """Only registered KuCoin contracts get the 15m candle and open interest."""
+    with _make_session() as session:
+        session.add(SymbolTable(id="BTCUSDTM"))
+        session.flush()
+        session.add(
+            SymbolExchangeTable(symbol_id="BTCUSDTM", exchange_id=ExchangeId.KUCOIN)
+        )
+        session.commit()
+    yield
+    with _make_session() as session:
+        session.execute(
+            delete(SymbolExchangeTable).where(
+                col(SymbolExchangeTable.symbol_id) == "BTCUSDTM"
+            )
+        )
+        session.execute(delete(SymbolTable).where(col(SymbolTable.id) == "BTCUSDTM"))
+        session.commit()
+
+
+def test_ingest_market_breadth_uses_kucoin_futures_contracts(
+    monkeypatch, registered_btc_contract
+):
     session = _make_session()
+    scans = []
+
+    def fake_activity(_api, symbols, boundary_ms):
+        scans.append((symbols, boundary_ms))
+        return {
+            "BTCUSDTM": {
+                "turnover_15m": 1200.0,
+                "candle_price_change": 0.5,
+                "open_interest": 3400.0,
+            }
+        }
+
+    monkeypatch.setattr("api.charts.controllers.closed_candle_activity", fake_activity)
     controller = _make_controller(ExchangeId.KUCOIN, session, fiat="USDT")
     controller.kucoin_futures_api = Mock(
         spec=KucoinFutures,
@@ -154,9 +190,30 @@ def test_ingest_market_breadth_uses_kucoin_futures_contracts():
     assert inserted["total_volume"] == 700.0
     assert inserted["strength_index"] == pytest.approx(1 / 3)
     assert inserted["market_breadth"] == 0.0
-    price_samples = session.exec(select(FuturesPriceSampleTable)).all()
-    assert {sample.symbol for sample in price_samples} == {"BTCUSDTM", "ETHUSDTM"}
+    price_samples = {
+        sample.symbol: sample
+        for sample in session.exec(select(FuturesPriceSampleTable)).all()
+    }
+    assert set(price_samples) == {"BTCUSDTM", "ETHUSDTM"}
     assert inserted["source"] == ExchangeId.KUCOIN.value
+
+    [(symbols, boundary_ms)] = scans
+    assert symbols == ["BTCUSDTM"]
+    # The scan reads the candle that closed at the latest 15m boundary.
+    assert boundary_ms % (15 * 60_000) == 0
+    assert 0 <= inserted["timestamp"].timestamp() * 1000 - boundary_ms < 15 * 60_000
+    btc = price_samples["BTCUSDTM"]
+    assert (btc.turnover_15m, btc.candle_price_change, btc.open_interest) == (
+        1200.0,
+        0.5,
+        3400.0,
+    )
+    eth = price_samples["ETHUSDTM"]
+    assert (eth.turnover_15m, eth.candle_price_change, eth.open_interest) == (
+        None,
+        None,
+        None,
+    )
 
 
 def test_ingest_market_breadth_skips_duplicate_timestamp_source():

@@ -1,6 +1,9 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, cast
 
+from kucoin_universal_sdk.generate.futures.market.model_get_all_symbols_data import (
+    GetAllSymbolsData,
+)
 from pybinbot import ExchangeId, KucoinFutures
 from sqlalchemy import Table, case, func, select as sa_select
 from sqlmodel import Session, col, delete, select
@@ -13,6 +16,7 @@ from api.databases.tables.top_gainers_losers_series_table import (
     TopGainersLosersSeriesTable,
 )
 from api.databases.utils import get_db_session
+from api.exchange_apis.kucoin.futures.market_activity import ClosedCandleActivity
 from api.tools.config import Config
 
 
@@ -31,7 +35,7 @@ class TopGainersLosersSeriesCrud:
         self._external_session = session
 
     @staticmethod
-    def _has_active_market(contract: Any, fiat: str) -> bool:
+    def _has_active_market(contract: GetAllSymbolsData, fiat: str) -> bool:
         """
         Only rank live perpetual contracts settled in the configured fiat
         currency and with recent trading.
@@ -56,10 +60,16 @@ class TopGainersLosersSeriesCrud:
     def record_futures_prices(
         cls,
         session: Session,
-        contracts: Iterable[Any],
+        contracts: Iterable[GetAllSymbolsData],
         recorded_at: datetime,
+        activity: dict[str, ClosedCandleActivity] | None = None,
     ) -> None:
-        """Retain recent contract prices from an already fetched KuCoin response."""
+        """
+        Retain recent contract prices from an already fetched KuCoin response.
+        `activity` holds each symbol's closed 15m candle and open interest,
+        keyed by column name.
+        """
+        activity = activity or {}
         session.add_all(
             FuturesPriceSampleTable(
                 source=cls.SOURCE,
@@ -68,6 +78,7 @@ class TopGainersLosersSeriesCrud:
                 last_price=float(contract.last_trade_price),
                 price_change_percent=float(contract.price_chg_pct) * 100,
                 turnover_24h=float(contract.turnover_of24h),
+                **activity.get(contract.symbol, {}),
             )
             for contract in contracts
         )

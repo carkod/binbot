@@ -2,14 +2,24 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Iterable
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from api.charts.models import MarketBreadthSample
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.crud.market_breadth_crud import MarketBreadthCrud
 from api.databases.crud.top_gainers_losers_series_crud import TopGainersLosersSeriesCrud
 from api.databases.tables.market_breadth_table import MarketBreadthTable
+from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
+from api.databases.tables.symbol_table import SymbolTable
 from api.databases.utils import independent_session
+from api.exchange_apis.kucoin.futures.market_activity import (
+    INTERVAL_MS,
+    ClosedCandleActivity,
+    closed_candle_activity,
+)
+from kucoin_universal_sdk.generate.futures.market.model_get_all_symbols_data import (
+    GetAllSymbolsData,
+)
 from pybinbot import BinanceApi, ExchangeId, KucoinFutures
 from api.tools.config import Config
 from api.tools.utils import utc_now
@@ -131,14 +141,54 @@ class MarketDominationController:
             strength_index=strength_index,
         )
 
+    def registered_futures_symbols(self) -> set[str]:
+        """Active symbols that binbot trades on KuCoin."""
+        return set(
+            self.session.exec(
+                select(SymbolTable.id)
+                .join(
+                    SymbolExchangeTable,
+                    col(SymbolExchangeTable.symbol_id) == col(SymbolTable.id),
+                )
+                .where(
+                    SymbolExchangeTable.exchange_id == ExchangeId.KUCOIN,
+                    col(SymbolTable.active).is_(True),
+                )
+            ).all()
+        )
+
     def ingest_market_breadth(self) -> dict[str, Any] | None:
         """
-        Capture one market-breadth sample. Called every 15 min by the cron.
+        Capture one market-breadth sample. Called just after each 15m boundary
+        by the cron. On KuCoin it also stores, for each registered contract,
+        the candle that closed at that boundary and the open interest.
         """
+        active_contracts: list[GetAllSymbolsData] = []
+        activity: dict[str, ClosedCandleActivity] = {}
         if self.exchange == ExchangeId.KUCOIN:
             response = self.kucoin_futures_api.futures_market_api.get_all_symbols()
             market_tickers = response.data or []
             fallback_timestamp = utc_now()
+            active_contracts = [
+                contract
+                for contract in market_tickers
+                if TopGainersLosersSeriesCrud._has_active_market(
+                    contract, self.autotrade_settings.fiat
+                )
+            ]
+            registered = self.registered_futures_symbols()
+            boundary_ms = (
+                int(fallback_timestamp.timestamp() * 1000) // INTERVAL_MS * INTERVAL_MS
+            )
+            activity = closed_candle_activity(
+                self.kucoin_futures_api,
+                sorted(
+                    contract.symbol
+                    for contract in active_contracts
+                    if contract.symbol is not None and contract.symbol in registered
+                ),
+                boundary_ms,
+            )
         else:
             ticker_data = self.binance_api.ticker_24()
             market_tickers = ticker_data or []
@@ -163,15 +213,11 @@ class MarketDominationController:
         self.session.add(row)
         try:
             if self.exchange == ExchangeId.KUCOIN:
-                active_contracts = [
-                    contract
-                    for contract in market_tickers
-                    if TopGainersLosersSeriesCrud._has_active_market(
-                        contract, self.autotrade_settings.fiat
-                    )
-                ]
                 TopGainersLosersSeriesCrud.record_futures_prices(
-                    self.session, active_contracts, market_breadth_sample.timestamp
+                    self.session,
+                    active_contracts,
+                    market_breadth_sample.timestamp,
+                    activity,
                 )
             self.session.commit()
         except IntegrityError as exc:

@@ -6,6 +6,8 @@ import {
 import { vi } from "vitest";
 import { configureStore } from "@reduxjs/toolkit";
 import { kucoinApiSlice, transformBtcCloseSeries } from "./kucoinApiSlice";
+import { setKucoinTransport } from "../utils/kucoinTransport";
+import { BinanceKlineIntervals } from "../utils/enums";
 
 describeBlock("transformBtcCloseSeries", () => {
   testCase(
@@ -21,7 +23,7 @@ describeBlock("transformBtcCloseSeries", () => {
 
       expectValue(result).toEqual({
         symbol: "XBTUSDTM",
-        interval: "15m",
+        interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
         timestamp: [
           new Date(1710000900000).toISOString(),
           new Date(1710001800000).toISOString(),
@@ -120,6 +122,51 @@ describeBlock("futuresLiquidity query", () => {
           "/kucoin-futures/api/v1/contracts/KGENUSDTM",
         ],
       );
+    },
+  );
+
+  testCase(
+    "sends every request through the KuCoin transport, not the global fetch",
+    async () => {
+      vi.stubGlobal("Request", MockRequest);
+
+      const globalFetch = vi.fn();
+
+      vi.stubGlobal("fetch", globalFetch);
+
+      const transport = vi.fn(async (request: MockRequest) => {
+        const isBook = request.url.includes("/level2/depth100");
+
+        return new Response(
+          JSON.stringify(isBook ? bookResponse : contractResponse),
+          { headers: { "content-type": "application/json" } },
+        );
+      });
+
+      setKucoinTransport(transport as unknown as typeof fetch);
+
+      const store = configureStore({
+        reducer: { [kucoinApiSlice.reducerPath]: kucoinApiSlice.reducer },
+        middleware: (getDefaultMiddleware) =>
+          getDefaultMiddleware().concat(kucoinApiSlice.middleware),
+      });
+
+      try {
+        await store.dispatch(
+          kucoinApiSlice.endpoints.futuresLiquidity.initiate("KGENUSDTM"),
+        );
+      } finally {
+        setKucoinTransport(null);
+        store.dispatch(kucoinApiSlice.util.resetApiState());
+      }
+
+      expectValue(transport.mock.calls.map(([request]) => request.url)).toEqual(
+        [
+          "/kucoin-futures/api/v1/level2/depth100?symbol=KGENUSDTM",
+          "/kucoin-futures/api/v1/contracts/KGENUSDTM",
+        ],
+      );
+      expectValue(globalFetch).not.toHaveBeenCalled();
     },
   );
 
@@ -299,179 +346,4 @@ describeBlock("btcWeekCloseSeries query", () => {
     });
     expectValue(result.data).toBeUndefined();
   });
-});
-
-describeBlock("candidateRankings query", () => {
-  const asOf = 1_800_000_000_000;
-
-  const interval = 900_000;
-
-  const contract = {
-    symbol: "XBTUSDTM",
-    status: "Open",
-    quoteCurrency: "USDT",
-    settleCurrency: "USDT",
-    isInverse: false,
-    expireDate: null,
-    turnoverOf24h: 10000,
-    fundingFeeRate: 0.0001,
-  };
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
-  async function runScan(
-    options: {
-      interestStatus?: number;
-      candlesCode?: string;
-      contractsCode?: string;
-    } = {},
-  ) {
-    vi.spyOn(Date, "now").mockReturnValue(asOf + 30_000);
-    vi.stubGlobal("Request", MockRequest);
-
-    const fetchMock = vi.fn(async (request: MockRequest) => {
-      const active = request.url.includes("/contracts/active");
-
-      const interest = request.url.includes("/open-interest");
-
-      const response = active
-        ? {
-            code: options.contractsCode ?? "200000",
-            data: [
-              contract,
-              { ...contract, symbol: "ETHUSDTM", turnoverOf24h: 1000 },
-            ],
-          }
-        : interest
-          ? {
-              code: "200000",
-              data: Array.from({ length: 10 }, (_, i) => ({
-                ts: asOf - i * interval,
-                openInterest: String(100 - i),
-              })),
-            }
-          : {
-              code: options.candlesCode ?? "200000",
-              data: Array.from({ length: 98 }, (_, i) => [
-                asOf - (97 - i) * interval,
-                100,
-                110,
-                90,
-                101,
-                10000,
-                i === 96 ? 200 : 100,
-              ]),
-            };
-
-      return new Response(JSON.stringify(response), {
-        status: interest ? (options.interestStatus ?? 200) : 200,
-        headers: { "content-type": "application/json" },
-      });
-    });
-
-    vi.stubGlobal("fetch", fetchMock);
-
-    const store = configureStore({
-      reducer: { [kucoinApiSlice.reducerPath]: kucoinApiSlice.reducer },
-      middleware: (getDefaultMiddleware) =>
-        getDefaultMiddleware().concat(kucoinApiSlice.middleware),
-    });
-
-    const result = await store.dispatch(
-      kucoinApiSlice.endpoints.candidateRankings.initiate([
-        "XBTUSDTM",
-        "ETHUSDTM",
-      ]),
-    );
-
-    store.dispatch(kucoinApiSlice.util.resetApiState());
-    return { result, fetchMock };
-  }
-
-  testCase(
-    "scans all eligible contracts through existing proxies with bounded, aligned windows",
-    async () => {
-      const { result, fetchMock } = await runScan();
-
-      expectValue(result.data).toMatchObject({
-        asOf,
-        eligible: 2,
-        turnoverFailures: 0,
-        openInterestFailures: 0,
-        rateLimited: false,
-      });
-      expectValue(result.data.turnover).toHaveLength(2);
-      expectValue(result.data.turnover[0].relativeTurnover).toBe(2);
-      expectValue(result.data.openInterest).toHaveLength(2);
-
-      const urls = fetchMock.mock.calls.map(
-        ([request]) => new URL(request.url, "http://localhost"),
-      );
-
-      expectValue(urls.map((url) => url.pathname)).toEqual([
-        "/kucoin-futures/api/v1/contracts/active",
-        "/kucoin-futures/api/v1/kline/query",
-        "/kucoin/api/ua/v2/market/open-interest",
-        "/kucoin-futures/api/v1/kline/query",
-        "/kucoin/api/ua/v2/market/open-interest",
-      ]);
-      expectValue(Object.fromEntries(urls[1].searchParams)).toEqual({
-        symbol: "XBTUSDTM",
-        granularity: "15",
-        from: String(asOf - 97 * interval),
-        to: String(asOf),
-      });
-      expectValue(Object.fromEntries(urls[2].searchParams)).toEqual({
-        symbol: "XBTUSDTM",
-        interval: "15min",
-        pageSize: "10",
-        startAt: String(asOf - 9 * interval),
-        endAt: String(asOf),
-      });
-    },
-  );
-
-  testCase(
-    "preserves OI coverage when candle requests fail with HTTP success",
-    async () => {
-      const { result } = await runScan({ candlesCode: "400100" });
-
-      expectValue(result.data).toMatchObject({
-        turnover: [],
-        turnoverFailures: 2,
-        openInterestFailures: 0,
-      });
-      expectValue(result.data.openInterest).toHaveLength(2);
-    },
-  );
-
-  testCase(
-    "stops on rate limits and reports partial coverage instead of flooding remaining symbols",
-    async () => {
-      const { result, fetchMock } = await runScan({ interestStatus: 429 });
-
-      expectValue(fetchMock).toHaveBeenCalledTimes(3);
-      expectValue(result.data).toMatchObject({
-        eligible: 2,
-        rateLimited: true,
-        openInterestFailures: 1,
-        openInterest: [],
-      });
-      expectValue(result.data.turnover).toHaveLength(1);
-    },
-  );
-
-  testCase(
-    "reports a failed contracts feed instead of presenting an empty eligible universe",
-    async () => {
-      const { result, fetchMock } = await runScan({ contractsCode: "400100" });
-
-      expectValue(fetchMock).toHaveBeenCalledTimes(1);
-      expectValue(result.error).toMatchObject({ status: "CUSTOM_ERROR" });
-      expectValue(result.data).toBeUndefined();
-    },
-  );
 });

@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { useGetSettingsQuery } from "../../features/autotradeApiSlice";
-import { ExchangeId, MarketType } from "../../utils/enums";
+import {
+  BinanceKlineIntervals,
+  ExchangeId,
+  KucoinKlineIntervals,
+  MarketType,
+} from "../../utils/enums";
+import { kucoinFetch, kucoinPath } from "../../utils/kucoinTransport";
 import { floorToMultiple } from "../../utils/math";
 import {
   calculateRiskBeta,
@@ -28,20 +34,20 @@ export async function loadCandles(
       to: String(completedBefore - 1),
     });
 
-    url = `/kucoin-futures/api/v1/kline/query?${params}`;
+    url = kucoinPath("futures", `/api/v1/kline/query?${params}`);
   } else if (exchange === ExchangeId.KUCOIN) {
     const params = new URLSearchParams({
       symbol,
-      type: "15min",
+      type: KucoinKlineIntervals.FIFTEEN_MINUTES,
       startAt: String(Math.floor(start / 1000)),
       endAt: String(Math.floor((completedBefore - 1) / 1000)),
     });
 
-    url = `/kucoin/api/v1/market/candles?${params}`;
+    url = kucoinPath("spot", `/api/v1/market/candles?${params}`);
   } else {
     const params = new URLSearchParams({
       symbol,
-      interval: "15m",
+      interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
       limit: String(RISK_BETA_CANDLE_COUNT),
       endTime: String(completedBefore - 1),
     });
@@ -49,7 +55,10 @@ export async function loadCandles(
     url = `/binance/api/v3/klines?${params}`;
   }
 
-  const response = await fetch(url, { signal });
+  // Binance is not behind the KuCoin transport.
+  const send = futures || exchange === ExchangeId.KUCOIN ? kucoinFetch : fetch;
+
+  const response = await send(url, { signal });
 
   if (!response.ok)
     throw new Error(`Risk beta data request failed: ${response.status}`);

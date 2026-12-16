@@ -12,6 +12,7 @@ import {
   setField,
 } from "../../features/bots/botSlice";
 import { dealColors, updateTimescaleMarks } from "../../utils/charting";
+import { kucoinFetch } from "../../utils/kucoinTransport";
 import {
   canEditConditionalEntry,
   entryReferencePrice,
@@ -364,6 +365,9 @@ const ChartContainer: FC<{
             onTick={(tick) => updatedPrice(parseFloat(tick.close))}
             getLatestBar={(bar) => handleInitialPrice(parseFloat(bar[3]))}
             exchange={exchangeState}
+            fetchFn={
+              exchangeState === Exchange.KUCOIN ? kucoinFetch : undefined
+            }
             style={{ minHeight: "100%", height: "600px", width: "100%" }}
           />
         )}

@@ -1,5 +1,7 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import { getApiErrorMessage, notifification } from "../utils/api";
+import { kucoinFetch, kucoinPath } from "../utils/kucoinTransport";
+import { BinanceKlineIntervals, KucoinKlineIntervals } from "../utils/enums";
 import { floatSafe } from "../utils/math";
 import {
   analyzeKucoinOrderBook,
@@ -7,19 +9,6 @@ import {
   type ObiSnapshot,
 } from "./kucoinLiquidity";
 import type { KucoinMarketTrade } from "./kucoinTrades";
-import {
-  CANDIDATE_INTERVAL_MS,
-  TURNOVER_BASELINE_BARS,
-  eligibleCandidateContracts,
-  openInterestAcceleration,
-  relativeTurnover,
-} from "./candidateRankings";
-import type {
-  CandidateCandle,
-  CandidateContract,
-  CandidateRankings,
-  OpenInterestPoint,
-} from "./candidateRankings";
 
 export interface KucoinFuturesTicker24 {
   sequence: number;
@@ -57,7 +46,7 @@ type KucoinFuturesKlineResponse = {
 
 export interface BtcCloseSeries {
   symbol: "XBTUSDTM" | "BTC-USDT";
-  interval: "15m";
+  interval: BinanceKlineIntervals.FIFTEEN_MINUTES;
   timestamp: string[];
   high: number[];
   low: number[];
@@ -78,7 +67,7 @@ export const transformBtcCloseSeries = ({
 
   return {
     symbol: "XBTUSDTM",
-    interval: "15m",
+    interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
     timestamp: chronologicalCandles.map(([timestamp]) =>
       new Date(timestamp + FIFTEEN_MINUTES_MS).toISOString(),
     ),
@@ -124,7 +113,7 @@ export const transformBtcSpotWeek = (
 
   return {
     symbol: "BTC-USDT",
-    interval: "15m",
+    interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
     timestamp: latest.map(({ closeTime }) => new Date(closeTime).toISOString()),
     high: latest.map(({ high }) => high),
     low: latest.map(({ low }) => low),
@@ -133,9 +122,10 @@ export const transformBtcSpotWeek = (
 };
 
 /** KuCoin spot API, which returns up to 1,500 candles a request. */
-const kucoinSpotBaseQuery = fetchBaseQuery({ baseUrl: "/kucoin/api/v1" });
-
-const kucoinPublicBaseQuery = fetchBaseQuery({ baseUrl: "/", timeout: 10_000 });
+const kucoinSpotBaseQuery = fetchBaseQuery({
+  baseUrl: kucoinPath("spot", "/api/v1"),
+  fetchFn: kucoinFetch,
+});
 
 /**
  * Kucoin Futures API slice
@@ -145,155 +135,11 @@ const kucoinPublicBaseQuery = fetchBaseQuery({ baseUrl: "/", timeout: 10_000 });
  */
 export const kucoinApiSlice = createApi({
   baseQuery: fetchBaseQuery({
-    baseUrl: "/kucoin-futures/api/v1",
+    baseUrl: kucoinPath("futures", "/api/v1"),
+    fetchFn: kucoinFetch,
   }),
   reducerPath: "kucoinApi",
   endpoints: (build) => ({
-    candidateRankings: build.query<CandidateRankings, string[]>({
-      async queryFn(symbols, api, extraOptions) {
-        const asOf =
-          Math.floor(Date.now() / CANDIDATE_INTERVAL_MS) *
-          CANDIDATE_INTERVAL_MS;
-
-        const contractsResult = await kucoinPublicBaseQuery(
-          "/kucoin-futures/api/v1/contracts/active",
-          api,
-          extraOptions,
-        );
-
-        if (contractsResult.error) return { error: contractsResult.error };
-
-        const contractsResponse = contractsResult.data as {
-          code: string;
-          data?: CandidateContract[];
-        };
-
-        if (
-          contractsResponse?.code !== "200000" ||
-          !Array.isArray(contractsResponse.data)
-        ) {
-          return {
-            error: {
-              status: "CUSTOM_ERROR",
-              error: "KuCoin active contracts unavailable",
-            },
-          };
-        }
-
-        const contracts = eligibleCandidateContracts(
-          contractsResponse.data,
-          symbols,
-        );
-
-        const result: CandidateRankings = {
-          asOf,
-          eligible: contracts.length,
-          turnover: [],
-          openInterest: [],
-          turnoverFailures: 0,
-          openInterestFailures: 0,
-          rateLimited: false,
-        };
-
-        for (const contract of contracts) {
-          if (api.signal.aborted)
-            return {
-              error: { status: "CUSTOM_ERROR", error: "Scan cancelled" },
-            };
-
-          const [candles, interest] = await Promise.all([
-            kucoinPublicBaseQuery(
-              {
-                url: "/kucoin-futures/api/v1/kline/query",
-                params: {
-                  symbol: contract.symbol,
-                  granularity: 15,
-                  from:
-                    asOf - (TURNOVER_BASELINE_BARS + 1) * CANDIDATE_INTERVAL_MS,
-                  to: asOf,
-                },
-              },
-              api,
-              extraOptions,
-            ),
-            kucoinPublicBaseQuery(
-              {
-                url: "/kucoin/api/ua/v2/market/open-interest",
-                params: {
-                  symbol: contract.symbol,
-                  interval: "15min",
-                  pageSize: 10,
-                  startAt: asOf - 9 * CANDIDATE_INTERVAL_MS,
-                  endAt: asOf,
-                },
-              },
-              api,
-              extraOptions,
-            ),
-          ]);
-
-          const candleResponse = candles.data as
-            { code: string; data?: CandidateCandle[] } | undefined;
-
-          const interestResponse = interest.data as
-            { code: string; data?: OpenInterestPoint[] } | undefined;
-
-          if (
-            candleResponse?.code === "200000" &&
-            Array.isArray(candleResponse.data)
-          ) {
-            const ranking = relativeTurnover(
-              contract.symbol,
-              candleResponse.data,
-              asOf,
-            );
-
-            if (ranking) result.turnover.push(ranking);
-          } else {
-            result.turnoverFailures += 1;
-          }
-          if (
-            interestResponse?.code === "200000" &&
-            Array.isArray(interestResponse.data)
-          ) {
-            const ranking = openInterestAcceleration(
-              contract,
-              interestResponse.data,
-              asOf,
-            );
-
-            if (ranking) result.openInterest.push(ranking);
-          } else {
-            result.openInterestFailures += 1;
-          }
-          // Stop a rate-limited scan instead of repeatedly hitting the same pool.
-          if (
-            [candles, interest].some(
-              (response) =>
-                response.error?.status === 429 ||
-                (response.data as { code?: string })?.code === "429000",
-            )
-          ) {
-            result.rateLimited = true;
-            break;
-          }
-          // One pair at a time; OI weight 10 + klines weight 3, at most 43/s.
-          // Aborting a scan also clears its pending pacing timer.
-          await new Promise<void>((resolve) => {
-            const finish = () => {
-              clearTimeout(timer);
-              api.signal.removeEventListener("abort", finish);
-              resolve();
-            };
-
-            const timer = setTimeout(finish, 300);
-
-            api.signal.addEventListener("abort", finish, { once: true });
-          });
-        }
-        return { data: result };
-      },
-    }),
     futuresLiquidity: build.query<ObiSnapshot, string>({
       async queryFn(symbol, _api, _extraOptions, baseQuery) {
         const [bookResult, contractResult] = await Promise.all([
@@ -393,7 +239,7 @@ export const kucoinApiSlice = createApi({
             url: "/market/candles",
             params: {
               symbol: "BTC-USDT",
-              type: "15min",
+              type: KucoinKlineIntervals.FIFTEEN_MINUTES,
               startAt: endAt - (BTC_WEEK_CANDLES * FIFTEEN_MINUTES_MS) / 1000,
               endAt,
             },
@@ -488,7 +334,6 @@ export const kucoinApiSlice = createApi({
 });
 
 export const {
-  useCandidateRankingsQuery,
   useFuturesLiquidityQuery,
   useBtcCloseSeriesQuery,
   useBtcWeekCloseSeriesQuery,

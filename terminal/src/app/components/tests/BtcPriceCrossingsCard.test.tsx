@@ -14,13 +14,14 @@ const plotlyChartMock = vi.hoisted(() =>
 vi.mock("../PlotlyChart", () => ({ default: plotlyChartMock }));
 
 import BtcPriceCrossingsCard from "../BtcPriceCrossingsCard";
+import { BinanceKlineIntervals } from "../../../utils/enums";
 
 const CANDLE_MS = 15 * 60 * 1000;
 
 /** Thirty contiguous candles: the last six bars each have 24 candles spanning them. */
 const series = (spread: number, count = 30): BtcCloseSeries => ({
   symbol: "XBTUSDTM",
-  interval: "15m",
+  interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
   timestamp: Array.from({ length: count }, (_, index) =>
     new Date((index + 1) * CANDLE_MS).toISOString(),
   ),

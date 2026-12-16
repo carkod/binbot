@@ -23,6 +23,7 @@ import {
   returnBadgeBg,
   statusBadgeBg,
 } from "../../utils/grid-ladder";
+import { kucoinFetch } from "../../utils/kucoinTransport";
 import { roundDecimals } from "../../utils/math";
 
 const GridLadderDetail: FC = () => {
@@ -149,6 +150,7 @@ const GridLadderDetail: FC = () => {
               onTick={(tick) => updateCurrentPrice(parseFloat(tick.close))}
               getLatestBar={(bar) => updateCurrentPrice(parseFloat(bar[3]))}
               exchange={exchange}
+              fetchFn={exchange === Exchange.KUCOIN ? kucoinFetch : undefined}
               style={{ minHeight: "100%", height: "600px", width: "100%" }}
             />
           </Box>

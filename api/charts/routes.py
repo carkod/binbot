@@ -14,8 +14,11 @@ from api.charts.btc_chop import (
 )
 from api.charts.models import BtcChopResponse, CvdSymbolResponse
 from api.databases.crud.cvd_crud import query_cvd_symbol
+from api.databases.crud.futures_market_activity_crud import (
+    query_futures_market_activity,
+)
 from api.databases.crud.weekly_report_crud import WeeklyReportCrud
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
 from api.databases.crud.top_gainers_losers_series_crud import (
     TopGainersLosersSeriesCrud,
@@ -28,14 +31,14 @@ from api.tools.handle_error import (
 from api.charts.controllers import MarketDominationController
 from api.charts.models import (
     FastestMoversResponse,
+    FuturesMarketActivityResponse,
     GainersLosersAggregateResponse,
     GainersLosersSeriesResponse,
     StoredWeeklyReport,
     WeeklyReport,
     WeeklyReportResponse,
 )
-from pybinbot import FuturesMarketSnapshot, MarketBreadthSeriesResponse, MarketType
-from api.exchange_apis.kucoin.futures.market_context import futures_market_snapshot
+from pybinbot import MarketBreadthSeriesResponse, MarketType
 from api.user.models.user import UserTokenData
 from api.user.services.auth import get_current_user
 
@@ -43,18 +46,31 @@ charts_blueprint = APIRouter()
 
 
 @charts_blueprint.get(
-    "/futures-market",
-    response_model=FuturesMarketSnapshot,
+    "/futures-market-activity",
     tags=["charts"],
-    description="Aggregate reusable KuCoin market sources. Books/tape are reused for two seconds, contract metadata for fifteen seconds, and completed candle windows until the next candle boundary. Concurrent reads share the same fetch per API process. Each source retains its original observation timestamp; failures are not cached.",
+    summary="Relative turnover and open-interest acceleration for every stored KuCoin futures contract",
+    description="""
+    Reads the 15m candle turnover, candle price change and open interest that
+    the market breadth cron stores just after each 15m boundary. No exchange
+    calls. `as_of` is the latest stored boundary.
+
+    `relative_turnover` is the latest closed candle's USDT turnover divided by
+    the mean of the 96 candles before it. OI growth compares open interest now
+    with 15m and 1h before; acceleration subtracts the growth of the equal
+    window before that, in percentage points. A metric is null when any sample
+    in its window is missing, so a new listing has no turnover metric for 24h.
+    """,
+    response_model=FuturesMarketActivityResponse,
 )
-def get_futures_market(
-    response: Response,
-    symbol: str = Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9]+$"),
+def get_futures_market_activity(
+    session: Session = Depends(get_session),
     _: UserTokenData = Depends(get_current_user),
 ):
-    response.headers["Cache-Control"] = "no-store"
-    return futures_market_snapshot(symbol.upper())
+    return {
+        "data": query_futures_market_activity(session),
+        "message": "Successfully retrieved futures market activity.",
+        "error": 0,
+    }
 
 
 @charts_blueprint.get(
