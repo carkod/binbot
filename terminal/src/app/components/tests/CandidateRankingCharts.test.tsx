@@ -2,14 +2,18 @@ import "@testing-library/jest-dom";
 import { fireEvent, render, screen, within } from "../../../utils/render";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
-import { useCandidateRankingsQuery } from "../../../features/kucoinApiSlice";
 import { useGetSymbolsQuery } from "../../../features/symbolsApiSlice";
-import type { FastestMoversSnapshot } from "../../../features/marketApiSlice";
+import {
+  useFuturesMarketActivityQuery,
+  type FastestMoversSnapshot,
+  type FuturesMarketActivity,
+  type FuturesMarketActivityEntry,
+} from "../../../features/marketApiSlice";
 import { RANK_HISTORY_KEY } from "../../../features/rankAcceleration";
 import CandidateRankingCharts from "../CandidateRankingCharts";
 
-vi.mock("../../../features/kucoinApiSlice", () => ({
-  useCandidateRankingsQuery: vi.fn(),
+vi.mock("../../../features/marketApiSlice", () => ({
+  useFuturesMarketActivityQuery: vi.fn(),
 }));
 vi.mock("../../../features/symbolsApiSlice", () => ({
   useGetSymbolsQuery: vi.fn(),
@@ -44,47 +48,69 @@ const snapshot = (at = NOW): FastestMoversSnapshot => ({
   losers: [],
 });
 
-const scan = {
-  asOf: NOW,
-  eligible: 2,
-  rateLimited: false,
-  turnoverFailures: 0,
-  openInterestFailures: 1,
-  turnover: [
-    {
-      symbol: "G6USDTM",
-      relativeTurnover: 2,
-      turnover: 200,
-      baseline: 100,
-      priceChange: 1,
-    },
-    {
-      symbol: "G7USDTM",
-      relativeTurnover: 4,
-      turnover: 400,
-      baseline: 100,
-      priceChange: -1,
-    },
+const entry = (
+  symbol: string,
+  values: Partial<FuturesMarketActivityEntry>,
+): FuturesMarketActivityEntry => ({
+  symbol,
+  candle_price_change: null,
+  turnover_15m: null,
+  turnover_baseline: null,
+  relative_turnover: null,
+  open_interest: null,
+  oi_growth_15m: null,
+  oi_acceleration_15m: null,
+  oi_growth_1h: null,
+  oi_acceleration_1h: null,
+  ...values,
+});
+
+const activity = (asOf = NOW - 120_000): FuturesMarketActivity => ({
+  as_of: new Date(asOf).toISOString(),
+  symbols: [
+    entry("G6USDTM", {
+      candle_price_change: 1,
+      turnover_15m: 200,
+      turnover_baseline: 100,
+      relative_turnover: 2,
+      open_interest: 1000,
+      oi_growth_15m: 4,
+      oi_acceleration_15m: 3,
+      oi_growth_1h: 8,
+      oi_acceleration_1h: -2,
+    }),
+    // A gap in its OI history: ranked by turnover only.
+    entry("G7USDTM", {
+      candle_price_change: -1,
+      turnover_15m: 400,
+      turnover_baseline: 100,
+      relative_turnover: 4,
+    }),
+    entry("OIONLYUSDTM", {
+      open_interest: 500,
+      oi_growth_15m: 2,
+      oi_acceleration_15m: 1,
+      oi_growth_1h: 10,
+      oi_acceleration_1h: 4,
+    }),
+    // Stored, but not an eligible symbol.
+    entry("G9USDTM", {
+      candle_price_change: 1,
+      turnover_15m: 900,
+      turnover_baseline: 100,
+      relative_turnover: 9,
+    }),
   ],
-  openInterest: [
-    {
-      symbol: "G6USDTM",
-      growth15m: 4,
-      acceleration15m: 3,
-      growth1h: 8,
-      acceleration1h: -2,
-      fundingRate: 0.01,
-    },
-    {
-      symbol: "G7USDTM",
-      growth15m: 2,
-      acceleration15m: 1,
-      growth1h: 10,
-      acceleration1h: 4,
-      fundingRate: null,
-    },
-  ],
-};
+});
+
+const activityQuery = (
+  result: Partial<ReturnType<typeof useFuturesMarketActivityQuery>>,
+) =>
+  vi
+    .mocked(useFuturesMarketActivityQuery)
+    .mockReturnValue(
+      result as ReturnType<typeof useFuturesMarketActivityQuery>,
+    );
 
 const chartData = (index: number) =>
   JSON.parse(
@@ -96,8 +122,8 @@ describe("dashboard candidate charts", () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
     localStorage.clear();
     vi.mocked(useGetSymbolsQuery).mockReturnValue({
-      data: [6, 7].map((i) => ({
-        id: `G${i}USDTM`,
+      data: ["G6USDTM", "G7USDTM", "OIONLYUSDTM"].map((id) => ({
+        id,
         active: true,
         quote_asset: "USDT",
         exchange_id: "kucoin",
@@ -106,16 +132,12 @@ describe("dashboard candidate charts", () => {
       })),
       isLoading: false,
     } as unknown as ReturnType<typeof useGetSymbolsQuery>);
-    vi.mocked(useCandidateRankingsQuery).mockReturnValue({
-      currentData: scan,
-      isLoading: false,
-      isFetching: false,
-    } as unknown as ReturnType<typeof useCandidateRankingsQuery>);
+    activityQuery({ data: activity(), isLoading: false, isFetching: false });
   });
 
   afterEach(() => vi.restoreAllMocks());
 
-  it("ranks turnover and OI, shows coverage, and switches OI windows", () => {
+  it("ranks eligible stored turnover and OI, shows coverage, and switches OI windows", () => {
     render(
       <MemoryRouter>
         <CandidateRankingCharts fastestMovers={snapshot()} />
@@ -123,14 +145,32 @@ describe("dashboard candidate charts", () => {
     );
     expect(chartData(0).y).toEqual(["G7USDTM", "G6USDTM"]);
     expect(chartData(0).x).toEqual([4, 2]);
+    expect(chartData(1).y).toEqual(["G6USDTM", "OIONLYUSDTM"]);
     expect(chartData(1).x).toEqual([3, 1]);
-    expect(screen.getByText(/1 requests failed/)).toBeInTheDocument();
+    expect(
+      screen.getAllByText(/Coverage: 2\/3 eligible contracts · As of/),
+    ).toHaveLength(2);
     fireEvent.click(screen.getByLabelText("1h", { selector: "input" }));
-    expect(chartData(1).y).toEqual(["G7USDTM", "G6USDTM"]);
+    expect(chartData(1).y).toEqual(["OIONLYUSDTM", "G6USDTM"]);
     expect(chartData(1).x).toEqual([4, -2]);
+    expect(useFuturesMarketActivityQuery).toHaveBeenCalledWith(undefined, {
+      pollingInterval: 300_000,
+    });
     expect(useGetSymbolsQuery).toHaveBeenCalledWith(
       { market_type: "FUTURES", active: true },
       { pollingInterval: 300_000 },
+    );
+  });
+
+  it("warns when the stored activity is stale", () => {
+    activityQuery({ data: activity(NOW - 36 * 60_000) });
+    render(
+      <MemoryRouter>
+        <CandidateRankingCharts fastestMovers={snapshot()} />
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByText(/Stored market activity is stale/)).toHaveLength(
+      2,
     );
   });
 
@@ -153,11 +193,8 @@ describe("dashboard candidate charts", () => {
     expect(JSON.parse(localStorage.getItem(RANK_HISTORY_KEY))).toHaveLength(2);
   });
 
-  it("renders scan loading states and explains a failed refresh while keeping existing charts", () => {
-    vi.mocked(useCandidateRankingsQuery).mockReturnValue({
-      isLoading: true,
-      isFetching: true,
-    } as unknown as ReturnType<typeof useCandidateRankingsQuery>);
+  it("renders loading states and explains a failed refresh while keeping existing charts", () => {
+    activityQuery({ isLoading: true, isFetching: true });
 
     const { rerender } = render(
       <MemoryRouter>
@@ -173,27 +210,23 @@ describe("dashboard candidate charts", () => {
         name: "Loading open-interest acceleration...",
       }),
     ).toBeInTheDocument();
-    vi.mocked(useCandidateRankingsQuery).mockReturnValue({
-      currentData: scan,
-      isError: true,
-    } as unknown as ReturnType<typeof useCandidateRankingsQuery>);
+    activityQuery({ data: activity(), isError: true });
     rerender(
       <MemoryRouter>
         <CandidateRankingCharts fastestMovers={snapshot()} />
       </MemoryRouter>,
     );
     expect(screen.getAllByTestId("candidate-plot")).toHaveLength(3);
-    expect(screen.getAllByText(/KuCoin scan failed/)).toHaveLength(2);
+    expect(
+      screen.getAllByText(/Market activity could not be loaded/),
+    ).toHaveLength(2);
   });
 
-  it("reports empty eligible universes without starting a public scan", () => {
+  it("reports an empty eligible universe", () => {
     vi.mocked(useGetSymbolsQuery).mockReturnValue({
       data: [],
       isLoading: false,
     } as unknown as ReturnType<typeof useGetSymbolsQuery>);
-    vi.mocked(useCandidateRankingsQuery).mockReturnValue(
-      {} as ReturnType<typeof useCandidateRankingsQuery>,
-    );
     render(
       <MemoryRouter>
         <CandidateRankingCharts fastestMovers={undefined} />
@@ -202,11 +235,6 @@ describe("dashboard candidate charts", () => {
     expect(
       screen.getAllByText("No eligible KuCoin USDT futures symbols."),
     ).toHaveLength(2);
-    expect(useCandidateRankingsQuery).toHaveBeenCalledWith(
-      // NOW is a boundary; its window starts after the 20-second delay.
-      { symbols: [], asOf: NOW - 15 * 60_000 },
-      expect.objectContaining({ skip: true }),
-    );
     expect(
       within(screen.getAllByRole("alert")[2]).getByText(
         /Waiting for the hourly movers feed/,

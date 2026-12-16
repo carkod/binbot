@@ -14,8 +14,11 @@ import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { eligibleCandidateSymbols } from "../../features/candidateRankings";
-import { useCandidateRankingsQuery } from "../../features/kucoinApiSlice";
-import type { FastestMoversSnapshot } from "../../features/marketApiSlice";
+import {
+  useFuturesMarketActivityQuery,
+  type FastestMoversSnapshot,
+  type FuturesMarketActivityEntry,
+} from "../../features/marketApiSlice";
 import {
   MAX_RANK_GAP_MS,
   rankCandidates,
@@ -24,10 +27,40 @@ import { useGetSymbolsQuery } from "../../features/symbolsApiSlice";
 import { MarketType } from "../../utils/enums";
 import { chartRevealVariants } from "../../utils/motion";
 import { formatTimestamp } from "../../utils/time";
-import { useCandidateWindow } from "../hooks/useCandidateWindow";
 import { useRankAcceleration } from "../hooks/useRankAcceleration";
 import CardLoadingSpinner from "./CardLoadingSpinner";
 import PlotlyChart from "./PlotlyChart";
+
+/** Two missed cron runs: the newest stored boundary is over 35 minutes old. */
+const MAX_ACTIVITY_AGE_MS = 35 * 60 * 1000;
+
+type TurnoverActivity = FuturesMarketActivityEntry & {
+  relative_turnover: number;
+  turnover_15m: number;
+  turnover_baseline: number;
+};
+
+type OpenInterestActivity = FuturesMarketActivityEntry & {
+  oi_growth_15m: number;
+  oi_acceleration_15m: number;
+  oi_growth_1h: number;
+  oi_acceleration_1h: number;
+};
+
+const hasTurnover = (
+  row: FuturesMarketActivityEntry,
+): row is TurnoverActivity =>
+  row.relative_turnover !== null &&
+  row.turnover_15m !== null &&
+  row.turnover_baseline !== null;
+
+const hasOpenInterest = (
+  row: FuturesMarketActivityEntry,
+): row is OpenInterestActivity =>
+  row.oi_growth_15m !== null &&
+  row.oi_acceleration_15m !== null &&
+  row.oi_growth_1h !== null &&
+  row.oi_acceleration_1h !== null;
 
 interface RankingBar {
   symbol: string;
@@ -149,23 +182,27 @@ export default function CandidateRankingCharts({
     { pollingInterval: 5 * 60 * 1000 },
   );
 
-  // One scan per 15-minute window, shared by every open tab.
-  const scanWindow = useCandidateWindow();
-
   const eligible = useMemo(
     () => eligibleCandidateSymbols(symbols ?? [], Date.now()),
     [symbols],
   );
 
+  // The market breadth cron stores each closed 15m candle a few minutes
+  // after its boundary.
   const {
-    currentData: data,
+    data: activity,
     isLoading,
     isFetching,
     isError,
-  } = useCandidateRankingsQuery(
-    { symbols: eligible, asOf: scanWindow },
-    { skip: !symbols || !eligible.length || symbolsError },
-  );
+  } = useFuturesMarketActivityQuery(undefined, {
+    pollingInterval: 5 * 60 * 1000,
+  });
+
+  const eligibleActivity = useMemo(() => {
+    const allowed = new Set(eligible);
+
+    return (activity?.symbols ?? []).filter((row) => allowed.has(row.symbol));
+  }, [activity, eligible]);
 
   const [oiWindow, setOiWindow] = useState("15m");
 
@@ -185,59 +222,62 @@ export default function CandidateRankingCharts({
   const sourceMessage = symbolsError
     ? "Eligible symbols could not be loaded."
     : isError
-      ? "KuCoin scan failed. The next refresh will retry."
+      ? "Market activity could not be loaded. The next refresh will retry."
       : symbols && !eligible.length
         ? "No eligible KuCoin USDT futures symbols."
-        : undefined;
+        : activity && !activity.as_of
+          ? "Waiting for the first stored 15m candle."
+          : activity?.as_of &&
+              Date.now() - Date.parse(activity.as_of) > MAX_ACTIVITY_AGE_MS
+            ? "Stored market activity is stale. Check the market breadth cron."
+            : undefined;
 
-  const scanMessage = data?.rateLimited
-    ? "KuCoin rate limit reached. Coverage is partial; the next refresh will retry."
-    : undefined;
-
-  const coverage = (count: number, failures: number) => (
+  const coverage = (count: number) => (
     <Text size="xs" c="dimmed">
-      Coverage: {count}/{data?.eligible ?? 0} eligible contracts
-      {failures > 0 && ` · ${failures} requests failed`}
-      {data && ` · As of ${formatTimestamp(new Date(data.asOf).toISOString())}`}
+      Coverage: {count}/{eligible.length} eligible contracts
+      {activity?.as_of && ` · As of ${formatTimestamp(activity.as_of)}`}
       {isFetching && " · Refreshing…"}
     </Text>
   );
 
-  const turnoverRows: RankingBar[] = [...(data?.turnover ?? [])]
-    .sort((a, b) => b.relativeTurnover - a.relativeTurnover)
+  const turnoverActivity = eligibleActivity.filter(hasTurnover);
+
+  const turnoverRows: RankingBar[] = [...turnoverActivity]
+    .sort((a, b) => b.relative_turnover - a.relative_turnover)
     .slice(0, 10)
     .map((row) => ({
       symbol: row.symbol,
       label: row.symbol,
-      value: row.relativeTurnover,
-      text: `${row.relativeTurnover.toFixed(2)}×`,
-      detail: `Turnover: ${row.turnover.toLocaleString()} USDT<br>Baseline: ${row.baseline.toLocaleString()} USDT<br>Candle price: ${row.priceChange.toFixed(2)}%`,
+      value: row.relative_turnover,
+      text: `${row.relative_turnover.toFixed(2)}×`,
+      detail: `Turnover: ${row.turnover_15m.toLocaleString()} USDT<br>Baseline: ${row.turnover_baseline.toLocaleString()} USDT<br>Candle price: ${row.candle_price_change === null ? "Unavailable" : `${row.candle_price_change.toFixed(2)}%`}`,
       color:
-        row.priceChange >= 0 ? theme.colors.success[5] : theme.colors.danger[5],
+        row.candle_price_change === null
+          ? theme.colors.gray[5]
+          : row.candle_price_change >= 0
+            ? theme.colors.success[5]
+            : theme.colors.danger[5],
     }));
 
-  const oiRows: RankingBar[] = [...(data?.openInterest ?? [])]
-    .sort((a, b) =>
-      oiWindow === "15m"
-        ? b.acceleration15m - a.acceleration15m
-        : b.acceleration1h - a.acceleration1h,
-    )
+  const openInterestActivity = eligibleActivity.filter(hasOpenInterest);
+
+  const oiRows: RankingBar[] = openInterestActivity
+    .map((row) => ({
+      symbol: row.symbol,
+      growth: oiWindow === "15m" ? row.oi_growth_15m : row.oi_growth_1h,
+      acceleration:
+        oiWindow === "15m" ? row.oi_acceleration_15m : row.oi_acceleration_1h,
+    }))
+    .sort((a, b) => b.acceleration - a.acceleration)
     .slice(0, 10)
-    .map((row) => {
-      const growth = oiWindow === "15m" ? row.growth15m : row.growth1h;
-
-      const acceleration =
-        oiWindow === "15m" ? row.acceleration15m : row.acceleration1h;
-
-      return {
-        symbol: row.symbol,
-        label: row.symbol,
-        value: acceleration,
-        text: `${acceleration.toFixed(2)} pp`,
-        detail: `OI growth: ${growth.toFixed(2)}%<br>Acceleration: ${acceleration.toFixed(2)} pp<br>Funding: ${row.fundingRate === null ? "Unavailable" : `${row.fundingRate.toFixed(4)}%`}`,
-        color: growth >= 0 ? theme.colors.success[5] : theme.colors.danger[5],
-      };
-    });
+    .map(({ symbol, growth, acceleration }) => ({
+      symbol,
+      label: symbol,
+      value: acceleration,
+      text: `${acceleration.toFixed(2)} pp`,
+      detail: `OI growth: ${growth.toFixed(2)}%<br>Acceleration: ${acceleration.toFixed(2)} pp`,
+      color: growth >= 0 ? theme.colors.success[5] : theme.colors.danger[5],
+    }));
 
   const ranks: RankingBar[] = rankRows
     .filter((row) => rankMetric === "change" || row.rankClimb !== null)
@@ -266,19 +306,16 @@ export default function CandidateRankingCharts({
           axis="Turnover / own 24h baseline (×)"
           description="Latest completed 15m USDT turnover divided by the mean of the preceding 96 candles. Green/red shows that candle’s price direction. Confirm a break or retest."
           rows={turnoverRows}
-          loading={loadingSymbols || isLoading || (!data && isFetching)}
-          message={sourceMessage ?? scanMessage}
-          footer={coverage(
-            data?.turnover.length ?? 0,
-            data?.turnoverFailures ?? 0,
-          )}
+          loading={loadingSymbols || isLoading}
+          message={sourceMessage}
+          footer={coverage(turnoverActivity.length)}
         />
         <RankingChart
           title="Open-interest acceleration"
           axis="Change in OI growth (percentage points)"
           description="OI growth minus the preceding equal window’s growth. Green/red shows increasing/decreasing OI, not trade direction. Use price and flow to assess direction."
           rows={oiRows}
-          loading={loadingSymbols || isLoading || (!data && isFetching)}
+          loading={loadingSymbols || isLoading}
           controls={
             <SegmentedControl
               aria-label="Open-interest window"
@@ -290,11 +327,8 @@ export default function CandidateRankingCharts({
               ]}
             />
           }
-          message={sourceMessage ?? scanMessage}
-          footer={coverage(
-            data?.openInterest.length ?? 0,
-            data?.openInterestFailures ?? 0,
-          )}
+          message={sourceMessage}
+          footer={coverage(openInterestActivity.length)}
         />
       </SimpleGrid>
       <RankingChart

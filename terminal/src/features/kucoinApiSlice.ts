@@ -1,5 +1,4 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
-import type { FetchBaseQueryError } from "@reduxjs/toolkit/query/react";
 import { getApiErrorMessage, notifification } from "../utils/api";
 import { kucoinFetch, kucoinPath } from "../utils/kucoinTransport";
 import { floatSafe } from "../utils/math";
@@ -9,22 +8,6 @@ import {
   type ObiSnapshot,
 } from "./kucoinLiquidity";
 import type { KucoinMarketTrade } from "./kucoinTrades";
-import {
-  CANDIDATE_INTERVAL_MS,
-  TURNOVER_BASELINE_BARS,
-  eligibleCandidateContracts,
-  openInterestAcceleration,
-  readStoredScan,
-  relativeTurnover,
-  storeScan,
-  withScanLock,
-} from "./candidateRankings";
-import type {
-  CandidateCandle,
-  CandidateContract,
-  CandidateRankings,
-  OpenInterestPoint,
-} from "./candidateRankings";
 
 export interface KucoinFuturesTicker24 {
   sequence: number;
@@ -143,13 +126,6 @@ const kucoinSpotBaseQuery = fetchBaseQuery({
   fetchFn: kucoinFetch,
 });
 
-/** Calls that name their host in the path, for requests across both hosts. */
-const kucoinPublicBaseQuery = fetchBaseQuery({
-  baseUrl: "/",
-  timeout: 10_000,
-  fetchFn: kucoinFetch,
-});
-
 /**
  * Kucoin Futures API slice
  *
@@ -163,176 +139,6 @@ export const kucoinApiSlice = createApi({
   }),
   reducerPath: "kucoinApi",
   endpoints: (build) => ({
-    candidateRankings: build.query<
-      CandidateRankings,
-      { symbols: string[]; asOf: number }
-    >({
-      // Keep a window's scan while the dashboard is closed and reopened.
-      keepUnusedDataFor: CANDIDATE_INTERVAL_MS / 1000,
-      async queryFn({ symbols, asOf }, api, extraOptions) {
-        const stored = readStoredScan(asOf);
-
-        if (stored) return { data: stored };
-
-        const scan = async (): Promise<
-          { data: CandidateRankings } | { error: FetchBaseQueryError }
-        > => {
-          // Another tab may have finished this window while this one waited.
-          const finished = readStoredScan(asOf);
-
-          if (finished) return { data: finished };
-
-          const contractsResult = await kucoinPublicBaseQuery(
-            kucoinPath("futures", "/api/v1/contracts/active"),
-            api,
-            extraOptions,
-          );
-
-          if (contractsResult.error) return { error: contractsResult.error };
-
-          const contractsResponse = contractsResult.data as {
-            code: string;
-            data?: CandidateContract[];
-          };
-
-          if (
-            contractsResponse?.code !== "200000" ||
-            !Array.isArray(contractsResponse.data)
-          ) {
-            return {
-              error: {
-                status: "CUSTOM_ERROR",
-                error: "KuCoin active contracts unavailable",
-              },
-            };
-          }
-
-          const contracts = eligibleCandidateContracts(
-            contractsResponse.data,
-            symbols,
-          );
-
-          const result: CandidateRankings = {
-            asOf,
-            eligible: contracts.length,
-            turnover: [],
-            openInterest: [],
-            turnoverFailures: 0,
-            openInterestFailures: 0,
-            rateLimited: false,
-          };
-
-          for (const contract of contracts) {
-            if (api.signal.aborted)
-              return {
-                error: { status: "CUSTOM_ERROR", error: "Scan cancelled" },
-              };
-
-            const [candles, interest] = await Promise.all([
-              kucoinPublicBaseQuery(
-                {
-                  url: kucoinPath("futures", "/api/v1/kline/query"),
-                  params: {
-                    symbol: contract.symbol,
-                    granularity: 15,
-                    from:
-                      asOf -
-                      (TURNOVER_BASELINE_BARS + 1) * CANDIDATE_INTERVAL_MS,
-                    to: asOf,
-                  },
-                },
-                api,
-                extraOptions,
-              ),
-              kucoinPublicBaseQuery(
-                {
-                  url: kucoinPath("spot", "/api/ua/v2/market/open-interest"),
-                  params: {
-                    symbol: contract.symbol,
-                    interval: "15min",
-                    pageSize: 10,
-                    startAt: asOf - 9 * CANDIDATE_INTERVAL_MS,
-                    endAt: asOf,
-                  },
-                },
-                api,
-                extraOptions,
-              ),
-            ]);
-
-            const candleResponse = candles.data as
-              { code: string; data?: CandidateCandle[] } | undefined;
-
-            const interestResponse = interest.data as
-              { code: string; data?: OpenInterestPoint[] } | undefined;
-
-            if (
-              candleResponse?.code === "200000" &&
-              Array.isArray(candleResponse.data)
-            ) {
-              const ranking = relativeTurnover(
-                contract.symbol,
-                candleResponse.data,
-                asOf,
-              );
-
-              if (ranking) result.turnover.push(ranking);
-            } else {
-              result.turnoverFailures += 1;
-            }
-            if (
-              interestResponse?.code === "200000" &&
-              Array.isArray(interestResponse.data)
-            ) {
-              const ranking = openInterestAcceleration(
-                contract,
-                interestResponse.data,
-                asOf,
-              );
-
-              if (ranking) result.openInterest.push(ranking);
-            } else {
-              result.openInterestFailures += 1;
-            }
-            // Stop a rate-limited scan instead of repeatedly hitting the same pool.
-            if (
-              [candles, interest].some(
-                (response) =>
-                  response.error?.status === 429 ||
-                  (response.data as { code?: string })?.code === "429000",
-              )
-            ) {
-              result.rateLimited = true;
-              break;
-            }
-            // One pair at a time; OI weight 10 + klines weight 3, at most 43/s.
-            // Aborting a scan also clears its pending pacing timer.
-            await new Promise<void>((resolve) => {
-              const finish = () => {
-                clearTimeout(timer);
-                api.signal.removeEventListener("abort", finish);
-                resolve();
-              };
-
-              const timer = setTimeout(finish, 300);
-
-              api.signal.addEventListener("abort", finish, { once: true });
-            });
-          }
-          return { data: result };
-        };
-
-        try {
-          const scanned = await withScanLock(scan, api.signal);
-
-          if ("data" in scanned) storeScan(scanned.data);
-          return scanned;
-        } catch {
-          // The tab closed or navigated away while it waited for the lock.
-          return { error: { status: "CUSTOM_ERROR", error: "Scan cancelled" } };
-        }
-      },
-    }),
     futuresLiquidity: build.query<ObiSnapshot, string>({
       async queryFn(symbol, _api, _extraOptions, baseQuery) {
         const [bookResult, contractResult] = await Promise.all([
@@ -527,7 +333,6 @@ export const kucoinApiSlice = createApi({
 });
 
 export const {
-  useCandidateRankingsQuery,
   useFuturesLiquidityQuery,
   useBtcCloseSeriesQuery,
   useBtcWeekCloseSeriesQuery,

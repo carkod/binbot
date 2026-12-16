@@ -65,11 +65,16 @@ def create_scheduler() -> BlockingScheduler:
         minute=10,
         id="delete_old_top_gainers_losers_series",
     )
+    # One minute after each 15m boundary, so the candle that closed at the
+    # boundary and the open interest at the boundary are both published.
     scheduler.add_job(
         func=market_domination.ingest_market_breadth,
-        trigger="interval",
-        timezone=config.timezone,
-        minutes=15,
+        trigger="cron",
+        timezone="UTC",
+        minute="1,16,31,46",
+        second=0,
+        coalesce=True,
+        misfire_grace_time=60,
         id="ingest_market_breadth",
     )
     scheduler.add_job(

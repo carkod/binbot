@@ -27,6 +27,26 @@ export interface FastestMoversSnapshot {
   losers: FastestMover[];
 }
 
+/** One contract at the latest stored 15m boundary. A metric is null when its
+ * stored window has a gap. */
+export interface FuturesMarketActivityEntry {
+  symbol: string;
+  candle_price_change: number | null;
+  turnover_15m: number | null;
+  turnover_baseline: number | null;
+  relative_turnover: number | null;
+  open_interest: number | null;
+  oi_growth_15m: number | null;
+  oi_acceleration_15m: number | null;
+  oi_growth_1h: number | null;
+  oi_acceleration_1h: number | null;
+}
+
+export interface FuturesMarketActivity {
+  as_of: string | null;
+  symbols: FuturesMarketActivityEntry[];
+}
+
 /**
  * Difference between balanceApiSlice and marketApiSlice
  * is one comes from market the other comes from binance account.
@@ -50,6 +70,11 @@ export const marketApiSlice = userApiSlice.injectEndpoints({
       transformResponse: (response: StandardResponse) =>
         readApiResponse(response),
     }),
+    futuresMarketActivity: build.query<FuturesMarketActivity, void>({
+      query: () => ({ url: "/charts/futures-market-activity" }),
+      transformResponse: (response: StandardResponse) =>
+        readApiResponse(response),
+    }),
     gainersLosersAggregate: build.query<GainersLosersAggregatePoint[], void>({
       query: () => ({
         url: "/charts/gainers-losers-aggregate?limit=672",
@@ -62,6 +87,7 @@ export const marketApiSlice = userApiSlice.injectEndpoints({
 
 export const {
   useFastestMoversQuery,
+  useFuturesMarketActivityQuery,
   useGainersLosersAggregateQuery,
   useBtcChopQuery,
   useCvdSymbolQuery,

@@ -12,7 +12,9 @@ from threading import Lock
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from api.exchange_apis.kucoin.futures.market_context import completed_candles
+from pybinbot import KucoinFutures
+
+from api.tools.config import Config
 
 SYMBOL = "XBTUSDTM"
 CANDLE_MINUTES = 15
@@ -133,7 +135,15 @@ def btc_chop_series(now_ms: int) -> list[dict]:
     boundary = now_ms // CANDLE_MS
     with _cache_lock:
         if boundary not in _cache:
-            candles = completed_candles(SYMBOL, CANDLE_MINUTES, CANDLE_COUNT, now_ms)
+            config = Config()
+            kucoin_futures_api = KucoinFutures(
+                key=config.kucoin_key,
+                secret=config.kucoin_secret,
+                passphrase=config.kucoin_passphrase,
+            )
+            candles = kucoin_futures_api.get_completed_klines(
+                SYMBOL, CANDLE_MINUTES, CANDLE_COUNT, now_ms
+            )
             points = chop_points(candles, MAX_POINTS + 1)[1:]
             _cache.clear()
             _cache[boundary] = points

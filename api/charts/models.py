@@ -54,6 +54,49 @@ class FastestMoversResponse(StandardResponse):
     data: FastestMoversSnapshot
 
 
+class FuturesMarketActivityEntry(BaseModel):
+    """One contract at the latest 15m boundary. A metric is null when its
+    stored window has a gap."""
+
+    symbol: str
+    candle_price_change: float | None = Field(
+        default=None, description="Close versus open of the latest 15m candle, %"
+    )
+    turnover_15m: float | None = Field(
+        default=None, description="USDT turnover of the latest closed 15m candle"
+    )
+    turnover_baseline: float | None = Field(
+        default=None, description="Mean USDT turnover of the 96 candles before it"
+    )
+    relative_turnover: float | None = Field(
+        default=None, description="turnover_15m divided by turnover_baseline"
+    )
+    open_interest: float | None = Field(
+        default=None, description="Open interest in contracts at the boundary"
+    )
+    oi_growth_15m: float | None = None
+    oi_acceleration_15m: float | None = Field(
+        default=None,
+        description="15m OI growth minus the previous 15m growth, percentage points",
+    )
+    oi_growth_1h: float | None = None
+    oi_acceleration_1h: float | None = Field(
+        default=None,
+        description="1h OI growth minus the previous 1h growth, percentage points",
+    )
+
+
+class FuturesMarketActivity(BaseModel):
+    as_of: datetime.datetime | None = Field(
+        description="15m boundary at which the latest candle closed"
+    )
+    symbols: list[FuturesMarketActivityEntry]
+
+
+class FuturesMarketActivityResponse(StandardResponse):
+    data: FuturesMarketActivity
+
+
 class MarketBreadthSample(BaseModel):
     """
     Ingest payload for one market-breadth sample before it is mapped to the

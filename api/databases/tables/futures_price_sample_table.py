@@ -24,3 +24,18 @@ class FuturesPriceSampleTable(SQLModel, table=True):
     last_price: float = Field(nullable=False)
     price_change_percent: float = Field(nullable=False)
     turnover_24h: float = Field(nullable=False)
+    # The market breadth cron runs just after each 15m boundary. These columns
+    # describe the candle that closed at that boundary (recorded_at floored to
+    # 15 minutes); the other writers leave them empty.
+    turnover_15m: float | None = Field(
+        default=None,
+        description="USDT turnover of the 15m candle that closed at the boundary",
+    )
+    candle_price_change: float | None = Field(
+        default=None,
+        description="Close versus open of that candle, in percent",
+    )
+    open_interest: float | None = Field(
+        default=None,
+        description="Open interest in contracts at the boundary",
+    )
