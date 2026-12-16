@@ -1,6 +1,7 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import type { FetchBaseQueryError } from "@reduxjs/toolkit/query/react";
 import { getApiErrorMessage, notifification } from "../utils/api";
+import { kucoinFetch, kucoinPath } from "../utils/kucoinTransport";
 import { floatSafe } from "../utils/math";
 import {
   analyzeKucoinOrderBook,
@@ -137,9 +138,17 @@ export const transformBtcSpotWeek = (
 };
 
 /** KuCoin spot API, which returns up to 1,500 candles a request. */
-const kucoinSpotBaseQuery = fetchBaseQuery({ baseUrl: "/kucoin/api/v1" });
+const kucoinSpotBaseQuery = fetchBaseQuery({
+  baseUrl: kucoinPath("spot", "/api/v1"),
+  fetchFn: kucoinFetch,
+});
 
-const kucoinPublicBaseQuery = fetchBaseQuery({ baseUrl: "/", timeout: 10_000 });
+/** Calls that name their host in the path, for requests across both hosts. */
+const kucoinPublicBaseQuery = fetchBaseQuery({
+  baseUrl: "/",
+  timeout: 10_000,
+  fetchFn: kucoinFetch,
+});
 
 /**
  * Kucoin Futures API slice
@@ -149,7 +158,8 @@ const kucoinPublicBaseQuery = fetchBaseQuery({ baseUrl: "/", timeout: 10_000 });
  */
 export const kucoinApiSlice = createApi({
   baseQuery: fetchBaseQuery({
-    baseUrl: "/kucoin-futures/api/v1",
+    baseUrl: kucoinPath("futures", "/api/v1"),
+    fetchFn: kucoinFetch,
   }),
   reducerPath: "kucoinApi",
   endpoints: (build) => ({
@@ -173,7 +183,7 @@ export const kucoinApiSlice = createApi({
           if (finished) return { data: finished };
 
           const contractsResult = await kucoinPublicBaseQuery(
-            "/kucoin-futures/api/v1/contracts/active",
+            kucoinPath("futures", "/api/v1/contracts/active"),
             api,
             extraOptions,
           );
@@ -221,7 +231,7 @@ export const kucoinApiSlice = createApi({
             const [candles, interest] = await Promise.all([
               kucoinPublicBaseQuery(
                 {
-                  url: "/kucoin-futures/api/v1/kline/query",
+                  url: kucoinPath("futures", "/api/v1/kline/query"),
                   params: {
                     symbol: contract.symbol,
                     granularity: 15,
@@ -236,7 +246,7 @@ export const kucoinApiSlice = createApi({
               ),
               kucoinPublicBaseQuery(
                 {
-                  url: "/kucoin/api/ua/v2/market/open-interest",
+                  url: kucoinPath("spot", "/api/ua/v2/market/open-interest"),
                   params: {
                     symbol: contract.symbol,
                     interval: "15min",

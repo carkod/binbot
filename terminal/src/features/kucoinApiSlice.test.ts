@@ -11,6 +11,7 @@ import {
   storeScan,
 } from "./candidateRankings";
 import { kucoinApiSlice, transformBtcCloseSeries } from "./kucoinApiSlice";
+import { setKucoinTransport } from "../utils/kucoinTransport";
 
 describeBlock("transformBtcCloseSeries", () => {
   testCase(
@@ -125,6 +126,51 @@ describeBlock("futuresLiquidity query", () => {
           "/kucoin-futures/api/v1/contracts/KGENUSDTM",
         ],
       );
+    },
+  );
+
+  testCase(
+    "sends every request through the KuCoin transport, not the global fetch",
+    async () => {
+      vi.stubGlobal("Request", MockRequest);
+
+      const globalFetch = vi.fn();
+
+      vi.stubGlobal("fetch", globalFetch);
+
+      const transport = vi.fn(async (request: MockRequest) => {
+        const isBook = request.url.includes("/level2/depth100");
+
+        return new Response(
+          JSON.stringify(isBook ? bookResponse : contractResponse),
+          { headers: { "content-type": "application/json" } },
+        );
+      });
+
+      setKucoinTransport(transport as unknown as typeof fetch);
+
+      const store = configureStore({
+        reducer: { [kucoinApiSlice.reducerPath]: kucoinApiSlice.reducer },
+        middleware: (getDefaultMiddleware) =>
+          getDefaultMiddleware().concat(kucoinApiSlice.middleware),
+      });
+
+      try {
+        await store.dispatch(
+          kucoinApiSlice.endpoints.futuresLiquidity.initiate("KGENUSDTM"),
+        );
+      } finally {
+        setKucoinTransport(null);
+        store.dispatch(kucoinApiSlice.util.resetApiState());
+      }
+
+      expectValue(transport.mock.calls.map(([request]) => request.url)).toEqual(
+        [
+          "/kucoin-futures/api/v1/level2/depth100?symbol=KGENUSDTM",
+          "/kucoin-futures/api/v1/contracts/KGENUSDTM",
+        ],
+      );
+      expectValue(globalFetch).not.toHaveBeenCalled();
     },
   );
 

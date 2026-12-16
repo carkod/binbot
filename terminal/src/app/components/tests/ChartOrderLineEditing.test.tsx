@@ -25,6 +25,7 @@ import {
   render,
   screen as testingScreen,
 } from "../../../utils/render";
+import { kucoinFetch } from "../../../utils/kucoinTransport";
 import { matchTsToTimescale } from "../../../utils/time";
 import { SymbolContext, useAppSelector } from "../../hooks";
 import { makeStore } from "../../store";
@@ -34,6 +35,8 @@ import StopLossTab from "../StopLossTab";
 import TakeProfit from "../TakeProfitTab";
 
 const chart = vi.hoisted(() => ({ props: null as any }));
+
+const account = vi.hoisted(() => ({ exchange: "kucoin" }));
 
 vi.mock("binbot-charts", () => ({
   default: (props: any) => {
@@ -45,7 +48,7 @@ vi.mock("binbot-charts", () => ({
 vi.mock("../../../features/autotradeApiSlice", async () => ({
   ...(await vi.importActual("../../../features/autotradeApiSlice")),
   useGetSettingsQuery: () => ({
-    data: { exchange_id: "kucoin", fiat: "USDT" },
+    data: { exchange_id: account.exchange, fiat: "USDT" },
     isLoading: false,
   }),
 }));
@@ -108,6 +111,22 @@ function setup(tab: TabsKeys, overrides: Partial<Bot> = {}) {
   );
   return store;
 }
+
+it.each([
+  ["kucoin", kucoinFetch],
+  ["binance", undefined],
+])(
+  "sends the %s chart requests through the KuCoin transport only for KuCoin",
+  (exchange, expected) => {
+    account.exchange = exchange;
+    try {
+      setup(TabsKeys.MAIN);
+      expect(chart.props.fetchFn).toBe(expected);
+    } finally {
+      account.exchange = "kucoin";
+    }
+  },
+);
 
 const editable = () =>
   chart.props.orderLines.filter((line) => line.editable).map((line) => line.id);
