@@ -1,5 +1,6 @@
 import type { StandardResponse } from "../utils/api.types";
 import { readApiResponse } from "../utils/api";
+import type { BinanceKlineIntervals } from "../utils/enums";
 import { userApiSlice } from "./userApiSlice";
 
 export interface GainersLosersAggregatePoint {
@@ -143,7 +144,7 @@ export interface BtcChopThresholds {
 
 export interface BtcChop {
   symbol: string;
-  interval: string;
+  interval: BinanceKlineIntervals;
   as_of: string;
   thresholds: BtcChopThresholds;
   data: BtcChopPoint[];

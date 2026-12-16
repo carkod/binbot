@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { useGetSettingsQuery } from "../../features/autotradeApiSlice";
-import { ExchangeId, MarketType } from "../../utils/enums";
+import {
+  BinanceKlineIntervals,
+  ExchangeId,
+  KucoinKlineIntervals,
+  MarketType,
+} from "../../utils/enums";
 import { kucoinFetch, kucoinPath } from "../../utils/kucoinTransport";
 import { floorToMultiple } from "../../utils/math";
 import {
@@ -33,7 +38,7 @@ export async function loadCandles(
   } else if (exchange === ExchangeId.KUCOIN) {
     const params = new URLSearchParams({
       symbol,
-      type: "15min",
+      type: KucoinKlineIntervals.FIFTEEN_MINUTES,
       startAt: String(Math.floor(start / 1000)),
       endAt: String(Math.floor((completedBefore - 1) / 1000)),
     });
@@ -42,7 +47,7 @@ export async function loadCandles(
   } else {
     const params = new URLSearchParams({
       symbol,
-      interval: "15m",
+      interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
       limit: String(RISK_BETA_CANDLE_COUNT),
       endTime: String(completedBefore - 1),
     });

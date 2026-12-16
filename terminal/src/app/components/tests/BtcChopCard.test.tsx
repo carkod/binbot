@@ -19,6 +19,7 @@ vi.mock("../../../features/marketApiSlice", () => ({
 }));
 
 import BtcChopCard from "../BtcChopCard";
+import { BinanceKlineIntervals } from "../../../utils/enums";
 
 const query = vi.mocked(useBtcChopQuery);
 
@@ -42,7 +43,7 @@ const chopBar = { crossings: 4, efficiency: 0.1, atr_percentile: 90 };
 
 const response = (data: BtcChopPoint[]): BtcChop => ({
   symbol: "XBTUSDTM",
-  interval: "15m",
+  interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
   as_of: data.at(-1)?.timestamp ?? "",
   thresholds: {
     window_bars: 24,

@@ -15,6 +15,7 @@ import { screen as rtlScreen, waitFor } from "../../../utils/render";
 import { renderWithProviders } from "../../../utils/test-utils";
 import { useFilteredFuturesRankings } from "../../hooks/useFilteredFuturesRankings";
 import DashboardPage from "../Dashboard";
+import { BinanceKlineIntervals } from "../../../utils/enums";
 
 vi.mock("../../../features/balanceApiSlice", () => ({
   useGetBalanceQuery: vi.fn(() => ({
@@ -90,7 +91,7 @@ vi.mock("../../../features/kucoinApiSlice", async (importOriginal) => ({
   useBtcWeekCloseSeriesQuery: vi.fn(() => ({
     data: {
       symbol: "XBTUSDTM",
-      interval: "15m",
+      interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
       timestamp: ["2026-08-10T10:00:00Z"],
       close: [65000],
     },

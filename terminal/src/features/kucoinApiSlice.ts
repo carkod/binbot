@@ -1,6 +1,7 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import { getApiErrorMessage, notifification } from "../utils/api";
 import { kucoinFetch, kucoinPath } from "../utils/kucoinTransport";
+import { BinanceKlineIntervals, KucoinKlineIntervals } from "../utils/enums";
 import { floatSafe } from "../utils/math";
 import {
   analyzeKucoinOrderBook,
@@ -45,7 +46,7 @@ type KucoinFuturesKlineResponse = {
 
 export interface BtcCloseSeries {
   symbol: "XBTUSDTM" | "BTC-USDT";
-  interval: "15m";
+  interval: BinanceKlineIntervals.FIFTEEN_MINUTES;
   timestamp: string[];
   high: number[];
   low: number[];
@@ -66,7 +67,7 @@ export const transformBtcCloseSeries = ({
 
   return {
     symbol: "XBTUSDTM",
-    interval: "15m",
+    interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
     timestamp: chronologicalCandles.map(([timestamp]) =>
       new Date(timestamp + FIFTEEN_MINUTES_MS).toISOString(),
     ),
@@ -112,7 +113,7 @@ export const transformBtcSpotWeek = (
 
   return {
     symbol: "BTC-USDT",
-    interval: "15m",
+    interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
     timestamp: latest.map(({ closeTime }) => new Date(closeTime).toISOString()),
     high: latest.map(({ high }) => high),
     low: latest.map(({ low }) => low),
@@ -238,7 +239,7 @@ export const kucoinApiSlice = createApi({
             url: "/market/candles",
             params: {
               symbol: "BTC-USDT",
-              type: "15min",
+              type: KucoinKlineIntervals.FIFTEEN_MINUTES,
               startAt: endAt - (BTC_WEEK_CANDLES * FIFTEEN_MINUTES_MS) / 1000,
               endAt,
             },

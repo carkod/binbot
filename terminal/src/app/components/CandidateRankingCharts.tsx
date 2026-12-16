@@ -24,7 +24,7 @@ import {
   rankCandidates,
 } from "../../features/rankAcceleration";
 import { useGetSymbolsQuery } from "../../features/symbolsApiSlice";
-import { MarketType } from "../../utils/enums";
+import { BinanceKlineIntervals, MarketType } from "../../utils/enums";
 import { chartRevealVariants } from "../../utils/motion";
 import { formatTimestamp } from "../../utils/time";
 import { useRankAcceleration } from "../hooks/useRankAcceleration";
@@ -47,16 +47,23 @@ const hasTurnover = (
   row.turnover_15m !== null &&
   row.turnover_baseline !== null;
 
+/** The two windows that the API calculates open-interest metrics for. */
+type OpenInterestWindow =
+  BinanceKlineIntervals.FIFTEEN_MINUTES | BinanceKlineIntervals.ONE_HOUR;
+
 /** Growth and acceleration for the selected window only: a gap in the other
  * window's history does not hide this one. */
 const openInterestWindow = (
   row: FuturesMarketActivityEntry,
-  window: string,
+  window: OpenInterestWindow,
 ) => {
-  const growth = window === "15m" ? row.oi_growth_15m : row.oi_growth_1h;
+  const fifteenMinutes = window === BinanceKlineIntervals.FIFTEEN_MINUTES;
 
-  const acceleration =
-    window === "15m" ? row.oi_acceleration_15m : row.oi_acceleration_1h;
+  const growth = fifteenMinutes ? row.oi_growth_15m : row.oi_growth_1h;
+
+  const acceleration = fifteenMinutes
+    ? row.oi_acceleration_15m
+    : row.oi_acceleration_1h;
 
   return growth === null || acceleration === null
     ? []
@@ -205,7 +212,9 @@ export default function CandidateRankingCharts({
     return (activity?.symbols ?? []).filter((row) => allowed.has(row.symbol));
   }, [activity, eligible]);
 
-  const [oiWindow, setOiWindow] = useState("15m");
+  const [oiWindow, setOiWindow] = useState<OpenInterestWindow>(
+    BinanceKlineIntervals.FIFTEEN_MINUTES,
+  );
 
   const [rankMetric, setRankMetric] = useState("change");
 
@@ -317,10 +326,10 @@ export default function CandidateRankingCharts({
             <SegmentedControl
               aria-label="Open-interest window"
               value={oiWindow}
-              onChange={(value) => setOiWindow(String(value))}
+              onChange={(value) => setOiWindow(value as OpenInterestWindow)}
               data={[
-                { label: "15m", value: "15m" },
-                { label: "1h", value: "1h" },
+                { label: "15m", value: BinanceKlineIntervals.FIFTEEN_MINUTES },
+                { label: "1h", value: BinanceKlineIntervals.ONE_HOUR },
               ]}
             />
           }

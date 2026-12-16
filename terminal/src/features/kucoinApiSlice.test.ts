@@ -7,6 +7,7 @@ import { vi } from "vitest";
 import { configureStore } from "@reduxjs/toolkit";
 import { kucoinApiSlice, transformBtcCloseSeries } from "./kucoinApiSlice";
 import { setKucoinTransport } from "../utils/kucoinTransport";
+import { BinanceKlineIntervals } from "../utils/enums";
 
 describeBlock("transformBtcCloseSeries", () => {
   testCase(
@@ -22,7 +23,7 @@ describeBlock("transformBtcCloseSeries", () => {
 
       expectValue(result).toEqual({
         symbol: "XBTUSDTM",
-        interval: "15m",
+        interval: BinanceKlineIntervals.FIFTEEN_MINUTES,
         timestamp: [
           new Date(1710000900000).toISOString(),
           new Date(1710001800000).toISOString(),

@@ -60,6 +60,46 @@ export enum ExchangeId {
   BINANCE = "binance",
 }
 
+/**
+ * Kline intervals, as pybinbot's shared/enums.py defines them.
+ * KucoinKlineIntervals is KuCoin's request format. BinanceKlineIntervals is
+ * Binance's request format, and also the format of binbot's own interval
+ * fields, such as bot.candlestick_interval and the charts API labels.
+ */
+export enum KucoinKlineIntervals {
+  ONE_MINUTE = "1min",
+  THREE_MINUTES = "3min",
+  FIVE_MINUTES = "5min",
+  FIFTEEN_MINUTES = "15min",
+  THIRTY_MINUTES = "30min",
+  ONE_HOUR = "1hour",
+  TWO_HOURS = "2hour",
+  FOUR_HOURS = "4hour",
+  SIX_HOURS = "6hour",
+  EIGHT_HOURS = "8hour",
+  TWELVE_HOURS = "12hour",
+  ONE_DAY = "1day",
+  ONE_WEEK = "1week",
+}
+
+export enum BinanceKlineIntervals {
+  ONE_MINUTE = "1m",
+  THREE_MINUTES = "3m",
+  FIVE_MINUTES = "5m",
+  FIFTEEN_MINUTES = "15m",
+  THIRTY_MINUTES = "30m",
+  ONE_HOUR = "1h",
+  TWO_HOURS = "2h",
+  FOUR_HOURS = "4h",
+  SIX_HOURS = "6h",
+  EIGHT_HOURS = "8h",
+  TWELVE_HOURS = "12h",
+  ONE_DAY = "1d",
+  THREE_DAYS = "3d",
+  ONE_WEEK = "1w",
+  ONE_MONTH = "1M",
+}
+
 export enum MarketType {
   SPOT = "SPOT",
   MARGIN = "MARGIN",
