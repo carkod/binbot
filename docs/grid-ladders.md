@@ -55,10 +55,12 @@ independent of which direction the market ultimately trends.
 
 ## The netting constraint
 
-KuCoin futures has no hedge/dual-position mode — `positionSide` has exactly
-one value, `BOTH`, documented by the exchange SDK as "one-way position", and
-there is no way to tag an order as opening an independent long or short leg.
-Every symbol carries a single net position.
+The binbot account uses KuCoin's one-way position mode. KuCoin also has a hedge
+mode (`POST /api/v2/position/switchPositionMode`), but binbot does not use it:
+the SDK's `positionSide` has exactly one value, `BOTH` ("one-way position"), and
+a hedge-mode position (`LONG` or `SHORT`) fails validation. There is no way to
+tag an order as opening an independent long or short leg. Every symbol carries a
+single net position.
 
 That means the buy leg and the sell leg can never both be genuinely open at
 the same time without the exchange netting them into one position — which

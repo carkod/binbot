@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pybinbot import FuturesMarketSnapshot, MarketObservation
 
+from api.charts.btc_chop import CANDLE_COUNT
 from api.charts.routes import charts_blueprint
 from api.exchange_apis.kucoin.futures import market_context as production_market
 
@@ -18,8 +19,10 @@ from api.exchange_apis.kucoin.futures import market_context as production_market
 @pytest.fixture(autouse=True)
 def empty_market_cache():
     production_market._sources.clear()
+    production_market._candle_history.clear()
     yield
     production_market._sources.clear()
+    production_market._candle_history.clear()
 
 
 def test_market_sources_reuse_data_without_refreshing_its_observation_time(monkeypatch):
@@ -226,6 +229,149 @@ def test_production_candle_paging_keeps_latest_history_and_excludes_open_bars(
     assert len(result) == count
     assert result[-1][0] == 999 * interval
     assert result[0][0] == (1000 - count) * interval
+
+
+def kline_pages(interval: int, requests: list):
+    def get(_path, params):
+        requests.append(params)
+        return [
+            [stamp, 100, 101, 99, 100, 1]
+            for stamp in range(params["from"], params["to"] + 1, interval)
+        ]
+
+    return get
+
+
+@pytest.mark.parametrize("minutes,count", [(3, 120), (15, 672), (60, 168)])
+def test_next_candle_window_fetches_only_bars_closed_since_the_last_read(
+    monkeypatch, minutes, count
+):
+    interval = minutes * 60_000
+    requests: list = []
+    monkeypatch.setattr(
+        production_market, "public_market_data", kline_pages(interval, requests)
+    )
+    now = 1000 * interval + interval // 3
+    production_market.completed_candles("XBTUSDTM", minutes, count, now)
+    requests.clear()
+
+    # One assessment per window: the next read needs one page, from the newest
+    # kept bar to the bar that has just closed.
+    result = production_market.completed_candles(
+        "XBTUSDTM", minutes, count, now + interval
+    )
+
+    assert len(requests) == 1
+    assert requests[0]["from"] == 999 * interval
+    assert len(result) == count
+    assert result[0][0] == (1001 - count) * interval
+    assert result[-1][0] == 1000 * interval
+
+
+def test_bar_corrected_after_its_first_read_is_replaced_on_the_next_read(
+    monkeypatch,
+):
+    interval = 15 * 60_000
+    closes = {"value": 100}
+
+    def get(_path, params):
+        return [
+            [stamp, 100, 101, 99, closes["value"], 1]
+            for stamp in range(params["from"], params["to"] + 1, interval)
+        ]
+
+    monkeypatch.setattr(production_market, "public_market_data", get)
+    now = 1000 * interval + 1000
+    first = production_market.completed_candles("XBTUSDTM", 15, 672, now)
+    assert first[-1][4] == 100
+
+    # KuCoin adds late trades to bar 999 after the first read.
+    closes["value"] = 105
+    result = production_market.completed_candles("XBTUSDTM", 15, 672, now + interval)
+
+    assert result[-2][0] == 999 * interval
+    assert result[-2][4] == 105
+
+
+def test_candle_history_older_than_the_window_is_fetched_again_in_full(monkeypatch):
+    interval = 15 * 60_000
+    requests: list = []
+    monkeypatch.setattr(
+        production_market, "public_market_data", kline_pages(interval, requests)
+    )
+    now = 1000 * interval + interval // 3
+    production_market.completed_candles("XBTUSDTM", 15, 672, now)
+    requests.clear()
+
+    later = now + 700 * interval
+    result = production_market.completed_candles("XBTUSDTM", 15, 672, later)
+
+    assert len(requests) == 4
+    assert len(result) == 672
+    assert result[-1][0] == 1699 * interval
+
+
+def continuous(candles: list, interval: int) -> bool:
+    return all(b[0] - a[0] == interval for a, b in zip(candles, candles[1:]))
+
+
+def test_snapshot_window_does_not_starve_btc_chop_of_older_bars(monkeypatch):
+    interval = 15 * 60_000
+    monkeypatch.setattr(
+        production_market, "public_market_data", kline_pages(interval, [])
+    )
+    now = 5000 * interval + interval // 3
+    # A /charts/futures-market snapshot of BTC keeps 672 15m bars first.
+    production_market.completed_candles("XBTUSDTM", 15, 672, now)
+
+    result = production_market.completed_candles("XBTUSDTM", 15, CANDLE_COUNT, now)
+
+    assert len(result) == CANDLE_COUNT
+    assert continuous(result, interval)
+    assert result[-1][0] == 4999 * interval
+
+
+def test_bar_left_out_by_kucoin_is_filled_once_kucoin_returns_it(monkeypatch):
+    interval = 15 * 60_000
+    missing = {998 * interval}
+    requests: list = []
+
+    def get(_path, params):
+        requests.append(params)
+        return [
+            [stamp, 100, 101, 99, 100, 1]
+            for stamp in range(params["from"], params["to"] + 1, interval)
+            if stamp not in missing
+        ]
+
+    monkeypatch.setattr(production_market, "public_market_data", get)
+    now = 1000 * interval + interval // 3
+    first = production_market.completed_candles("XBTUSDTM", 15, 672, now)
+    assert 998 * interval not in {row[0] for row in first}
+
+    missing.clear()
+    requests.clear()
+    result = production_market.completed_candles("XBTUSDTM", 15, 672, now + interval)
+
+    assert requests[0]["from"] == 329 * interval
+    assert len(result) == 672
+    assert continuous(result, interval)
+
+
+def test_older_window_excludes_a_bar_kept_by_a_newer_read(monkeypatch):
+    interval = 15 * 60_000
+    monkeypatch.setattr(
+        production_market, "public_market_data", kline_pages(interval, [])
+    )
+    now = 1000 * interval + interval // 3
+    # At a boundary, the newer read can finish before the older one starts.
+    production_market.completed_candles("XBTUSDTM", 15, 672, now + interval)
+
+    result = production_market.completed_candles("XBTUSDTM", 15, 672, now)
+
+    assert len(result) == 672
+    assert result[0][0] == 328 * interval
+    assert result[-1][0] == 999 * interval
 
 
 def test_market_snapshot_includes_all_exit_candle_timeframes(monkeypatch):

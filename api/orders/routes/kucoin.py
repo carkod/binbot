@@ -27,6 +27,28 @@ def get_futures_position(symbol: str, _: UserTokenData = Depends(get_current_use
         return json_response_error(error.message)
 
 
+@kucoin_order_blueprint.get("/futures/positions", tags=["orders"])
+def get_futures_positions(_: UserTokenData = Depends(get_current_user)):
+    """Every open USDT futures position in one KuCoin call.
+
+    A symbol that is not in the list has no open position.
+    """
+    try:
+        data = KucoinFutures(
+            key=config.kucoin_key,
+            secret=config.kucoin_secret,
+            passphrase=config.kucoin_passphrase,
+        ).get_futures_positions("USDT")
+        return {
+            "message": "Positions found!",
+            "data": data,
+        }
+    except ValueError as error:
+        return json_response_error(error.args[0])
+    except BinanceErrors as error:
+        return json_response_error(error.message)
+
+
 @kucoin_order_blueprint.get("/futures/{order_id}", tags=["orders"])
 def get_futures_orders(order_id: str, _: UserTokenData = Depends(get_current_user)):
     try:
