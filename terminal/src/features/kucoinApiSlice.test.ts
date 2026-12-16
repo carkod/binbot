@@ -5,6 +5,11 @@ import {
 } from "vitest";
 import { vi } from "vitest";
 import { configureStore } from "@reduxjs/toolkit";
+import {
+  CANDIDATE_SCAN_LOCK,
+  readStoredScan,
+  storeScan,
+} from "./candidateRankings";
 import { kucoinApiSlice, transformBtcCloseSeries } from "./kucoinApiSlice";
 
 describeBlock("transformBtcCloseSeries", () => {
@@ -317,9 +322,12 @@ describeBlock("candidateRankings query", () => {
     fundingFeeRate: 0.0001,
   };
 
+  beforeEach(() => localStorage.clear());
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    localStorage.clear();
   });
 
   async function runScan(
@@ -381,10 +389,10 @@ describeBlock("candidateRankings query", () => {
     });
 
     const result = await store.dispatch(
-      kucoinApiSlice.endpoints.candidateRankings.initiate([
-        "XBTUSDTM",
-        "ETHUSDTM",
-      ]),
+      kucoinApiSlice.endpoints.candidateRankings.initiate({
+        symbols: ["XBTUSDTM", "ETHUSDTM"],
+        asOf,
+      }),
     );
 
     store.dispatch(kucoinApiSlice.util.resetApiState());
@@ -472,6 +480,63 @@ describeBlock("candidateRankings query", () => {
       expectValue(fetchMock).toHaveBeenCalledTimes(1);
       expectValue(result.error).toMatchObject({ status: "CUSTOM_ERROR" });
       expectValue(result.data).toBeUndefined();
+    },
+  );
+
+  const storedScan = {
+    asOf,
+    eligible: 1,
+    turnover: [],
+    openInterest: [],
+    turnoverFailures: 0,
+    openInterestFailures: 0,
+    rateLimited: false,
+  };
+
+  testCase(
+    "reuses this window's stored scan without any KuCoin request",
+    async () => {
+      storeScan(storedScan);
+
+      const { result, fetchMock } = await runScan();
+
+      expectValue(fetchMock).not.toHaveBeenCalled();
+      expectValue(result.data).toEqual(storedScan);
+    },
+  );
+
+  testCase("stores a finished scan for other tabs to reuse", async () => {
+    const { result } = await runScan();
+
+    expectValue(readStoredScan(asOf)).toEqual(result.data);
+  });
+
+  testCase(
+    "a tab that waits for the scan lock reuses the scan another tab finished",
+    async () => {
+      const request = vi.fn(
+        async (
+          _name: string,
+          _options: LockOptions,
+          scan: () => Promise<unknown>,
+        ) => {
+          // The other tab finishes while this one waits.
+          storeScan(storedScan);
+          return scan();
+        },
+      );
+
+      vi.stubGlobal("navigator", { ...navigator, locks: { request } });
+
+      const { result, fetchMock } = await runScan();
+
+      expectValue(request).toHaveBeenCalledWith(
+        CANDIDATE_SCAN_LOCK,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        expect.any(Function),
+      );
+      expectValue(fetchMock).not.toHaveBeenCalled();
+      expectValue(result.data).toEqual(storedScan);
     },
   );
 });

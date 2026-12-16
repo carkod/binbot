@@ -24,6 +24,7 @@ import { useGetSymbolsQuery } from "../../features/symbolsApiSlice";
 import { MarketType } from "../../utils/enums";
 import { chartRevealVariants } from "../../utils/motion";
 import { formatTimestamp } from "../../utils/time";
+import { useCandidateWindow } from "../hooks/useCandidateWindow";
 import { useRankAcceleration } from "../hooks/useRankAcceleration";
 import CardLoadingSpinner from "./CardLoadingSpinner";
 import PlotlyChart from "./PlotlyChart";
@@ -148,6 +149,9 @@ export default function CandidateRankingCharts({
     { pollingInterval: 5 * 60 * 1000 },
   );
 
+  // One scan per 15-minute window, shared by every open tab.
+  const scanWindow = useCandidateWindow();
+
   const eligible = useMemo(
     () => eligibleCandidateSymbols(symbols ?? [], Date.now()),
     [symbols],
@@ -158,11 +162,10 @@ export default function CandidateRankingCharts({
     isLoading,
     isFetching,
     isError,
-  } = useCandidateRankingsQuery(eligible, {
-    skip: !symbols || !eligible.length || symbolsError,
-    pollingInterval: 5 * 60 * 1000,
-    refetchOnMountOrArgChange: 300,
-  });
+  } = useCandidateRankingsQuery(
+    { symbols: eligible, asOf: scanWindow },
+    { skip: !symbols || !eligible.length || symbolsError },
+  );
 
   const [oiWindow, setOiWindow] = useState("15m");
 

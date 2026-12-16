@@ -1,9 +1,12 @@
 import {
   CANDIDATE_INTERVAL_MS as INTERVAL,
+  candidateWindow,
   eligibleCandidateContracts,
   eligibleCandidateSymbols,
   openInterestAcceleration,
+  readStoredScan,
   relativeTurnover,
+  storeScan,
 } from "./candidateRankings";
 import type { CandidateCandle, CandidateContract } from "./candidateRankings";
 import type { ISymbol } from "./symbolsApiSlice";
@@ -151,5 +154,25 @@ describe("candidate market calculations", () => {
         ["XBTUSDTM"],
       ),
     ).toEqual([candidateContract]);
+  });
+
+  it("shares a stored scan only within its own 15-minute window", () => {
+    localStorage.clear();
+
+    const scan = {
+      asOf: candidateWindow(AS_OF + 60_000),
+      eligible: 0,
+      turnover: [],
+      openInterest: [],
+      turnoverFailures: 0,
+      openInterestFailures: 0,
+      rateLimited: false,
+    };
+
+    storeScan(scan);
+
+    expect(readStoredScan(AS_OF)).toEqual(scan);
+    expect(readStoredScan(AS_OF + INTERVAL)).toBeNull();
+    localStorage.clear();
   });
 });

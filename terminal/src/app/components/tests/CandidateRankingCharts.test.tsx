@@ -203,7 +203,8 @@ describe("dashboard candidate charts", () => {
       screen.getAllByText("No eligible KuCoin USDT futures symbols."),
     ).toHaveLength(2);
     expect(useCandidateRankingsQuery).toHaveBeenCalledWith(
-      [],
+      // NOW is a boundary; its window starts after the 20-second delay.
+      { symbols: [], asOf: NOW - 15 * 60_000 },
       expect.objectContaining({ skip: true }),
     );
     expect(

@@ -4,6 +4,51 @@ export const CANDIDATE_INTERVAL_MS = 15 * 60 * 1000;
 
 export const TURNOVER_BASELINE_BARS = 96;
 
+/** Scans run against the server's KuCoin quota, through the nginx proxy. One
+ * scan per 15-minute window is kept here and shared by every open tab. */
+export const CANDIDATE_SCAN_STORAGE_KEY = "binbot.candidateRankings";
+
+export const CANDIDATE_SCAN_LOCK = "binbot.candidateRankings.scan";
+
+/** Start of the 15-minute window that a scan at `now` measures. */
+export function candidateWindow(now: number) {
+  return Math.floor(now / CANDIDATE_INTERVAL_MS) * CANDIDATE_INTERVAL_MS;
+}
+
+/** The scan that this or another tab finished for the window, if any. */
+export function readStoredScan(asOf: number): CandidateRankings | null {
+  try {
+    const stored = JSON.parse(
+      localStorage.getItem(CANDIDATE_SCAN_STORAGE_KEY) ?? "null",
+    ) as CandidateRankings | null;
+
+    return stored?.asOf === asOf ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+export function storeScan(scan: CandidateRankings) {
+  try {
+    localStorage.setItem(CANDIDATE_SCAN_STORAGE_KEY, JSON.stringify(scan));
+  } catch {
+    // Without storage each tab scans for itself, as before.
+  }
+}
+
+/** Let one tab scan at a time, so tabs that wait can reuse its result. */
+export async function withScanLock<T>(
+  scan: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<Awaited<T>> {
+  // Web Locks are missing in some test environments and older browsers.
+  const locks = navigator.locks as LockManager | undefined;
+
+  return locks
+    ? await locks.request(CANDIDATE_SCAN_LOCK, { signal }, scan)
+    : await scan();
+}
+
 export type CandidateCandle = [
   number,
   number | string,
