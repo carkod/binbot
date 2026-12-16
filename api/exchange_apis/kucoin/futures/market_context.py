@@ -20,9 +20,9 @@ _sources: OrderedDict[tuple[str, str, int], tuple[float, MarketObservation]] = (
 )
 _loading: dict[tuple[str, str, int], Future[MarketObservation]] = {}
 _source_lock = Lock()
-# Each (symbol, minutes) keeps its completed window, and the next read only
-# fetches from the newest kept bar onwards.
-_candle_history: OrderedDict[tuple[str, int], list[list]] = OrderedDict()
+# Each (symbol, minutes, count) keeps its completed window, and the next read
+# only fetches from the newest kept bar onwards while that window is continuous.
+_candle_history: OrderedDict[tuple[str, int, int], list[list]] = OrderedDict()
 _candle_history_lock = Lock()
 
 
@@ -39,12 +39,24 @@ def completed_candles(symbol: str, minutes: int, count: int, now_ms: int) -> lis
     interval = minutes * 60_000
     end = now_ms // interval * interval
     start = end - count * interval
+    # Each window length keeps its own history, so a shorter read of the same
+    # symbol and interval can never leave a longer read without its older bars.
+    key = (symbol, minutes, count)
     with _candle_history_lock:
-        kept = _candle_history.get((symbol, minutes), [])
-    rows = {int(row[0]): row for row in kept if start <= int(row[0])}
-    # Read the newest kept bar again: a bar read just after it closed can still
-    # be corrected by KuCoin. It is in the same page, so it costs no extra weight.
-    cursor = max(rows) if rows else start
+        kept = _candle_history.get(key, [])
+    # Only bars inside this window: a newer read may already have kept a bar
+    # that closed after this read's cutoff.
+    rows = {int(row[0]): row for row in kept if start <= int(row[0]) < end}
+    continuous = (
+        bool(rows)
+        and min(rows) == start
+        and len(rows) == (max(rows) - start) // interval + 1
+    )
+    # A continuous history only needs the newest bars. Read the newest kept bar
+    # again: a bar read just after it closed can still be corrected by KuCoin,
+    # and it is in the same page, so it costs no extra weight. A history with a
+    # gap is read again in full, so a bar that KuCoin left out can be filled.
+    cursor = max(rows) if continuous else start
     while cursor < end:
         page_end = min(end, cursor + PAGE_BARS * interval)
         data = public_market_data(
@@ -58,8 +70,8 @@ def completed_candles(symbol: str, minutes: int, count: int, now_ms: int) -> lis
         cursor = page_end
     candles = [rows[key] for key in sorted(rows)]
     with _candle_history_lock:
-        _candle_history[(symbol, minutes)] = candles
-        _candle_history.move_to_end((symbol, minutes))
+        _candle_history[key] = candles
+        _candle_history.move_to_end(key)
         while len(_candle_history) > MAX_CACHED_SOURCES:
             _candle_history.popitem(last=False)
     return candles
