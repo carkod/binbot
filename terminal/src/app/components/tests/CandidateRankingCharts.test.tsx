@@ -162,6 +162,38 @@ describe("dashboard candidate charts", () => {
     );
   });
 
+  it("ranks a contract in the 15m OI window when only its 1h history has a gap", () => {
+    activityQuery({
+      data: {
+        as_of: new Date(NOW - 120_000).toISOString(),
+        symbols: [
+          entry("G6USDTM", {
+            open_interest: 1210,
+            oi_growth_15m: 10,
+            oi_acceleration_15m: 0,
+          }),
+        ],
+      },
+    });
+    render(
+      <MemoryRouter>
+        <CandidateRankingCharts fastestMovers={snapshot()} />
+      </MemoryRouter>,
+    );
+    // The turnover chart has no rows, so the OI chart is the first plot.
+    expect(chartData(0).y).toEqual(["G6USDTM"]);
+    expect(
+      screen.getAllByText("No candidates with comparable history yet."),
+    ).toHaveLength(1);
+    expect(
+      screen.getByText(/Coverage: 1\/3 eligible contracts · As of/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("1h", { selector: "input" }));
+    expect(
+      screen.getAllByText("No candidates with comparable history yet."),
+    ).toHaveLength(2);
+  });
+
   it("warns when the stored activity is stale", () => {
     activityQuery({ data: activity(NOW - 36 * 60_000) });
     render(

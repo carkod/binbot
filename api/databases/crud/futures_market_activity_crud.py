@@ -12,8 +12,9 @@ SOURCE = "kucoin_futures"
 INTERVAL = timedelta(minutes=15)
 # Compare the latest closed candle with the mean of the 96 before it (24h).
 TURNOVER_BASELINE_BUCKETS = 96
-# Open interest now, 15m, 30m, 1h and 2h before.
-OPEN_INTEREST_LAGS = (0, 1, 2, 4, 8)
+# Each OI window compares now with one window before, and that window with
+# the one before it: 15m uses now, 15m and 30m ago; 1h uses now, 1h and 2h ago.
+OPEN_INTEREST_WINDOWS = {"15m": 1, "1h": 4}
 
 
 def boundary(recorded_at: datetime) -> datetime:
@@ -55,26 +56,26 @@ def relative_turnover(
 
 def open_interest_acceleration(
     open_interest: dict[datetime, float], latest: datetime
-) -> dict[str, float] | None:
-    """Open-interest growth over 15m and 1h, minus the growth over the equal
-    window before it, in percentage points."""
-    values = [
-        value
-        for lag in OPEN_INTEREST_LAGS
-        if (value := open_interest.get(latest - lag * INTERVAL)) is not None
-    ]
-    if len(values) != len(OPEN_INTEREST_LAGS) or min(values) <= 0:
-        return None
-    current, previous_15m, before_15m, previous_1h, before_1h = values
-    growth_15m = (current / previous_15m - 1) * 100
-    growth_1h = (current / previous_1h - 1) * 100
-    return {
-        "open_interest": current,
-        "oi_growth_15m": growth_15m,
-        "oi_acceleration_15m": growth_15m - (previous_15m / before_15m - 1) * 100,
-        "oi_growth_1h": growth_1h,
-        "oi_acceleration_1h": growth_1h - (previous_1h / before_1h - 1) * 100,
-    }
+) -> dict[str, float]:
+    """
+    Open-interest growth over 15m and 1h, minus the growth over the equal
+    window before it, in percentage points. Each window needs only its own
+    three samples, so a gap in the 1h history does not hide the 15m metrics.
+    """
+    result: dict[str, float] = {}
+    current = open_interest.get(latest)
+    if current is None or current <= 0:
+        return result
+    result["open_interest"] = current
+    for window, buckets in OPEN_INTEREST_WINDOWS.items():
+        previous = open_interest.get(latest - buckets * INTERVAL)
+        before = open_interest.get(latest - 2 * buckets * INTERVAL)
+        if previous is None or before is None or previous <= 0 or before <= 0:
+            continue
+        growth = (current / previous - 1) * 100
+        result[f"oi_growth_{window}"] = growth
+        result[f"oi_acceleration_{window}"] = growth - (previous / before - 1) * 100
+    return result
 
 
 def query_futures_market_activity(session: Session) -> dict[str, Any]:
@@ -129,14 +130,15 @@ def query_futures_market_activity(session: Session) -> dict[str, Any]:
     for symbol in sorted(turnovers.keys() | open_interest.keys()):
         turnover = relative_turnover(turnovers.get(symbol, {}), latest)
         interest = open_interest_acceleration(open_interest.get(symbol, {}), latest)
-        if turnover is None and interest is None:
+        # Current open interest alone ranks nothing.
+        if turnover is None and set(interest) <= {"open_interest"}:
             continue
         symbols.append(
             {
                 "symbol": symbol,
                 "candle_price_change": price_changes.get(symbol, {}).get(latest),
                 **(turnover or {}),
-                **(interest or {}),
+                **interest,
             }
         )
     return {"as_of": latest, "symbols": symbols}

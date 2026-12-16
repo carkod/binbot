@@ -195,16 +195,6 @@ const BotCard: FC<BotCardProps> = ({
               </Grid>
             )}
 
-            {bot.deal?.total_commissions > 0 && (
-              <Grid>
-                <Grid.Col span={{ base: 7, md: 6 }}>
-                  <Text>Commissions</Text>
-                </Grid.Col>
-                <Grid.Col span={{ base: 5, md: 6 }}>
-                  <Text>{`${bot.deal.total_commissions} ${bot.quote_asset}`}</Text>
-                </Grid.Col>
-              </Grid>
-            )}
             {bot.deal?.total_interests > 0 && (
               <Grid>
                 <Grid.Col span={{ base: 7, md: 6 }}>

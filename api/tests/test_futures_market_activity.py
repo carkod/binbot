@@ -186,6 +186,28 @@ def test_open_interest_acceleration_compares_equal_consecutive_windows(samples):
     assert "relative_turnover" not in entry
 
 
+def test_a_gap_in_the_hourly_history_keeps_the_15m_open_interest_metrics(samples):
+    # Devin's example: 1,210 now, 1,100 15m ago, 1,000 30m ago; no 2h sample.
+    for lag, interest in ((0, 1210.0), (1, 1100.0), (2, 1000.0), (4, 1100.0)):
+        samples.add(_sample("ETHUSDTM", lag, open_interest=interest))
+    samples.commit()
+
+    [entry] = query_futures_market_activity(samples)["symbols"]
+
+    assert entry["open_interest"] == 1210.0
+    assert entry["oi_growth_15m"] == pytest.approx(10.0)
+    assert entry["oi_acceleration_15m"] == pytest.approx(0.0)
+    assert "oi_growth_1h" not in entry
+    assert "oi_acceleration_1h" not in entry
+
+
+def test_current_open_interest_alone_is_not_listed(samples):
+    samples.add(_sample("ETHUSDTM", 0, open_interest=1210.0))
+    samples.commit()
+
+    assert query_futures_market_activity(samples)["symbols"] == []
+
+
 def test_futures_market_activity_endpoint(client, samples):
     samples.add_all(_full_day("XBTUSDTM", latest_turnover=250.0))
     samples.commit()

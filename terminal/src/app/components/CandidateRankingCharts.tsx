@@ -40,13 +40,6 @@ type TurnoverActivity = FuturesMarketActivityEntry & {
   turnover_baseline: number;
 };
 
-type OpenInterestActivity = FuturesMarketActivityEntry & {
-  oi_growth_15m: number;
-  oi_acceleration_15m: number;
-  oi_growth_1h: number;
-  oi_acceleration_1h: number;
-};
-
 const hasTurnover = (
   row: FuturesMarketActivityEntry,
 ): row is TurnoverActivity =>
@@ -54,13 +47,21 @@ const hasTurnover = (
   row.turnover_15m !== null &&
   row.turnover_baseline !== null;
 
-const hasOpenInterest = (
+/** Growth and acceleration for the selected window only: a gap in the other
+ * window's history does not hide this one. */
+const openInterestWindow = (
   row: FuturesMarketActivityEntry,
-): row is OpenInterestActivity =>
-  row.oi_growth_15m !== null &&
-  row.oi_acceleration_15m !== null &&
-  row.oi_growth_1h !== null &&
-  row.oi_acceleration_1h !== null;
+  window: string,
+) => {
+  const growth = window === "15m" ? row.oi_growth_15m : row.oi_growth_1h;
+
+  const acceleration =
+    window === "15m" ? row.oi_acceleration_15m : row.oi_acceleration_1h;
+
+  return growth === null || acceleration === null
+    ? []
+    : [{ symbol: row.symbol, growth, acceleration }];
+};
 
 interface RankingBar {
   symbol: string;
@@ -259,15 +260,11 @@ export default function CandidateRankingCharts({
             : theme.colors.danger[5],
     }));
 
-  const openInterestActivity = eligibleActivity.filter(hasOpenInterest);
+  const openInterestActivity = eligibleActivity.flatMap((row) =>
+    openInterestWindow(row, oiWindow),
+  );
 
-  const oiRows: RankingBar[] = openInterestActivity
-    .map((row) => ({
-      symbol: row.symbol,
-      growth: oiWindow === "15m" ? row.oi_growth_15m : row.oi_growth_1h,
-      acceleration:
-        oiWindow === "15m" ? row.oi_acceleration_15m : row.oi_acceleration_1h,
-    }))
+  const oiRows: RankingBar[] = [...openInterestActivity]
     .sort((a, b) => b.acceleration - a.acceleration)
     .slice(0, 10)
     .map(({ symbol, growth, acceleration }) => ({
