@@ -239,10 +239,12 @@ describe("chart order lines", () => {
 
   it("hides the trailing stop line on a completed bot whose trail never armed", () => {
     const bot = completedTrailingFuturesLong();
+
     const unarmed: Bot = {
       ...bot,
       deal: { ...bot.deal, trailing_stop_loss_price: 0 },
     };
+
     const shortUnarmed: Bot = {
       ...unarmed,
       position: BotPosition.SHORT,

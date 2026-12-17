@@ -127,7 +127,7 @@ them. Binance is no longer ingested and those rows are not refreshed.
 
 | Trigger | When |
 | --- | --- |
-| Cron (`cronjobs/main.py`, job `update_symbols`) | Every Saturday at 04:00 in the cronjobs `TZ` |
+| Cron (`cronjobs/main.py`, job `update_symbols`) | Every Wednesday and Saturday at 04:00 in the cronjobs `TZ` |
 | API startup (`ApiDb.init_symbols`) | Only when the symbol table is empty; a normal deploy does not re-ingest |
 | Manual | `GET /symbol/reingest` (background task). Do not pass `delete_existing=true`; it truncates the symbol table |
 
