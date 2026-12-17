@@ -105,14 +105,16 @@ export default function spotTrading(
     ) {
       // Bot is sold and completed
       if (bot.status === BotStatus.COMPLETED && bot.deal.closing_price > 0) {
-        totalOrderLines.push({
-          id: "trailing_stop_loss",
-          text: `Trailing stop loss -${bot.trailing_deviation}%`,
-          tooltip: [bot.status, " Sell when prices drop to here"],
-          quantity: `${qtyText} ${quoteAsset}`,
-          price: bot.deal.closing_price,
-          color: dealColors.trailing_stop_loss,
-        });
+        if (bot.deal.trailing_stop_loss_price > 0) {
+          totalOrderLines.push({
+            id: "trailing_stop_loss",
+            text: `Trailing stop loss -${bot.trailing_deviation}%`,
+            tooltip: [bot.status, " Sell when prices drop to here"],
+            quantity: `${qtyText} ${quoteAsset}`,
+            price: bot.deal.trailing_stop_loss_price,
+            color: dealColors.trailing_stop_loss,
+          });
+        }
         totalOrderLines.push({
           id: "trailing_profit",
           text: `Trailing profit ${bot.trailing_profit}%`,

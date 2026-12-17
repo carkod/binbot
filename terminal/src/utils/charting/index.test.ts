@@ -237,6 +237,29 @@ describe("chart order lines", () => {
     );
   });
 
+  it("hides the trailing stop line on a completed bot whose trail never armed", () => {
+    const bot = completedTrailingFuturesLong();
+    const unarmed: Bot = {
+      ...bot,
+      deal: { ...bot.deal, trailing_stop_loss_price: 0 },
+    };
+    const shortUnarmed: Bot = {
+      ...unarmed,
+      position: BotPosition.SHORT,
+    };
+
+    for (const b of [unarmed, shortUnarmed]) {
+      const lines = updateOrderLines(b, 0.01052);
+
+      expect(
+        lines.find((line) => line.id === "trailing_stop_loss"),
+      ).toBeUndefined();
+      expect(lines.find((line) => line.id === "closing_price")?.price).toBe(
+        0.0103,
+      );
+    }
+  });
+
   it("falls back to the closing price for legacy deals without a trailing-profit price", () => {
     const bot = completedTrailingFuturesLong();
 
