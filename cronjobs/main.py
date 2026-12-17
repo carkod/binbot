@@ -34,7 +34,7 @@ def create_scheduler() -> BlockingScheduler:
         func=symbols_crud.etl_symbols_ingestion,
         trigger="cron",
         timezone=config.timezone,
-        day_of_week=5,
+        day_of_week="wed,sat",
         hour=4,
         minute=0,
         id="update_symbols",

@@ -12,6 +12,7 @@ const dealColors = {
   take_profit: "#87cb16",
   trailing_stop_loss: "#87cb16",
   stop_loss: "red",
+  closing_price: "#6c757d",
   safety_order: "#ffa534",
 };
 
@@ -44,6 +45,17 @@ export function updateOrderLines(
       previewStopLossSettings,
       previewTrailingDeviationSettings,
     );
+  }
+
+  if (bot.status === BotStatus.COMPLETED && bot.deal.closing_price > 0) {
+    totalOrderLines.push({
+      id: "closing_price",
+      text: "Closed",
+      tooltip: [bot.status, " Price the position closed at"],
+      quantity: `${bot.deal.closing_qty || bot.deal.opening_qty} ${bot.quote_asset}`,
+      price: bot.deal.closing_price,
+      color: dealColors.closing_price,
+    });
   }
 
   return totalOrderLines;

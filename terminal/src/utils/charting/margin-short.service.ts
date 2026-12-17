@@ -117,14 +117,16 @@ export default function marginTrading(
         color: dealColors.trailing_profit,
         lineStyle: 2,
       });
-      totalOrderLines.push({
-        id: "trailing_stop_loss",
-        text: `Trailing stop loss -${bot.trailing_deviation}%`,
-        tooltip: [bot.status, " Sell order when prices drop here"],
-        quantity: `${bot.deal.opening_qty || baseOrderSize} ${quoteAsset}`,
-        price: bot.deal.trailing_stop_loss_price,
-        color: dealColors.trailing_stop_loss,
-      });
+      if (bot.deal.trailing_stop_loss_price > 0) {
+        totalOrderLines.push({
+          id: "trailing_stop_loss",
+          text: `Trailing stop loss -${bot.trailing_deviation}%`,
+          tooltip: [bot.status, " Sell order when prices drop here"],
+          quantity: `${bot.deal.opening_qty || baseOrderSize} ${quoteAsset}`,
+          price: bot.deal.trailing_stop_loss_price,
+          color: dealColors.trailing_stop_loss,
+        });
+      }
     } else if (
       (bot.status === BotStatus.INACTIVE || bot.status === BotStatus.PENDING) &&
       bot.trailing &&
