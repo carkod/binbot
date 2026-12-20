@@ -182,6 +182,15 @@ class OrderExecution(TakeProfit):
                     )
                     self.controller.save(bot)
                     return bot
+                # KuCoin returns the live position by symbol. An inactive
+                # bot without a fill on its own deal has nothing to close.
+                if (
+                    bot.status == Status.inactive
+                    and bot.deal.opening_price == 0
+                    and bot.deal.opening_qty == 0
+                    and bot.deal.current_position_qty == 0
+                ):
+                    return bot
                 if bot.status == Status.pending:
                     raise BinbotErrors(
                         "Conditional entry submission has started; deactivation is "

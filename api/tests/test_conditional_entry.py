@@ -573,6 +573,28 @@ def test_deactivation_uses_fresh_entry_state_before_reporting_success(
     execution.kucoin_futures_api.place_futures_order.assert_not_called()
 
 
+def test_expired_bot_deactivation_leaves_replacement_position_open(
+    conditional_deal, monkeypatch
+):
+    execution, _ = conditional_deal
+    execution.open_deal()
+    expired = execution.active_bot.model_copy(deep=True)
+    expired.status = Status.inactive
+    expired.orders[0].status = OrderStatus.CANCELED
+    monkeypatch.setattr(
+        "api.exchange_apis.kucoin.futures.order_execution.submission_guard",
+        lambda bot_id: nullcontext((expired, None)),
+    )
+    api = execution.kucoin_futures_api
+    api.get_futures_position = Mock(return_value=SimpleNamespace(current_qty=5))
+    api.place_futures_order.reset_mock()
+
+    assert execution.close_all() is expired
+
+    api.get_futures_position.assert_not_called()
+    api.place_futures_order.assert_not_called()
+
+
 @pytest.mark.parametrize("stop_first", [False, True])
 def test_deactivation_and_submission_serialize_before_claiming_a_candidate_stopped(
     conditional_deal, monkeypatch, tmp_path, stop_first
