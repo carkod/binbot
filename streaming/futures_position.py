@@ -574,6 +574,15 @@ class FuturesPosition(PositionMarket):
 
         return True, "live TREND_UP continuation remains valid"
 
+    def _inactivate_expired_conditional_entry(self, order: OrderModel) -> None:
+        bot = self.execution.active_bot
+        bot.status = Status.inactive
+        bot.add_log(
+            f"Conditional entry {order.order_id} expired with no fills or position; "
+            "bot set to inactive."
+        )
+        self.execution.controller.save(bot)
+
     def _expire_unfilled_base_order(
         self, order: OrderModel, kucoin_symbol: str
     ) -> None:
@@ -586,13 +595,9 @@ class FuturesPosition(PositionMarket):
             return
 
         if self.execution.active_bot.entry_mode == EntryMode.conditional_limit:
-            self.execution.active_bot.add_log(
-                f"Closed expired conditional bot after confirming entry {order.order_id} has no fills or position."
-            )
             order.status = OrderStatus.EXPIRED
             order.qty = 0
-            self.execution.active_bot.status = Status.closed
-            self.execution.controller.save(self.execution.active_bot)
+            self._inactivate_expired_conditional_entry(order)
             return
 
         order.status = OrderStatus.EXPIRED
@@ -999,11 +1004,7 @@ class FuturesPosition(PositionMarket):
                             )
                         ):
                             # Fill history and the exchange position were checked above.
-                            self.execution.active_bot.add_log(
-                                f"Closed expired conditional bot: entry {order.order_id} has no fills or position."
-                            )
-                            self.execution.active_bot.status = Status.closed
-                            self.execution.controller.save(self.execution.active_bot)
+                            self._inactivate_expired_conditional_entry(order)
                             return self.execution.active_bot
                         self.execution.controller.update_order(order)
                         self.execution.active_bot.status = Status.error
@@ -1016,7 +1017,7 @@ class FuturesPosition(PositionMarket):
 
                     if is_pending_entry_expired:
                         self._expire_unfilled_base_order(order, kucoin_symbol)
-                        if self.execution.active_bot.status == Status.closed:
+                        if self.execution.active_bot.status == Status.inactive:
                             return self.execution.active_bot
                         continue
 

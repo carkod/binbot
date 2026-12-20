@@ -31,7 +31,7 @@ from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.crud.grid_ladder_crud import GridLadderCrud
 from api.databases.utils import get_session
 from api.deals.gateway import DealGateway
-from api.deals.conditional_entry import ConditionalEntryClosed
+from api.deals.conditional_entry import ConditionalEntryStopped
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.symbol_table import SymbolTable
 from api.exchange_apis.kucoin.futures.entry_pricing import EntryLiquidityError
@@ -333,7 +333,7 @@ def activate_bot(
                     error=1,
                 )
         return BotResponse(message=message, data=activated_bot)
-    except ConditionalEntryClosed as e:
+    except ConditionalEntryStopped as e:
         return BotResponse(message=str(e), data=deal_gateway.deal.active_bot, error=1)
     except EntryLiquidityError as e:
         updated_bot = BotModel.dump_from_table(BotTableCrud().get_one(bot_id=bot_id))

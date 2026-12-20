@@ -516,6 +516,16 @@ class KucoinPositionDeal(OrderExecution):
             None,
         )
 
+        if (
+            base_order is not None
+            and self.active_bot.entry_mode == EntryMode.conditional_limit
+            and self.active_bot.status == Status.inactive
+            and self.active_bot.deal.opening_price == 0
+        ):
+            raise BinbotErrors(
+                "This conditional entry has expired. Create a new bot to submit another order."
+            )
+
         if not base_order:
             if (
                 self.active_bot.entry_mode == EntryMode.conditional_limit

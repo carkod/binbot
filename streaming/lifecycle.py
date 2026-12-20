@@ -24,7 +24,7 @@ from pybinbot import (
     round_numbers,
 )
 
-from api.deals.conditional_entry import ConditionalEntryClosed
+from api.deals.conditional_entry import ConditionalEntryStopped
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.exchange_apis.kucoin.futures.entry_pricing import EntryLiquidityError
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
@@ -801,7 +801,7 @@ class Lifecycle:
         ):
             try:
                 return self.execution.open_deal()
-            except ConditionalEntryClosed as error:
+            except ConditionalEntryStopped as error:
                 logging.info("Conditional entry %s: %s", bot.id, error)
                 return self.execution.active_bot
             except (BinbotErrors, ValueError, RestError) as error:
