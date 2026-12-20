@@ -105,15 +105,15 @@ def test_closure_persists_identity_deal_and_reason(closed_bot):
         )
         bot.status = Status.pending
         deal_id = closed_bot.deal_id
-        with pytest.raises(ConditionalEntryClosed, match="expired before submission"):
+        with pytest.raises(ConditionalEntryClosed, match="insufficient futures funds"):
             ConditionalEntry(Mock(spec=KucoinPositionDeal, controller=crud)).close(
-                bot, "expired before submission"
+                bot, "insufficient futures funds"
             )
         saved = crud.get_one(bot_id=str(bot.id), status=Status.closed)
         assert saved.id == bot.id
         assert saved.deal_id == deal_id
         assert saved.status == Status.closed
-        assert "expired before submission" in saved.logs[-1]
+        assert "insufficient futures funds" in saved.logs[-1]
         assert saved.entry_price == bot.entry_price
         assert saved.entry_expires_at == bot.entry_expires_at
         assert saved.logs[0] == closed_bot.logs[0]
@@ -158,8 +158,8 @@ def test_submitted_expiry_retains_deal_client_id_and_order_history(
         )
         position._expire_unfilled_base_order(bot.orders[0], bot.pair)
 
-        saved = crud.get_one(bot_id=str(bot.id), include_closed=True)
-        assert saved.status == Status.closed
+        saved = crud.get_one(bot_id=str(bot.id))
+        assert saved.status == Status.inactive
         assert saved.deal_id == closed_bot.deal_id
         assert saved.deal.entry_client_oid == "retained-client-id"
         assert len(saved.orders) == 1

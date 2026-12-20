@@ -36,8 +36,16 @@ class EntryCapacityError(BinbotErrors):
     """The candidate may retry when an execution slot becomes available."""
 
 
-class ConditionalEntryClosed(BinbotErrors):
-    """An unfunded or expired candidate was archived before exchange submission."""
+class ConditionalEntryStopped(BinbotErrors):
+    """The candidate's status and stop reason were saved before submission."""
+
+
+class ConditionalEntryClosed(ConditionalEntryStopped):
+    """An unfunded candidate was archived before exchange submission."""
+
+
+class ConditionalEntryExpired(ConditionalEntryStopped):
+    """An expired candidate was set inactive before exchange submission."""
 
 
 class ConditionalEntry:
@@ -53,6 +61,13 @@ class ConditionalEntry:
         bot.add_log(message)
         self.execution.controller.save(bot)
         raise ConditionalEntryClosed(message)
+
+    def expire(self, bot: BotModel, reason: str) -> NoReturn:
+        bot.status = Status.inactive
+        message = f"Conditional entry {reason}; bot set to inactive."
+        bot.add_log(message)
+        self.execution.controller.save(bot)
+        raise ConditionalEntryExpired(message)
 
     @contextmanager
     def entry_submission(self, *, check_capacity: bool = True) -> Generator[BotModel]:
@@ -88,8 +103,8 @@ class ConditionalEntry:
                     if occupied >= settings.max_active_autotrade_bots:
                         raise EntryCapacityError("Waiting for an available bot slot")
                 yield bot
-            except ConditionalEntryClosed:
-                # Closure already saved the reason and terminal status together.
+            except ConditionalEntryStopped:
+                # The status and reason are already saved.
                 raise
             except (BinbotErrors, ValueError, RestError) as error:
                 message = f"Conditional entry deferred: {error}"
@@ -134,7 +149,7 @@ class ConditionalEntry:
                 return bot
             if bot.deal.entry_client_oid is None and not bot.orders:
                 if timestamp() >= bot.entry_expires_at:
-                    self.close(bot, "expired before activation")
+                    self.expire(bot, "expired before activation")
                 bot.status = Status.pending
                 bot.add_log("Conditional entry armed; submitting its limit order")
                 self.execution.controller.save(bot)
@@ -166,7 +181,7 @@ class ConditionalEntry:
                 order, contracts, limit_price = restored
             else:
                 if timestamp() >= bot.entry_expires_at:
-                    self.close(bot, "expired before submission")
+                    self.expire(bot, "expired before submission")
                 if bot.entry_price is None:
                     raise BinbotErrors("Conditional entry requires an entry price")
                 tick_size = float(execution.kucoin_symbol_data.tick_size)
@@ -189,7 +204,7 @@ class ConditionalEntry:
                     sized_contracts, limit_price, available_balance
                 )
                 if timestamp() >= bot.entry_expires_at:
-                    self.close(bot, "expired before submission")
+                    self.expire(bot, "expired before submission")
                 contracts = sized_contracts
                 order = execution.submit_entry_order(
                     sized_contracts, limit_price, post_only=False

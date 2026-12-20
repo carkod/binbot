@@ -27,6 +27,7 @@ from api.tools.utils import submission_guard
 from api.deals.conditional_entry import (
     ConditionalEntry,
     ConditionalEntryClosed,
+    ConditionalEntryExpired,
     EntryCapacityError,
 )
 from .test_kucoin_futures_contract_sizing import make_sizing_deal
@@ -194,43 +195,43 @@ def test_insufficient_funds_archives_unsubmitted_candidate(conditional_deal):
 
 
 @pytest.mark.parametrize("initial_status", [Status.inactive, Status.pending])
-def test_expired_candidate_is_closed_without_submission(
+def test_expired_candidate_becomes_inactive_without_submission(
     conditional_deal, initial_status
 ):
     execution, balance = conditional_deal
     execution.active_bot.status = initial_status
     execution.active_bot.entry_expires_at = 2000
-    with pytest.raises(ConditionalEntryClosed, match="expired before"):
+    with pytest.raises(ConditionalEntryExpired, match="expired before"):
         execution.open_deal()
     execution.controller.delete.assert_not_called()
     execution.controller.save.assert_called_once_with(execution.active_bot)
-    assert execution.active_bot.status == Status.closed
+    assert execution.active_bot.status == Status.inactive
     balance.assert_not_called()
     execution.kucoin_futures_api.place_futures_order.assert_not_called()
 
 
-def test_candidate_expiring_during_sizing_is_closed_before_submission(
+def test_candidate_expiring_during_sizing_becomes_inactive(
     conditional_deal, monkeypatch
 ):
     execution, balance = conditional_deal
     times = iter([2000, 2000, 100_000])
     monkeypatch.setattr("api.deals.conditional_entry.timestamp", lambda: next(times))
-    with pytest.raises(ConditionalEntryClosed, match="expired before submission"):
+    with pytest.raises(ConditionalEntryExpired, match="expired before submission"):
         execution.open_deal()
     balance.assert_called_once()
     execution.controller.delete.assert_not_called()
     execution.controller.save.assert_called_once_with(execution.active_bot)
-    assert execution.active_bot.status == Status.closed
+    assert execution.active_bot.status == Status.inactive
     execution.kucoin_futures_api.place_futures_order.assert_not_called()
 
 
-def test_lifecycle_returns_persisted_closed_candidate(conditional_deal):
+def test_lifecycle_returns_persisted_inactive_candidate_after_expiry(conditional_deal):
     execution, _ = conditional_deal
     execution.active_bot.entry_expires_at = 2000
     lifecycle = Lifecycle.__new__(Lifecycle)
     lifecycle.execution = execution
     result = lifecycle.process_tick()
-    assert result.status == Status.closed
+    assert result.status == Status.inactive
     execution.controller.delete.assert_not_called()
     execution.controller.save.assert_called_once_with(result)
 
@@ -305,7 +306,7 @@ def test_expiry_retains_bot_when_cancellation_finds_exposure(
 
 
 @pytest.mark.parametrize(
-    "exchange_status, filled_size, fill_price, position_qty, actual_fill, closed",
+    "exchange_status, filled_size, fill_price, position_qty, actual_fill, inactive",
     [
         (OrderStatus.CANCELED, 0, 0, 0, (0, 0), True),
         (OrderStatus.CANCELED, 2, 10, 2, (2, 10), False),
@@ -316,7 +317,7 @@ def test_expiry_retains_bot_when_cancellation_finds_exposure(
         (None, 0, 0, 0, (0, 0), False),
     ],
 )
-def test_submitted_expiry_closes_only_after_confirming_no_fills_or_position(
+def test_submitted_expiry_inactivates_only_after_confirming_no_fills_or_position(
     conditional_deal,
     monkeypatch,
     exchange_status,
@@ -324,7 +325,7 @@ def test_submitted_expiry_closes_only_after_confirming_no_fills_or_position(
     fill_price,
     position_qty,
     actual_fill,
-    closed,
+    inactive,
 ):
     execution, _ = conditional_deal
     execution.open_deal()
@@ -369,15 +370,13 @@ def test_submitted_expiry_closes_only_after_confirming_no_fills_or_position(
     position._expire_unfilled_base_order(order, execution.kucoin_symbol)
 
     api.cancel_futures_order.assert_called_once_with(str(order.order_id))
-    if closed:
+    if inactive:
         execution.controller.delete.assert_not_called()
         execution.controller.save.assert_called_once_with(execution.active_bot)
-        assert execution.active_bot.status == Status.closed
+        assert execution.active_bot.status == Status.inactive
         assert order.status == OrderStatus.EXPIRED
         assert order.qty == 0
-        assert any(
-            "Closed expired conditional bot" in log for log in execution.active_bot.logs
-        )
+        assert any("bot set to inactive" in log for log in execution.active_bot.logs)
     else:
         execution.controller.delete.assert_not_called()
     if (filled_size > 0 and fill_price <= 0) or (
@@ -392,6 +391,23 @@ def test_submitted_expiry_closes_only_after_confirming_no_fills_or_position(
         activate.assert_called_once()
     else:
         activate.assert_not_called()
+
+
+def test_inactive_expired_order_cannot_be_reactivated(conditional_deal):
+    execution, _ = conditional_deal
+    execution.open_deal()
+    bot = execution.active_bot
+    bot.status = Status.inactive
+    bot.orders[0].status = OrderStatus.EXPIRED
+    execution.controller.save.reset_mock()
+    execution.kucoin_futures_api.place_futures_order.reset_mock()
+
+    with pytest.raises(BinbotErrors, match="conditional entry has expired"):
+        execution.open_deal()
+
+    assert bot.status == Status.inactive
+    execution.controller.save.assert_not_called()
+    execution.kucoin_futures_api.place_futures_order.assert_not_called()
 
 
 def test_unresolved_entry_fill_is_saved_in_bot_logs(
@@ -557,6 +573,28 @@ def test_deactivation_uses_fresh_entry_state_before_reporting_success(
     execution.kucoin_futures_api.place_futures_order.assert_not_called()
 
 
+def test_expired_bot_deactivation_leaves_replacement_position_open(
+    conditional_deal, monkeypatch
+):
+    execution, _ = conditional_deal
+    execution.open_deal()
+    expired = execution.active_bot.model_copy(deep=True)
+    expired.status = Status.inactive
+    expired.orders[0].status = OrderStatus.CANCELED
+    monkeypatch.setattr(
+        "api.exchange_apis.kucoin.futures.order_execution.submission_guard",
+        lambda bot_id: nullcontext((expired, None)),
+    )
+    api = execution.kucoin_futures_api
+    api.get_futures_position = Mock(return_value=SimpleNamespace(current_qty=5))
+    api.place_futures_order.reset_mock()
+
+    assert execution.close_all() is expired
+
+    api.get_futures_position.assert_not_called()
+    api.place_futures_order.assert_not_called()
+
+
 @pytest.mark.parametrize("stop_first", [False, True])
 def test_deactivation_and_submission_serialize_before_claiming_a_candidate_stopped(
     conditional_deal, monkeypatch, tmp_path, stop_first
@@ -703,16 +741,17 @@ def test_repeated_streaming_failure_returns_refreshed_bot_without_repeating_log(
 
 
 @pytest.mark.parametrize("initial_status", [Status.inactive, Status.pending])
-def test_closed_candidate_persists_timestamped_reason_once(
+def test_expired_candidate_persists_timestamped_reason_once(
     conditional_deal, initial_status
 ):
     execution, _ = conditional_deal
     execution.active_bot.status = initial_status
     execution.active_bot.entry_expires_at = 2000
-    with pytest.raises(ConditionalEntryClosed):
+    with pytest.raises(ConditionalEntryExpired):
         execution.open_deal()
     assert execution.active_bot.logs[-1].startswith("[")
-    assert "Conditional entry closed: expired before" in execution.active_bot.logs[-1]
+    assert "Conditional entry expired before" in execution.active_bot.logs[-1]
+    assert "bot set to inactive" in execution.active_bot.logs[-1]
     execution.controller.update_logs.assert_not_called()
     execution.controller.save.assert_called_once_with(execution.active_bot)
 

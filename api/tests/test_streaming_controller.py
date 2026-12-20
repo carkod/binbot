@@ -828,9 +828,9 @@ class TestPositionManager:
         assert canceled_stop_orders == []
         assert deleted == []
         if entry_mode == EntryMode.conditional_limit:
-            assert bot.status == Status.closed
+            assert bot.status == Status.inactive
             assert deleted_bots == []
-            assert any("Closed expired conditional bot" in log for log in logs)
+            assert any("bot set to inactive" in log for log in logs)
             assert saved == [bot]
             assert bot.orders[0].status == (
                 OrderStatus.CANCELED
