@@ -1,10 +1,12 @@
 """
-Tests for KuCoin spot and futures symbol ingestion.
+Tests for symbol catalog ingestion and listing reconciliation.
 """
 
 import pytest
 from types import SimpleNamespace
+from requests.exceptions import Timeout
 from sqlmodel import Session, select
+from api.databases.symbol_catalog import CatalogSymbol
 from api.databases.symbols_etl import SymbolDataEtl
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
@@ -525,11 +527,9 @@ def test_symbol_reads_return_the_stored_tick_and_lot_size(
     assert _link(engine, "STEPUSDTM").price_precision == symbol.price_precision == 2
 
 
-def test_reingest_reads_kucoin_spot_then_futures_whatever_the_configured_exchange(
+def test_reingest_refreshes_binance_even_when_okx_is_unavailable(
     create_symbol_test_tables, monkeypatch
 ):
-    """Binance is being deprecated: the isolated fixtures configure it, yet the
-    reingest still reads KuCoin spot and then KuCoin futures."""
     etl = SymbolDataEtl()
     assert etl.autotrade_settings.exchange_id == ExchangeId.BINANCE
     spot_listing = SimpleNamespace(data=[])
@@ -551,10 +551,107 @@ def test_reingest_reads_kucoin_spot_then_futures_whatever_the_configured_exchang
     monkeypatch.setattr(
         etl, "ingest_futures_data", lambda listing: calls.append(("futures", listing))
     )
+    binance_catalog = [
+        CatalogSymbol(
+            symbol_id="NEWBINANCEUSDC",
+            instrument_id="NEWBINANCEUSDC",
+            base_asset="NEWBINANCE",
+            quote_asset="USDC",
+            tick_size=0.01,
+            lot_size=0.1,
+            min_size=0.5,
+        )
+    ]
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_binance_catalog", lambda fiat: binance_catalog
+    )
+
+    def unavailable_okx(fiat):
+        raise Timeout("OKX catalog unavailable")
+
+    monkeypatch.setattr("api.databases.symbols_etl.get_okx_catalog", unavailable_okx)
 
     etl.etl_symbols_ingestion()
+    etl.etl_symbols_ingestion()
 
-    assert calls == [("spot", spot_listing), ("futures", futures_listing)]
+    assert calls == [("spot", spot_listing), ("futures", futures_listing)] * 2
+    link = _link(create_symbol_test_tables, "NEWBINANCEUSDC")
+    assert link.exchange_id == ExchangeId.BINANCE
+    assert (link.tick_size, link.lot_size, link.min_size) == (0.01, 0.1, 0.5)
+
+
+def test_okx_reingest_adds_links_to_shared_symbols_and_creates_new_symbols(
+    create_symbol_test_tables, spot_etl, monkeypatch
+):
+    engine = create_symbol_test_tables
+    _store_spot(engine, "SHAREDUSDT", active=False, reason="Manual blacklist")
+    catalog = [
+        CatalogSymbol(
+            symbol_id="SHAREDUSDT",
+            instrument_id="SHARED-USDT",
+            base_asset="SHARED",
+            quote_asset="USDT",
+            tick_size=0.01,
+            lot_size=0.05,
+            min_size=0.25,
+        ),
+        CatalogSymbol(
+            symbol_id="OKXONLYUSDTM",
+            instrument_id="OKXONLY-USDT-SWAP",
+            base_asset="OKXONLY",
+            quote_asset="USDT",
+            tick_size=0.01,
+            lot_size=0.1,
+            min_size=0.5,
+            multiplier=0.01,
+        ),
+    ]
+    monkeypatch.setattr(
+        spot_etl,
+        "kucoin_api",
+        SimpleNamespace(get_all_symbols=lambda: _spot_listing([])),
+    )
+    monkeypatch.setattr(
+        spot_etl,
+        "kucoin_futures_api",
+        SimpleNamespace(
+            futures_market_api=SimpleNamespace(get_all_symbols=lambda: _listing([]))
+        ),
+    )
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_binance_catalog", lambda fiat: []
+    )
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_okx_catalog", lambda fiat: catalog
+    )
+
+    spot_etl.etl_symbols_ingestion()
+    catalog[0].tick_size = 0.001
+    spot_etl.etl_symbols_ingestion()
+
+    # KuCoin can reconcile its own futures without deactivating an OKX-only contract.
+    _store_contract(engine, "KUCOINONLYUSDTM")
+    spot_etl.sync_futures_listing({"KUCOINONLYUSDTM", "ANOTHERUSDTM"})
+
+    shared = _row(engine, "SHAREDUSDT")
+    assert (shared.active, shared.blacklist_reason) == (False, "Manual blacklist")
+    with Session(engine) as session:
+        links = session.exec(
+            select(SymbolExchangeTable).where(
+                SymbolExchangeTable.symbol_id == "SHAREDUSDT"
+            )
+        ).all()
+        assert sorted(link.exchange_id.value for link in links) == ["kucoin", "okx"]
+        okx = next(link for link in links if link.exchange_id.value == "okx")
+        assert (okx.instrument_id, okx.tick_size, okx.min_size) == (
+            "SHARED-USDT",
+            0.001,
+            0.25,
+        )
+    assert _row(engine, "OKXONLYUSDTM").active is True
+    future = _link(engine, "OKXONLYUSDTM")
+    assert future.exchange_id.value == "okx"
+    assert (future.lot_size, future.min_size, future.multiplier) == (0.1, 0.5, 0.01)
 
 
 def test_symbol_list_returns_the_configured_exchange_values_not_a_stale_link(

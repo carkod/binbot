@@ -47,4 +47,11 @@ class SymbolExchangeTable(SQLModel, table=True):
         description="Exchange quantity increment (KuCoin futures lotSize in "
         "contracts, spot baseIncrement).",
     )
+    instrument_id: str | None = Field(
+        default=None, description="Native instrument identifier on the exchange"
+    )
+    min_size: float | None = Field(
+        default=None,
+        description="Minimum size in base units for spot or contracts for futures",
+    )
     symbol: "SymbolTable" = Relationship(back_populates="exchange_values")

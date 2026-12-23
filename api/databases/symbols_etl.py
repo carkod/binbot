@@ -6,13 +6,20 @@ from typing import cast
 from collections.abc import Sequence
 
 from sqlalchemy import ColumnElement, exists, text
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.crud.autotrade_crud import AutotradeCrud
+from api.databases.symbol_catalog import (
+    CatalogSymbol,
+    get_binance_catalog,
+    get_okx_catalog,
+)
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
 from api.databases.utils import get_db_session
-from pybinbot import QuoteAssets, ExchangeId, decimal_places
+from pybinbot import BinanceErrors, QuoteAssets, ExchangeId, decimal_places
+from requests.exceptions import RequestException
 from kucoin_universal_sdk.generate.spot.market.model_get_all_symbols_resp import (
     GetAllSymbolsResp,
 )
@@ -292,10 +299,16 @@ class SymbolDataEtl(SymbolsCrud):
         pre_market = pre_market or set()
         not_open = not_open or {}
         with get_db_session() as s:
-            stored = s.exec(
-                select(SymbolTable).where(
-                    cast(ColumnElement, SymbolTable.id).endswith(FUTURES_SUFFIX)
+            kucoin_link = exists().where(
+                cast(ColumnElement, SymbolExchangeTable.symbol_id == SymbolTable.id)
+                & cast(
+                    ColumnElement, SymbolExchangeTable.exchange_id == ExchangeId.KUCOIN
                 )
+            )
+            stored = s.exec(
+                select(SymbolTable)
+                .where(cast(ColumnElement, SymbolTable.id).endswith(FUTURES_SUFFIX))
+                .where(kucoin_link)
             ).all()
             reasons = {
                 row.id: listing_reason(row.id, listed, scheduled, pre_market, not_open)
@@ -399,19 +412,90 @@ class SymbolDataEtl(SymbolsCrud):
 
         self.sync_spot_listing(listed, disabled, at_risk)
 
-    def etl_symbols_ingestion(self, delete_existing: bool = False):
-        """Ingest KuCoin spot symbols, then KuCoin futures contracts.
+    def store_catalog(
+        self, exchange_id: ExchangeId, catalog: list[CatalogSymbol]
+    ) -> None:
+        """Upsert each instrument's exchange link and preserve existing symbol settings."""
+        if not catalog:
+            return
+        with get_db_session() as session:
+            for item in sorted(catalog, key=lambda item: item.symbol_id):
+                # Lock the symbol while ensuring it has a single link for this venue.
+                if (
+                    session.get(SymbolTable, item.symbol_id, with_for_update=True)
+                    is None
+                ):
+                    try:
+                        with session.begin_nested():
+                            session.add(
+                                SymbolTable(
+                                    id=item.symbol_id,
+                                    base_asset=item.base_asset,
+                                    quote_asset=item.quote_asset,
+                                )
+                            )
+                    except IntegrityError:
+                        # Another refresh may have inserted the same symbol concurrently.
+                        if (
+                            session.get(
+                                SymbolTable, item.symbol_id, with_for_update=True
+                            )
+                            is None
+                        ):
+                            raise
 
-        Binance is no longer ingested; rows it stored earlier are left as they
-        are and are not refreshed.
-        """
+                self.upsert_exchange_link(
+                    session,
+                    symbol=item.symbol_id,
+                    exchange_id=exchange_id,
+                    min_notional=item.min_notional,
+                    price_precision=decimal_places(item.tick_size),
+                    qty_precision=decimal_places(item.lot_size),
+                    is_margin_trading_allowed=item.is_margin_trading_allowed,
+                    multiplier=item.multiplier,
+                    tick_size=item.tick_size,
+                    lot_size=item.lot_size,
+                    instrument_id=item.instrument_id,
+                    min_size=item.min_size,
+                )
+        logging.info("Refreshed %s symbols for %s", len(catalog), exchange_id.value)
+
+    def etl_symbols_ingestion(self, delete_existing: bool = False):
+        """Refresh the KuCoin, Binance, and OKX symbol catalogs."""
+        kucoin_spot = None
+        kucoin_futures = None
+        try:
+            kucoin_spot = self.kucoin_api.get_all_symbols()
+            kucoin_futures = (
+                self.kucoin_futures_api.futures_market_api.get_all_symbols()
+            )
+        except Exception:
+            if delete_existing:
+                raise
+            logging.exception("Failed to fetch KuCoin symbols")
+
+        catalogs: dict[str, list[CatalogSymbol]] = {}
+        for exchange, get_catalog in (
+            ("Binance", get_binance_catalog),
+            ("OKX", get_okx_catalog),
+        ):
+            try:
+                catalogs[exchange] = get_catalog(self.fiat)
+            except RequestException, BinanceErrors, KeyError, TypeError, ValueError:
+                if delete_existing:
+                    raise
+                logging.exception("Failed to fetch %s symbols", exchange)
+
+        # For a full reset, fetch the listings successfully before removing any rows.
         if delete_existing:
-            # TRUNCATE in its own fresh session so it never conflicts with earlier SELECTs
             with get_db_session() as s:
                 s.execute(text("TRUNCATE TABLE symbol CASCADE"))
 
-        self.ingest_spot_data(self.kucoin_api.get_all_symbols())
-        self.ingest_futures_data(
-            self.kucoin_futures_api.futures_market_api.get_all_symbols()
-        )
-        logging.info("Kucoin symbols ingestion completed.")
+        if kucoin_spot is not None:
+            self.ingest_spot_data(kucoin_spot)
+        if kucoin_futures is not None:
+            self.ingest_futures_data(kucoin_futures)
+        if binance := catalogs.get("Binance"):
+            self.store_catalog(ExchangeId.BINANCE, binance)
+        if okx := catalogs.get("OKX"):
+            self.store_catalog(ExchangeId.OKX, okx)

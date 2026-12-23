@@ -54,6 +54,8 @@ class SymbolsCrudUtils:
         multiplier: float | None = None,
         tick_size: float | None = None,
         lot_size: float | None = None,
+        instrument_id: str | None = None,
+        min_size: float | None = None,
     ):
         """
         Creates the exchange link, or refreshes an existing one from the exchange.
@@ -92,6 +94,8 @@ class SymbolsCrudUtils:
                 multiplier=1.0 if multiplier is None else multiplier,
                 tick_size=tick_size,
                 lot_size=lot_size,
+                instrument_id=instrument_id,
+                min_size=min_size,
             )
             session.add(exchange_link)
             # commit/refresh handled by get_db_session() caller
@@ -99,7 +103,7 @@ class SymbolsCrudUtils:
             session.refresh(exchange_link)
             return exchange_link
 
-        refreshed: dict[str, int | float | bool] = {
+        refreshed: dict[str, int | float | bool | str] = {
             "price_precision": price_precision,
             "qty_precision": qty_precision,
             "min_notional": min_notional,
@@ -112,6 +116,10 @@ class SymbolsCrudUtils:
             refreshed["tick_size"] = tick_size
         if lot_size is not None:
             refreshed["lot_size"] = lot_size
+        if instrument_id is not None:
+            refreshed["instrument_id"] = instrument_id
+        if min_size is not None:
+            refreshed["min_size"] = min_size
         changed = {
             field: value
             for field, value in refreshed.items()
