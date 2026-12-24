@@ -4,16 +4,44 @@ from pybinbot import BotModel, BinbotErrors, EntryMode, ExchangeId, MarketType, 
 
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.bot_table import BotTable
-from api.exchange_apis.binance.deals.long import BinanceLongDeal
-from api.exchange_apis.binance.deals.short import BinanceShortDeal
 from api.exchange_apis.kucoin.deals.short_deal import KucoinShortDeal
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+
+Deal = Union[KucoinShortDeal, KucoinPositionDeal]
+
+
+def deal_class(exchange_id: ExchangeId | str, bot: BotModel) -> Type[Deal]:
+    """The deal class for the configured exchange and the bot's market.
+
+    Each exchange is listed explicitly, so one exchange never runs another
+    exchange's deals. A market an exchange does not support raises
+    NotImplementedError before any order is sent.
+    """
+    exchange = ExchangeId(exchange_id)
+    match exchange:
+        case ExchangeId.KUCOIN:
+            if bot.market_type == MarketType.FUTURES:
+                return KucoinPositionDeal
+            if bot.position == Position.short:
+                return KucoinShortDeal
+            raise NotImplementedError(
+                "Spot trading is not supported for Kucoin exchange"
+            )
+        case ExchangeId.OKX:
+            raise NotImplementedError("OKX deals are not implemented yet")
+        case ExchangeId.BINANCE:
+            raise NotImplementedError("Binance deals are not supported")
+        case _:
+            raise NotImplementedError(
+                f"Deals are not implemented for exchange {exchange.value}"
+            )
 
 
 class DealGateway:
     """
-    A facade class to create deal instances, this is where
-    exchanges, strategies and deal types are mapped to their respective classes.
+    The exchange-agnostic interface for deal operations. Bots use the same
+    methods and parameters on every exchange; `deal_class` maps the exchange
+    and market to the class that does the work.
 
     Methods here should be minimal to expose only the necessary common interface for deal operations.
     """
@@ -31,27 +59,9 @@ class DealGateway:
             raise BinbotErrors("Conditional entry currently requires KuCoin futures")
         self.bot = bot
         self.db_table = db_table
-        self.deal: Union[
-            BinanceLongDeal,
-            BinanceShortDeal,
-            KucoinShortDeal,
-            KucoinPositionDeal,
-        ]
-        if self.autotrade_settings.exchange_id == ExchangeId.KUCOIN:
-            if bot.market_type == MarketType.FUTURES:
-                self.deal = KucoinPositionDeal(bot, db_table=db_table)
-            else:
-                if bot.position == Position.short:
-                    self.deal = KucoinShortDeal(bot, db_table=db_table)
-                else:
-                    raise NotImplementedError(
-                        "Spot trading is not supported for Kucoin exchange"
-                    )
-        else:
-            if bot.position == Position.short:
-                self.deal = BinanceShortDeal(bot, db_table=db_table)
-            else:
-                self.deal = BinanceLongDeal(bot, db_table=db_table)
+        self.deal: Deal = deal_class(self.autotrade_settings.exchange_id, bot)(
+            bot, db_table=db_table
+        )
 
     def open_deal(self) -> BotModel:
         """
