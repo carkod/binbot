@@ -54,7 +54,10 @@ def bot_models():
 
 @fixture()
 def mock_deal_gateway(bot_models):
+    # Route tests do not run deals: stub the exchange's deal class so the
+    # gateway builds without exchange clients.
     with (
+        patch("api.deals.gateway.deal_class"),
         patch(
             "api.deals.gateway.DealGateway.open_deal", return_value=bot_models["epic"]
         ) as mock_open,

@@ -162,6 +162,20 @@ class Config:
     def kucoin_passphrase(self) -> str:
         return self._get_required("KUCOIN_PASSPHRASE")
 
+    # OKX settings. They are not in the startup check: only code that calls
+    # OKX reads them, so an environment without OKX keys still starts.
+    @property
+    def okx_key(self) -> str:
+        return self._get_required("OKX_API_KEY")
+
+    @property
+    def okx_secret(self) -> str:
+        return self._get_required("OKX_SECRET_KEY")
+
+    @property
+    def okx_passphrase(self) -> str:
+        return self._get_required("OKX_PASSPHRASE")
+
     @property
     def service_password(self) -> str:
         return self._get_optional("SERVICE_PASSWORD")
