@@ -89,3 +89,47 @@ def test_okx_symbol_migration_replays_on_postgres(monkeypatch, already_migrated)
                 conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
     finally:
         engine.dispose()
+
+
+def test_okx_downgrade_runs_on_postgres_without_the_okx_label(monkeypatch):
+    """A partly migrated schema has a new column but no OKX enum label."""
+    url = os.getenv("TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("Set TEST_POSTGRES_URL to test the symbol exchange enum migration")
+    engine = create_engine(url)
+    schema = f"okx_symbols_{uuid4().hex}"
+    try:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+            try:
+                conn.execute(text(f'SET search_path TO "{schema}"'))
+                conn.execute(
+                    text("CREATE TYPE exchange_id_enum AS ENUM ('KUCOIN', 'BINANCE')")
+                )
+                conn.execute(
+                    text(
+                        "CREATE TABLE symbol_exchange "
+                        "(exchange_id exchange_id_enum, instrument_id VARCHAR)"
+                    )
+                )
+                conn.execute(
+                    text("INSERT INTO symbol_exchange VALUES ('KUCOIN', 'SOL-USDT')")
+                )
+                monkeypatch.setattr(
+                    migration, "op", Operations(MigrationContext.configure(conn))
+                )
+
+                migration.downgrade()
+                migration.downgrade()
+
+                assert {
+                    col["name"] for col in inspect(conn).get_columns("symbol_exchange")
+                } == {"exchange_id"}
+                assert conn.execute(
+                    text("SELECT exchange_id::text FROM symbol_exchange")
+                ).scalars().all() == ["KUCOIN"]
+            finally:
+                conn.execute(text("SET search_path TO public"))
+                conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+    finally:
+        engine.dispose()

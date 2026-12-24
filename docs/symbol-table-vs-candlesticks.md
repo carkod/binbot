@@ -6,7 +6,7 @@ separate.
 | | Symbol table (API database) | Candlesticks (kline streams) |
 | --- | --- | --- |
 | Content | What the exchange accepts: tradeable symbols, price and quantity precision, contract multiplier, margin flag | Market data: open, high, low, close and volume per interval |
-| Source | KuCoin futures active contracts (`/api/v1/contracts/active`), KuCoin spot symbols, and the Binance and OKX catalogs | KuCoin websocket streams, one topic per symbol |
+| Source | KuCoin futures active contracts (`/api/v1/contracts/active`) and the Binance and OKX catalogs | KuCoin websocket streams, one topic per symbol |
 | Change rate | Rarely: listings, delistings, tick-size changes | Continuously |
 | Refresh | Re-ingestion (see [Schedule](#schedule)) | Streamed |
 
@@ -64,27 +64,36 @@ existing rows, not only new ones (`upsert_exchange_link`).
 
 ## Listing state
 
-Decision (2026-12-24): listing state is per exchange. Each `symbol_exchange`
-link has a `listing_reason`. An empty value means that the exchange accepts new
-trades for the pair. `SymbolTable.active` and `blacklist_reason` are only for
-operator blacklists, and an operator blacklist applies to all exchanges.
-Re-ingestion never changes them. Migration `a4c8e2f61b9d` moved the reasons
-that the earlier KuCoin sync wrote on `symbol` to the KuCoin link.
+Decision (2026-12-24): `SymbolTable.active` and `blacklist_reason` hold the
+listing state for all exchanges, together with operator blacklists. The first
+reason wins:
 
-Before this change, a KuCoin restriction on a shared symbol also blocked new
-Binance and OKX trades for the same pair.
+- A sync deactivates an active symbol that its exchange does not accept, and
+  writes its reason. A symbol that is inactive with no reason gets the reason
+  and stays inactive.
+- A sync does not change a symbol that is already inactive with a reason. The
+  reason can come from an operator or from any exchange.
+- No sync reactivates a symbol. An operator reactivates it in the terminal.
+
+Thus one exchange's reason blocks new trades on every exchange. For example, if
+OKX drops a swap that KuCoin still lists, KuCoin bots cannot open new trades on
+that contract until an operator reactivates it.
+
+Migration `c7f3a9d2e5b1` removed the per-link `symbol_exchange.listing_reason`
+column (added by `a4c8e2f61b9d`). It moved each link reason to its symbol with
+the same rule, KuCoin reasons first.
 
 ### KuCoin futures
 
-The futures re-ingestion sets the KuCoin link of each stored contract from
-KuCoin's listing (`sync_futures_listing`):
+`sync_futures_listing` compares the stored KuCoin contracts with KuCoin's
+listing:
 
-| State on KuCoin | Action | `listing_reason` |
+| State on KuCoin | Action | `blacklist_reason` |
 | --- | --- | --- |
-| Delisting scheduled: `expireDate` is set, whatever the date | Mark unavailable now | `KuCoin futures delisting scheduled for YYYY-MM-DD HH:MM UTC` |
-| Pre-market: raw `marketStage` is `PRE_MARKET` | Do not insert or update it. If it is already stored, mark it unavailable, because pre-market rules make bots fail | `KuCoin futures pre-market` |
-| `status` is not `Open` (Closed, Paused, CancelOnly, BeingSettled, Settled, Init). KuCoin keeps these in the active-contracts response | Do not insert or update it. If it is already stored, mark it unavailable | `KuCoin futures status <status>` |
-| Missing from the active-contracts list | Mark unavailable | `Delisted from KuCoin futures` |
+| Delisting scheduled: `expireDate` is set, whatever the date | Deactivate now | `KuCoin futures delisting scheduled for YYYY-MM-DD HH:MM UTC` |
+| Pre-market: raw `marketStage` is `PRE_MARKET` | Do not insert or update it. If it is already stored, deactivate it, because pre-market rules make bots fail | `KuCoin futures pre-market` |
+| `status` is not `Open` (Closed, Paused, CancelOnly, BeingSettled, Settled, Init). KuCoin keeps these in the active-contracts response | Do not insert or update it. If it is already stored, deactivate it | `KuCoin futures status <status>` |
+| Missing from the active-contracts list | Deactivate | `Delisted from KuCoin futures` |
 
 KuCoin futures have no delisted flag. A delisted contract disappears from the
 active list, and a scheduled delisting shows as `expireDate`. The SDK model
@@ -94,50 +103,36 @@ futures suffix equals the fiat and also matches spot symbols.
 
 ### KuCoin spot
 
-The spot re-ingestion sets the KuCoin link of each stored pair in the
-configured fiat (`sync_spot_listing`):
-
-| State on KuCoin | Action | `listing_reason` |
-| --- | --- | --- |
-| Missing from the symbols list (`/api/v2/symbols`) in the configured fiat | Mark unavailable | `Delisted from KuCoin spot` |
-| `enableTrading` is false | Do not update it. If it is already stored, mark it unavailable | `KuCoin spot trading disabled` |
-| `st` is true (at risk of delisting) | Refresh its increments, and mark it unavailable | `At risk to be delisted soon` |
+KuCoin spot pairs are not ingested, because binbot trades KuCoin futures.
+Stored KuCoin spot rows stay as they are, and re-ingestion does not refresh
+them. A full reset (`delete_existing=true`) also keeps them, because open
+KuCoin spot and margin bots load their symbol through the KuCoin link.
 
 ### Binance and OKX
 
 `store_catalog` refreshes the Binance and OKX links from each catalog
-snapshot. Then it compares the stored links of that exchange with the snapshot,
-one market at a time (spot in the configured fiat, and `USDTM` futures). The
-parsers drop instruments that cannot take new orders (Binance status other than
-`TRADING`, OKX state other than `live` or rule type other than `normal`). Thus a
-stored link that is not in the snapshot gets `Not trading on <Exchange> <market>`.
-The link and its metadata stay. A failed fetch gives no snapshot, so nothing
-changes.
+snapshot. Then it compares the stored symbols linked to that exchange with the
+snapshot, one market at a time (spot in the configured fiat, and `USDTM`
+futures). The parsers drop instruments that cannot take new orders (Binance
+status other than `TRADING`, OKX state other than `live` or rule type other than
+`normal`). Thus a stored symbol that is not in the snapshot is deactivated with
+`Not trading on <Exchange> <market>`. The link and its metadata stay. A failed
+fetch gives no snapshot, so nothing changes.
 
-### Rules for all syncs
+### Trusted listings
 
-- When the state clears (schedule withdrawn, pre-market ends, pair listed
-  again), the next run clears the link's reason.
-- A sync changes only the links of the exchange that gave the listing.
-- A sync does not trust a missing or sharply reduced listing. If the listing is
-  empty, or has fewer than half of the available stored links of that market,
-  the sync changes nothing and logs a warning.
+A sync does not trust a missing or sharply reduced listing. If the listing is
+empty, or has fewer than half of the active stored symbols of that market, the
+sync changes nothing and logs a warning.
 
-### Effect of an unavailable link or an operator blacklist
+### Effect of `active = False`
 
-- `SymbolsCrud.get_all` and `get_symbol` return the symbol as the configured
-  exchange sees it. `active` is false when an operator blacklisted the symbol or
-  when the configured exchange's link has a `listing_reason`.
-  `blacklist_reason` shows the operator reason first, else the link's reason.
-- `GET /symbols?active=true` leaves out these symbols. The binquant agent entry
-  worker reads this list. The kline streams read all symbols.
-- Bot creation and activation of a new trade check the configured exchange
-  (`inactive_symbol_message`) and refuse the pair with the reason.
 - Open bots continue. Deal code and streaming load symbols with
   `SymbolsCrud.get_symbol`, which does not filter on `active`.
-- When the terminal saves a symbol, it sends back the state that it showed. If
-  the reason it sends is the link's `listing_reason`, the API does not copy that
-  reason or the inactive flag to the symbol.
+- `GET /symbols?active=true` leaves out inactive symbols. The binquant agent
+  entry worker reads this list. The kline streams read all symbols.
+- Bot creation and activation of a new trade refuse an inactive symbol with its
+  reason (`inactive_symbol_message`).
 
 ## Schedule
 
@@ -145,7 +140,7 @@ changes.
 | --- | --- |
 | Cron (`cronjobs/main.py`, job `update_symbols`) | Every Wednesday and Saturday at 04:00 in the cronjobs `TZ` |
 | API startup (`ApiDb.init_symbols`) | Only when the symbol table is empty; a normal deploy does not re-ingest |
-| Manual | `GET /symbol/reingest` (background task). Do not pass `delete_existing=true`; it truncates the symbol table |
+| Manual | `GET /symbol/reingest` (background task). `delete_existing=true` deletes every symbol except legacy KuCoin spot symbols, with their operator settings, then rebuilds KuCoin futures, Binance and OKX. Use it only to recover from bad data |
 
 Decision (2026-12-05): keep the weekly schedule. Precision and listing changes
 are infrequent; run a manual re-ingestion after a known change or a deploy that

@@ -3,7 +3,6 @@ from time import time
 from pybinbot import (
     BinbotErrors,
     ExchangeId,
-    KucoinApi,
     KucoinFutures,
     MarketType,
     SymbolModel,
@@ -19,36 +18,6 @@ from api.symbols.models import SymbolRequestPayload
 from api.tools.config import Config
 
 
-def symbol_model(symbol: SymbolTable, link: SymbolExchangeTable) -> SymbolModel:
-    """The symbol as one exchange sees it.
-
-    `active` is false when an operator blacklisted the symbol for every
-    exchange, or when this exchange does not list it for trading. The operator
-    reason comes first; the exchange's reason shows otherwise.
-    """
-    exchange_restricted = symbol.active and bool(link.listing_reason)
-    return SymbolModel(
-        id=symbol.id,
-        active=symbol.active and not link.listing_reason,
-        blacklist_reason=(
-            link.listing_reason if exchange_restricted else symbol.blacklist_reason
-        ),
-        cooldown=symbol.cooldown,
-        cooldown_start_ts=symbol.cooldown_start_ts,
-        futures_leverage=symbol.futures_leverage,
-        quote_asset=symbol.quote_asset,
-        base_asset=symbol.base_asset,
-        exchange_id=link.exchange_id,
-        is_margin_trading_allowed=link.is_margin_trading_allowed,
-        price_precision=link.price_precision,
-        qty_precision=link.qty_precision,
-        min_notional=link.min_notional,
-        multiplier=link.multiplier,
-        tick_size=link.tick_size,
-        lot_size=link.lot_size,
-    )
-
-
 class SymbolsCrud(SymbolsCrudUtils):
     """
     Database operations for SymbolTable using short-lived sessions.
@@ -57,11 +26,6 @@ class SymbolsCrud(SymbolsCrudUtils):
     def __init__(self):
         super().__init__()
         self.config = Config()
-        self.kucoin_api = KucoinApi(
-            key=self.config.kucoin_key,
-            secret=self.config.kucoin_secret,
-            passphrase=self.config.kucoin_passphrase,
-        )
         self.kucoin_futures_api = KucoinFutures(
             key=self.config.kucoin_key,
             secret=self.config.kucoin_secret,
@@ -130,7 +94,26 @@ class SymbolsCrud(SymbolsCrudUtils):
             session.add(exchange_link)
             session.flush()
             session.refresh(exchange_link)
-            return symbol_model(symbol_table, exchange_link)
+
+            result = SymbolModel(
+                id=symbol_table.id,
+                active=symbol_table.active,
+                blacklist_reason=symbol_table.blacklist_reason,
+                cooldown=symbol_table.cooldown,
+                cooldown_start_ts=symbol_table.cooldown_start_ts,
+                futures_leverage=symbol_table.futures_leverage,
+                quote_asset=symbol_table.quote_asset,
+                base_asset=symbol_table.base_asset,
+                exchange_id=exchange_link.exchange_id,
+                is_margin_trading_allowed=exchange_link.is_margin_trading_allowed,
+                price_precision=exchange_link.price_precision,
+                qty_precision=exchange_link.qty_precision,
+                min_notional=exchange_link.min_notional,
+                multiplier=exchange_link.multiplier,
+                tick_size=exchange_link.tick_size,
+                lot_size=exchange_link.lot_size,
+            )
+        return result
 
     def get_all(
         self,
@@ -142,6 +125,7 @@ class SymbolsCrud(SymbolsCrudUtils):
         )
 
         if active is not None:
+            statement = statement.where(SymbolTable.active == active)
             statement = statement.where(
                 SymbolTable.cooldown_start_ts + (SymbolTable.cooldown * 1000)
                 < (time() * 1000)
@@ -149,22 +133,36 @@ class SymbolsCrud(SymbolsCrudUtils):
 
         with get_db_session() as s:
             results = s.exec(statement).unique().all()
-            # The statement only returns symbols linked to this exchange; take
-            # that link, not one another exchange holds for the same symbol.
-            symbols = [
-                symbol_model(
-                    result,
-                    next(
-                        ev
-                        for ev in result.exchange_values
-                        if ev.exchange_id == self.exchange_id
-                    ),
+
+            list_results: list[SymbolModel] = []
+            for result in results:
+                # The statement only returns symbols linked to this exchange;
+                # take that link, not one a former exchange left behind.
+                ev = next(
+                    ev
+                    for ev in result.exchange_values
+                    if ev.exchange_id == self.exchange_id
                 )
-                for result in results
-            ]
-        if active is None:
-            return symbols
-        return [symbol for symbol in symbols if symbol.active == active]
+                data = SymbolModel(
+                    active=result.active,
+                    blacklist_reason=result.blacklist_reason,
+                    cooldown=result.cooldown,
+                    cooldown_start_ts=result.cooldown_start_ts,
+                    futures_leverage=result.futures_leverage,
+                    id=result.id,
+                    quote_asset=result.quote_asset,
+                    base_asset=result.base_asset,
+                    exchange_id=ev.exchange_id,
+                    is_margin_trading_allowed=ev.is_margin_trading_allowed,
+                    price_precision=ev.price_precision,
+                    qty_precision=ev.qty_precision,
+                    min_notional=ev.min_notional,
+                    multiplier=ev.multiplier,
+                    tick_size=ev.tick_size,
+                    lot_size=ev.lot_size,
+                )
+                list_results.append(data)
+            return list_results
 
     def get_symbol(self, symbol: str) -> SymbolModel:
         statement = self._exchange_combined_statement(self.exchange_id).where(
@@ -185,7 +183,25 @@ class SymbolsCrud(SymbolsCrudUtils):
                 else:
                     ev = exchange_values[0]
 
-                return symbol_model(result, ev)
+                data = SymbolModel(
+                    active=result.active,
+                    blacklist_reason=result.blacklist_reason,
+                    cooldown=result.cooldown,
+                    cooldown_start_ts=result.cooldown_start_ts,
+                    futures_leverage=result.futures_leverage,
+                    id=result.id,
+                    quote_asset=result.quote_asset,
+                    base_asset=result.base_asset,
+                    exchange_id=ev.exchange_id,
+                    is_margin_trading_allowed=ev.is_margin_trading_allowed,
+                    price_precision=ev.price_precision,
+                    qty_precision=ev.qty_precision,
+                    min_notional=ev.min_notional,
+                    multiplier=ev.multiplier,
+                    tick_size=ev.tick_size,
+                    lot_size=ev.lot_size,
+                )
+                return data
             else:
                 raise BinbotErrors("Symbol not found")
 
@@ -209,25 +225,8 @@ class SymbolsCrud(SymbolsCrudUtils):
             if not symbol_table:
                 raise BinbotErrors("Symbol not found")
 
-            link = next(
-                (
-                    ev
-                    for ev in symbol_table.exchange_values
-                    if ev.exchange_id == data.exchange_id
-                ),
-                None,
-            )
-            if link is None:
-                raise BinbotErrors("Symbol is not listed on this exchange")
-            # The terminal sends back the state it showed. An exchange's listing
-            # reason is not an operator blacklist, so it never becomes global.
-            echoes_listing = (
-                bool(link.listing_reason)
-                and data.blacklist_reason == link.listing_reason
-            )
-            if data.active or not echoes_listing:
-                symbol_table.active = data.active
-            if data.blacklist_reason and not echoes_listing:
+            symbol_table.active = data.active
+            if data.blacklist_reason:
                 symbol_table.blacklist_reason = data.blacklist_reason
             if data.cooldown:
                 symbol_table.cooldown = data.cooldown
@@ -238,7 +237,24 @@ class SymbolsCrud(SymbolsCrudUtils):
             s.add(symbol_table)
             s.flush()
             s.refresh(symbol_table)
-            return symbol_model(symbol_table, link)
+
+            result = SymbolModel(
+                id=symbol_table.id,
+                active=symbol_table.active,
+                blacklist_reason=symbol_table.blacklist_reason,
+                cooldown=symbol_table.cooldown,
+                cooldown_start_ts=symbol_table.cooldown_start_ts,
+                futures_leverage=symbol_table.futures_leverage,
+                quote_asset=symbol_table.quote_asset,
+                base_asset=symbol_table.base_asset,
+                exchange_id=data.exchange_id,
+                is_margin_trading_allowed=data.is_margin_trading_allowed,
+                price_precision=data.price_precision,
+                qty_precision=data.qty_precision,
+                min_notional=data.min_notional,
+                multiplier=data.multiplier,
+            )
+            return result
 
     def delete_symbol(self, symbol: str):
         symbol_model = self.get_symbol(symbol)

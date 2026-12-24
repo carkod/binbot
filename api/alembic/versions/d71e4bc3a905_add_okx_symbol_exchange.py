@@ -34,8 +34,9 @@ def downgrade() -> None:
     if not inspector.has_table("symbol_exchange"):
         return
     # The previous release cannot decode OKX links, and symbol loading reads
-    # every link of a matched symbol. Remove them so it can start.
-    op.execute("DELETE FROM symbol_exchange WHERE exchange_id = 'OKX'")
+    # every link of a matched symbol. Remove them so it can start. Compare as
+    # text: a partly migrated PostgreSQL enum may not have the OKX label.
+    op.execute("DELETE FROM symbol_exchange WHERE CAST(exchange_id AS TEXT) = 'OKX'")
     columns = {column["name"] for column in inspector.get_columns("symbol_exchange")}
     if "min_size" in columns:
         op.drop_column("symbol_exchange", "min_size")
