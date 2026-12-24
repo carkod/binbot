@@ -15,7 +15,7 @@ from api.databases.symbols_etl import (
 )
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
-from pybinbot import ExchangeId, MarketType
+from pybinbot import ExchangeId, HyperliquidErrors, MarketType
 
 
 @pytest.fixture(autouse=True)
@@ -55,6 +55,10 @@ def _patch_symbol_crud_apis(monkeypatch):
 
     monkeypatch.setattr(
         "api.databases.crud.symbols_crud.KucoinFutures", DummyKucoinFutures
+    )
+    # Re-ingestion also reads Hyperliquid; keep these tests offline.
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_hyperliquid_catalog", lambda fiat: []
     )
 
 
@@ -555,6 +559,76 @@ def test_reingest_refreshes_binance_even_when_okx_is_unavailable(
     link = _link(create_symbol_test_tables, "NEWBINANCEUSDC", ExchangeId.BINANCE)
     assert link.exchange_id == ExchangeId.BINANCE
     assert (link.tick_size, link.lot_size, link.min_size) == (0.01, 0.1, 0.5)
+
+
+def test_a_hyperliquid_failure_still_stores_the_other_catalogs(
+    create_symbol_test_tables, monkeypatch
+):
+    """Hyperliquid answers 503 while its SDK loads; KuCoin, Binance and OKX
+    are still written."""
+    etl = SymbolDataEtl()
+    futures_listing = _listing([])
+    monkeypatch.setattr(
+        etl,
+        "kucoin_futures_api",
+        SimpleNamespace(
+            futures_market_api=SimpleNamespace(get_all_symbols=lambda: futures_listing)
+        ),
+    )
+    calls: list[object] = []
+    monkeypatch.setattr(etl, "ingest_futures_data", calls.append)
+    binance_catalog = [_catalog("HLDOWNBINANCEUSDT")]
+    okx_catalog = [_catalog("HLDOWNOKXUSDTM", MarketType.FUTURES)]
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_binance_catalog", lambda fiat: binance_catalog
+    )
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_okx_catalog", lambda fiat: okx_catalog
+    )
+
+    def unavailable_hyperliquid(fiat):
+        raise HyperliquidErrors("busy", "Info", 503)
+
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_hyperliquid_catalog", unavailable_hyperliquid
+    )
+
+    etl.etl_symbols_ingestion()
+
+    assert calls == [futures_listing]
+    engine = create_symbol_test_tables
+    assert _link(engine, "HLDOWNBINANCEUSDT", ExchangeId.BINANCE)
+    assert _link(engine, "HLDOWNOKXUSDTM", ExchangeId.OKX)
+
+
+def test_a_full_reset_deletes_nothing_when_hyperliquid_fails(
+    create_symbol_test_tables, monkeypatch
+):
+    etl = SymbolDataEtl()
+    _store_contract(create_symbol_test_tables, "KEEPMEUSDTM")
+    monkeypatch.setattr(
+        etl,
+        "kucoin_futures_api",
+        SimpleNamespace(
+            futures_market_api=SimpleNamespace(get_all_symbols=lambda: _listing([]))
+        ),
+    )
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_binance_catalog", lambda fiat: []
+    )
+    monkeypatch.setattr("api.databases.symbols_etl.get_okx_catalog", lambda fiat: [])
+
+    def unavailable_hyperliquid(fiat):
+        raise HyperliquidErrors("busy", "Info", 503)
+
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_hyperliquid_catalog", unavailable_hyperliquid
+    )
+
+    with pytest.raises(HyperliquidErrors):
+        etl.etl_symbols_ingestion(delete_existing=True)
+
+    assert _row(create_symbol_test_tables, "KEEPMEUSDTM").id == "KEEPMEUSDTM"
 
 
 def test_okx_reingest_adds_links_to_shared_symbols_and_creates_new_symbols(

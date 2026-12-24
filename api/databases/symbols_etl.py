@@ -12,6 +12,7 @@ from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.symbol_catalog import (
     CatalogSymbol,
     get_binance_catalog,
+    get_hyperliquid_catalog,
     get_okx_catalog,
 )
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
@@ -20,6 +21,7 @@ from api.databases.utils import get_db_session
 from pybinbot import (
     BinanceErrors,
     ExchangeId,
+    HyperliquidErrors,
     MarketType,
     QuoteAssets,
     decimal_places,
@@ -40,7 +42,11 @@ MIN_TRUSTED_LISTING_RATIO = 0.5
 
 STATUS_REASON_PREFIX = "KuCoin futures status"
 OPEN_STATUS = "Open"
-CATALOG_EXCHANGE_NAMES = {ExchangeId.BINANCE: "Binance", ExchangeId.OKX: "OKX"}
+CATALOG_EXCHANGE_NAMES = {
+    ExchangeId.BINANCE: "Binance",
+    ExchangeId.OKX: "OKX",
+    ExchangeId.HYPERLIQUID: "Hyperliquid",
+}
 
 
 def listing_reason(
@@ -222,6 +228,7 @@ class SymbolDataEtl(SymbolsCrud):
                             multiplier=multiplier,
                             tick_size=tick_size,
                             lot_size=lot_size,
+                            instrument_id=symbol,
                         )
                     else:
                         self.add_symbol(
@@ -248,6 +255,7 @@ class SymbolDataEtl(SymbolsCrud):
                             multiplier=multiplier,
                             tick_size=tick_size,
                             lot_size=lot_size,
+                            instrument_id=symbol,
                         )
 
         self.sync_futures_listing(listed, scheduled, pre_market, not_open)
@@ -317,6 +325,8 @@ class SymbolDataEtl(SymbolsCrud):
                                     id=item.symbol_id,
                                     base_asset=item.base_asset,
                                     quote_asset=item.quote_asset,
+                                    active=not item.inactive_reason,
+                                    blacklist_reason=item.inactive_reason,
                                 )
                             )
                     except IntegrityError:
@@ -342,17 +352,28 @@ class SymbolDataEtl(SymbolsCrud):
                     lot_size=item.lot_size,
                     instrument_id=item.instrument_id,
                     min_size=item.min_size,
+                    price_significant_figures=item.price_significant_figures,
+                    max_leverage=item.max_leverage,
                 )
 
-            for market_type in {item.market_type for item in catalog}:
+            # Futures ids end with their settle currency and M (USDTM on OKX,
+            # USDCM on Hyperliquid); spot ids end with the fiat.
+            markets = {
+                (
+                    item.market_type,
+                    f"{item.quote_asset}M"
+                    if item.market_type == MarketType.FUTURES
+                    else self.fiat,
+                )
+                for item in catalog
+            }
+            for market_type, suffix in markets:
                 listed = {
                     item.symbol_id
                     for item in catalog
                     if item.market_type == market_type
+                    and item.symbol_id.endswith(suffix)
                 }
-                suffix = (
-                    FUTURES_SUFFIX if market_type == MarketType.FUTURES else self.fiat
-                )
                 stored = stored_symbols(session, exchange_id, suffix)
                 market = f"{exchange_name} {market_type.value.lower()}"
                 reasons = {
@@ -363,7 +384,7 @@ class SymbolDataEtl(SymbolsCrud):
         logging.info("Refreshed %s symbols for %s", len(catalog), exchange_name)
 
     def etl_symbols_ingestion(self, delete_existing: bool = False):
-        """Refresh KuCoin futures and the Binance and OKX symbol catalogs.
+        """Refresh KuCoin futures and the Binance, OKX and Hyperliquid catalogs.
 
         KuCoin spot pairs are not ingested: binbot trades KuCoin futures.
         Stored KuCoin spot rows stay as they are and are not refreshed, even
@@ -383,10 +404,18 @@ class SymbolDataEtl(SymbolsCrud):
         for exchange_id, get_catalog in (
             (ExchangeId.BINANCE, get_binance_catalog),
             (ExchangeId.OKX, get_okx_catalog),
+            (ExchangeId.HYPERLIQUID, get_hyperliquid_catalog),
         ):
             try:
                 catalogs[exchange_id] = get_catalog(self.fiat)
-            except RequestException, BinanceErrors, KeyError, TypeError, ValueError:
+            except (
+                RequestException,
+                BinanceErrors,
+                HyperliquidErrors,
+                KeyError,
+                TypeError,
+                ValueError,
+            ):
                 if delete_existing:
                     raise
                 logging.exception(

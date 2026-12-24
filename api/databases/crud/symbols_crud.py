@@ -10,7 +10,11 @@ from pybinbot import (
 from sqlmodel import select
 
 from api.databases.crud.autotrade_crud import AutotradeCrud
-from api.databases.crud.symbols_crud_utils import SymbolsCrudUtils
+from api.databases.crud.symbols_crud_utils import (
+    SymbolsCrudUtils,
+    exchange_link,
+    symbol_model,
+)
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
 from api.databases.utils import get_db_session
@@ -23,7 +27,9 @@ class SymbolsCrud(SymbolsCrudUtils):
     Database operations for SymbolTable using short-lived sessions.
     """
 
-    def __init__(self):
+    def __init__(self, exchange_id: ExchangeId | None = None):
+        """`exchange_id` selects whose symbol links to read; the configured
+        autotrade exchange by default."""
         super().__init__()
         self.config = Config()
         self.kucoin_futures_api = KucoinFutures(
@@ -33,7 +39,7 @@ class SymbolsCrud(SymbolsCrudUtils):
         )
         self.autotrade_crud = AutotradeCrud()
         self.autotrade_settings = self.autotrade_crud.get_settings()
-        self.exchange_id = self.autotrade_settings.exchange_id
+        self.exchange_id = exchange_id or self.autotrade_settings.exchange_id
 
     @staticmethod
     def get_price_precision(
@@ -82,7 +88,7 @@ class SymbolsCrud(SymbolsCrudUtils):
             session.flush()
             session.refresh(symbol_table)
 
-            exchange_link = SymbolExchangeTable(
+            link = SymbolExchangeTable(
                 symbol_id=symbol,
                 exchange_id=exchange_id,
                 min_notional=min_notional,
@@ -91,29 +97,10 @@ class SymbolsCrud(SymbolsCrudUtils):
                 is_margin_trading_allowed=is_margin_trading_allowed,
                 multiplier=multiplier,
             )
-            session.add(exchange_link)
+            session.add(link)
             session.flush()
-            session.refresh(exchange_link)
-
-            result = SymbolModel(
-                id=symbol_table.id,
-                active=symbol_table.active,
-                blacklist_reason=symbol_table.blacklist_reason,
-                cooldown=symbol_table.cooldown,
-                cooldown_start_ts=symbol_table.cooldown_start_ts,
-                futures_leverage=symbol_table.futures_leverage,
-                quote_asset=symbol_table.quote_asset,
-                base_asset=symbol_table.base_asset,
-                exchange_id=exchange_link.exchange_id,
-                is_margin_trading_allowed=exchange_link.is_margin_trading_allowed,
-                price_precision=exchange_link.price_precision,
-                qty_precision=exchange_link.qty_precision,
-                min_notional=exchange_link.min_notional,
-                multiplier=exchange_link.multiplier,
-                tick_size=exchange_link.tick_size,
-                lot_size=exchange_link.lot_size,
-            )
-        return result
+            session.refresh(link)
+            return symbol_model(symbol_table, link)
 
     def get_all(
         self,
@@ -134,35 +121,12 @@ class SymbolsCrud(SymbolsCrudUtils):
         with get_db_session() as s:
             results = s.exec(statement).unique().all()
 
-            list_results: list[SymbolModel] = []
-            for result in results:
-                # The statement only returns symbols linked to this exchange;
-                # take that link, not one a former exchange left behind.
-                ev = next(
-                    ev
-                    for ev in result.exchange_values
-                    if ev.exchange_id == self.exchange_id
-                )
-                data = SymbolModel(
-                    active=result.active,
-                    blacklist_reason=result.blacklist_reason,
-                    cooldown=result.cooldown,
-                    cooldown_start_ts=result.cooldown_start_ts,
-                    futures_leverage=result.futures_leverage,
-                    id=result.id,
-                    quote_asset=result.quote_asset,
-                    base_asset=result.base_asset,
-                    exchange_id=ev.exchange_id,
-                    is_margin_trading_allowed=ev.is_margin_trading_allowed,
-                    price_precision=ev.price_precision,
-                    qty_precision=ev.qty_precision,
-                    min_notional=ev.min_notional,
-                    multiplier=ev.multiplier,
-                    tick_size=ev.tick_size,
-                    lot_size=ev.lot_size,
-                )
-                list_results.append(data)
-            return list_results
+            # The statement only returns symbols linked to this exchange; take
+            # that link, not one another exchange left behind.
+            return [
+                symbol_model(result, exchange_link(result, self.exchange_id))
+                for result in results
+            ]
 
     def get_symbol(self, symbol: str) -> SymbolModel:
         statement = self._exchange_combined_statement(self.exchange_id).where(
@@ -170,40 +134,9 @@ class SymbolsCrud(SymbolsCrudUtils):
         )
         with get_db_session() as s:
             result = s.exec(statement).first()
-            if result:
-                exchange_values = result.exchange_values or []
-                if not exchange_values:
-                    raise BinbotErrors(
-                        "No exchange values found for symbol and exchange"
-                    )
-                for exchange_value in exchange_values:
-                    if exchange_value.exchange_id == self.exchange_id:
-                        ev = exchange_value
-                        break
-                else:
-                    ev = exchange_values[0]
-
-                data = SymbolModel(
-                    active=result.active,
-                    blacklist_reason=result.blacklist_reason,
-                    cooldown=result.cooldown,
-                    cooldown_start_ts=result.cooldown_start_ts,
-                    futures_leverage=result.futures_leverage,
-                    id=result.id,
-                    quote_asset=result.quote_asset,
-                    base_asset=result.base_asset,
-                    exchange_id=ev.exchange_id,
-                    is_margin_trading_allowed=ev.is_margin_trading_allowed,
-                    price_precision=ev.price_precision,
-                    qty_precision=ev.qty_precision,
-                    min_notional=ev.min_notional,
-                    multiplier=ev.multiplier,
-                    tick_size=ev.tick_size,
-                    lot_size=ev.lot_size,
-                )
-                return data
-            else:
+            if result is None:
                 raise BinbotErrors("Symbol not found")
+            return symbol_model(result, exchange_link(result, self.exchange_id))
 
     def start_cooldown(self, symbol: str, cooldown_seconds: int) -> None:
         with get_db_session() as session:
@@ -257,7 +190,7 @@ class SymbolsCrud(SymbolsCrudUtils):
             return result
 
     def delete_symbol(self, symbol: str):
-        symbol_model = self.get_symbol(symbol)
+        deleted = self.get_symbol(symbol)
         with get_db_session() as s:
             statement = select(SymbolTable).where(SymbolTable.id == symbol)
             symbol_table = s.exec(statement).first()
@@ -267,4 +200,4 @@ class SymbolsCrud(SymbolsCrudUtils):
 
             s.delete(symbol_table)
             # deletion committed by get_db_session()
-            return symbol_model
+            return deleted

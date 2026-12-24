@@ -6,7 +6,7 @@ from api.databases.crud.symbols_crud import SymbolsCrud
 from api.symbols.models import GetOneSymbolResponse
 from api.databases.utils import get_session
 from sqlmodel import Session
-from pybinbot import StandardResponse, BinbotErrors, MarketType
+from pybinbot import StandardResponse, BinbotErrors, ExchangeId, MarketType
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError, DataError
 from api.symbols.models import SymbolRequestPayload
 from typing import Optional
@@ -64,6 +64,7 @@ def reingest_symbols(
 def get_all_symbols(
     active: Optional[bool] = None,
     market_type: str | None = None,
+    exchange_id: ExchangeId | None = None,
     session: Session = Depends(get_session),
     _: UserTokenData = Depends(get_current_user),
 ):
@@ -73,6 +74,9 @@ def get_all_symbols(
     Args:
         - active: if True, only active symbols are returned (to trade & candlestick data & cooldown)
         - active: None, all symbols are returned
+        - exchange_id: whose symbols to list; the autotrade exchange by default.
+          Lists another exchange's catalog, for example Hyperliquid symbols to
+          enable, without changing the trading exchange.
 
     Returns:
         - List: always returns a list,
@@ -83,7 +87,7 @@ def get_all_symbols(
         if market_type is not None:
             market_type_enum = MarketType(market_type)
 
-        response_model = SymbolsCrud().get_all(
+        response_model = SymbolsCrud(exchange_id).get_all(
             active=active, market_type=market_type_enum
         )
         return {
@@ -106,6 +110,7 @@ def get_all_symbols(
 )
 def get_one_symbol(
     pair: str,
+    exchange_id: ExchangeId | None = None,
     session: Session = Depends(get_session),
     _: UserTokenData = Depends(get_current_user),
 ):
@@ -114,9 +119,10 @@ def get_one_symbol(
 
     Args:
     - Active: includes symbols set as True and also cooldown delta is negative
+    - exchange_id: whose link to read; the autotrade exchange by default
     """
     try:
-        data = SymbolsCrud().get_symbol(symbol=pair)
+        data = SymbolsCrud(exchange_id).get_symbol(symbol=pair)
         return {
             "message": "Successfully retrieved symbols!",
             "data": data,
