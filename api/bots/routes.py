@@ -42,19 +42,35 @@ from uuid import UUID
 bot_blueprint = APIRouter()
 
 
-def inactive_symbol_message(session: Session, pair: str) -> str | None:
+def inactive_symbol_message(
+    session: Session, pair: str, exchange_id: ExchangeId
+) -> str | None:
     """
-    Explain why a symbol cannot take a new trade, or None if it can.
+    Explain why a symbol cannot take a new trade on an exchange, or None if it can.
 
-    Re-ingestion deactivates delisted, scheduled-for-delisting, pre-market and
-    closed contracts. Positions already open on them keep running; only new
-    entries are refused.
+    An operator blacklist on the symbol applies to every exchange. Re-ingestion
+    marks each exchange link unavailable when that exchange delists, suspends
+    or flags the pair, so another exchange's state never blocks this one.
+    Positions already open keep running; only new entries are refused.
     """
     symbol = session.get(SymbolTable, pair)
-    if symbol is None or symbol.active:
+    if symbol is None:
         return None
-    reason = f": {symbol.blacklist_reason}" if symbol.blacklist_reason else ""
-    return f"{pair} is not an active symbol and cannot open a new trade{reason}"
+    if not symbol.active:
+        reason = symbol.blacklist_reason
+    else:
+        reason = next(
+            (
+                link.listing_reason
+                for link in symbol.exchange_values
+                if link.exchange_id == exchange_id
+            ),
+            "",
+        )
+        if not reason:
+            return None
+    detail = f": {reason}" if reason else ""
+    return f"{pair} is not an active symbol and cannot open a new trade{detail}"
 
 
 @bot_blueprint.get("/bot", response_model=BotListResponse, tags=["bots"])
@@ -214,15 +230,16 @@ def create_bot(
     session: Session = Depends(get_session),
     _: UserTokenData = Depends(get_current_user),
 ):
+    exchange_id = AutotradeCrud(session).get_settings().exchange_id
     if (
         bot_item.entry_mode == EntryMode.conditional_limit
-        and AutotradeCrud(session).get_settings().exchange_id != ExchangeId.KUCOIN
+        and exchange_id != ExchangeId.KUCOIN
     ):
         raise HTTPException(
             status_code=422,
             detail="Conditional entry currently requires KuCoin futures",
         )
-    inactive_reason = inactive_symbol_message(session, bot_item.pair)
+    inactive_reason = inactive_symbol_message(session, bot_item.pair, exchange_id)
     if inactive_reason:
         raise HTTPException(status_code=400, detail=inactive_reason)
     crud = BotTableCrud(session)
@@ -305,7 +322,9 @@ def activate_bot(
     # Activating an active or pending bot updates the trade it already has;
     # any other status opens a new one, which an inactive symbol refuses.
     if bot_row.status not in (Status.active, Status.pending):
-        inactive_reason = inactive_symbol_message(session, bot_row.pair)
+        inactive_reason = inactive_symbol_message(
+            session, bot_row.pair, AutotradeCrud(session).get_settings().exchange_id
+        )
         if inactive_reason:
             deal_gateway.update_logs(inactive_reason)
             return BotResponse(message=inactive_reason, data=bot_model, error=1)

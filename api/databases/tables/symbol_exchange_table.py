@@ -1,5 +1,5 @@
 from pybinbot import ExchangeId
-from sqlalchemy import Column, Enum, Float, ForeignKey
+from sqlalchemy import Column, Enum, Float, ForeignKey, String
 from sqlmodel import Field, Relationship, SQLModel
 
 from api.databases.tables.symbol_table import SymbolTable
@@ -53,5 +53,12 @@ class SymbolExchangeTable(SQLModel, table=True):
     min_size: float | None = Field(
         default=None,
         description="Minimum size in base units for spot or contracts for futures",
+    )
+    listing_reason: str = Field(
+        default="",
+        sa_column=Column(String, nullable=False, server_default=""),
+        description="Why this exchange does not accept new trades for the pair "
+        "(delisted, suspended, at risk). Empty when it does. Re-ingestion owns "
+        "this value; operator blacklists stay on SymbolTable.",
     )
     symbol: "SymbolTable" = Relationship(back_populates="exchange_values")

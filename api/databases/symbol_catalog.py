@@ -1,7 +1,7 @@
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat
-from pybinbot import BinanceApi, QuoteAssets
+from pybinbot import BinanceApi, MarketType, QuoteAssets
 from requests import get
 
 
@@ -22,6 +22,7 @@ class CatalogSymbol(BaseModel):
     min_notional: NonNegativeFloat = 0.0
     multiplier: PositiveFloat = 1.0
     is_margin_trading_allowed: bool = False
+    market_type: MarketType = MarketType.SPOT
 
 
 def catalog_rows(payload: Any, key: str) -> list[dict[str, Any]]:
@@ -92,6 +93,7 @@ def get_okx_catalog(fiat: str) -> list[CatalogSymbol]:
                     continue
                 symbol = f"{base}{quote}"
                 multiplier = 1.0
+                market_type = MarketType.SPOT
             else:
                 if row["ctType"] != "linear" or row["settleCcy"] != "USDT":
                     continue
@@ -101,6 +103,7 @@ def get_okx_catalog(fiat: str) -> list[CatalogSymbol]:
                 # KuCoin already registers the BTC perpetual under XBTUSDTM.
                 symbol = f"{'XBT' if base == 'BTC' else base}{quote}M"
                 multiplier = float(row["ctVal"])
+                market_type = MarketType.FUTURES
 
             symbols.append(
                 CatalogSymbol(
@@ -112,6 +115,7 @@ def get_okx_catalog(fiat: str) -> list[CatalogSymbol]:
                     lot_size=row["lotSz"],
                     min_size=row["minSz"],
                     multiplier=multiplier,
+                    market_type=market_type,
                 )
             )
     return symbols

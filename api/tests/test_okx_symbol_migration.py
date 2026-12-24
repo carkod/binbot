@@ -9,6 +9,41 @@ from sqlalchemy import create_engine, inspect, text
 from api.alembic.versions import d71e4bc3a905_add_okx_symbol_exchange as migration
 
 
+@pytest.mark.parametrize("already_downgraded", [False, True])
+def test_okx_downgrade_removes_links_the_previous_release_cannot_decode(
+    monkeypatch, already_downgraded
+):
+    """A shared symbol keeps its KuCoin link; its OKX link is removed."""
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        extra = "" if already_downgraded else ", instrument_id VARCHAR, min_size FLOAT"
+        conn.execute(
+            text(
+                "CREATE TABLE symbol_exchange (id INTEGER PRIMARY KEY, "
+                f"symbol_id VARCHAR, exchange_id VARCHAR{extra})"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO symbol_exchange (id, symbol_id, exchange_id) VALUES "
+                "(1, 'SOLUSDT', 'KUCOIN'), (2, 'SOLUSDT', 'OKX')"
+            )
+        )
+        monkeypatch.setattr(
+            migration, "op", Operations(MigrationContext.configure(conn))
+        )
+
+        migration.downgrade()
+        migration.downgrade()
+
+        assert {
+            col["name"] for col in inspect(conn).get_columns("symbol_exchange")
+        } == {"id", "symbol_id", "exchange_id"}
+        assert conn.execute(
+            text("SELECT symbol_id, exchange_id FROM symbol_exchange")
+        ).all() == [("SOLUSDT", "KUCOIN")]
+
+
 @pytest.mark.parametrize("already_migrated", [False, True])
 def test_okx_symbol_migration_replays_on_postgres(monkeypatch, already_migrated):
     url = os.getenv("TEST_POSTGRES_URL")
