@@ -4,9 +4,9 @@ from typing import cast
 
 from collections.abc import Sequence
 
-from sqlalchemy import ColumnElement, text
+from sqlalchemy import ColumnElement, CursorResult, delete, exists, or_, update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.symbol_catalog import (
@@ -25,9 +25,6 @@ from pybinbot import (
     decimal_places,
 )
 from requests.exceptions import RequestException
-from kucoin_universal_sdk.generate.spot.market.model_get_all_symbols_resp import (
-    GetAllSymbolsResp,
-)
 from kucoin_universal_sdk.generate.futures.market.model_get_all_symbols_resp import (
     GetAllSymbolsResp as FuturesGetAllSymbolsResp,
 )
@@ -40,11 +37,6 @@ SCHEDULED_DELISTING_PREFIX = "KuCoin futures delisting scheduled for"
 # A listing below half of the active stored contracts is treated as a fault.
 MIN_TRUSTED_LISTING_RATIO = 0.5
 
-
-SPOT_DELISTED_REASON = "Delisted from KuCoin spot"
-SPOT_DISABLED_REASON = "KuCoin spot trading disabled"
-# KuCoin's `st` flag.
-SPOT_AT_RISK_REASON = "At risk to be delisted soon"
 
 STATUS_REASON_PREFIX = "KuCoin futures status"
 OPEN_STATUS = "Open"
@@ -71,75 +63,76 @@ def listing_reason(
     return ""
 
 
-def spot_listing_reason(
-    symbol: str, listed: set[str], disabled: set[str], at_risk: set[str]
-) -> str:
-    """Why a stored spot pair cannot take new trades, or "" if it can."""
-    if symbol not in listed:
-        return SPOT_DELISTED_REASON
-    if symbol in disabled:
-        return SPOT_DISABLED_REASON
-    if symbol in at_risk:
-        return SPOT_AT_RISK_REASON
-    return ""
-
-
 def apply_listing_state(
     session: Session,
     market: str,
-    stored: Sequence[SymbolExchangeTable],
+    stored: Sequence[SymbolTable],
     listed_count: int,
     reasons: dict[str, str],
 ) -> None:
-    """Set `listing_reason` of stored exchange links from one exchange listing.
+    """Deactivate stored symbols that one exchange listing does not accept.
 
-    `reasons` gives each stored link's reason by symbol, "" when it can trade.
-    Only the links of the exchange that produced the listing are passed in, so
-    one exchange never changes another's availability. Operator blacklists live
-    on `SymbolTable` and are never touched. A missing or sharply shrunken
+    `reasons` gives each stored symbol's reason, "" when it can trade. The
+    first reason wins: a symbol that is already inactive with a reason, set by
+    an operator or by any exchange's sync, is left as it is. No sync
+    reactivates a symbol; an operator does that. A missing or sharply shrunken
     listing (an exchange or network fault) is not trusted, so nothing changes.
     """
-    available = [link for link in stored if not link.listing_reason]
-    if not listed_count or listed_count < len(available) * MIN_TRUSTED_LISTING_RATIO:
+    active = [row for row in stored if row.active]
+    if not listed_count or listed_count < len(active) * MIN_TRUSTED_LISTING_RATIO:
         logging.warning(
-            "Skipping %s listing sync: listed %s symbols for %s available "
-            "stored symbols",
+            "Skipping %s listing sync: listed %s symbols for %s active stored symbols",
             market,
             listed_count,
-            len(available),
+            len(active),
         )
         return
     deactivated: list[str] = []
-    reactivated: list[str] = []
-    for link in stored:
-        reason = reasons[link.symbol_id]
-        if link.listing_reason == reason:
+    for row in stored:
+        reason = reasons[row.id]
+        if not reason or (not row.active and row.blacklist_reason):
             continue
-        if reason and not link.listing_reason:
-            deactivated.append(f"{link.symbol_id} ({reason})")
-        elif not reason:
-            reactivated.append(link.symbol_id)
-        link.listing_reason = reason
-        session.add(link)
-    if deactivated or reactivated:
+        # Check the first reason again when the write runs: an operator can
+        # save a blacklist after `stored` was read. The read copy stays as it
+        # is, so the session never flushes stale values over that save.
+        result = cast(
+            CursorResult,
+            session.execute(
+                update(SymbolTable)
+                .where(col(SymbolTable.id) == row.id)
+                .where(
+                    or_(
+                        col(SymbolTable.active).is_(True),
+                        col(SymbolTable.blacklist_reason) == "",
+                    )
+                )
+                .values(active=False, blacklist_reason=reason)
+                .execution_options(synchronize_session=False)
+            ),
+        )
+        if result.rowcount:
+            deactivated.append(f"{row.id} ({reason})")
+    if deactivated:
         logging.info(
-            "%s listing sync: deactivated %s %s, reactivated %s %s",
+            "%s listing sync: deactivated %s %s",
             market,
             len(deactivated),
             deactivated,
-            len(reactivated),
-            reactivated,
         )
 
 
-def stored_links(
+def stored_symbols(
     session: Session, exchange_id: ExchangeId, suffix: str
-) -> Sequence[SymbolExchangeTable]:
-    """Links of one exchange whose symbol ends with the market's quote suffix."""
+) -> Sequence[SymbolTable]:
+    """Symbols linked to one exchange whose id ends with the market's suffix."""
+    exchange_link = exists().where(
+        cast(ColumnElement, SymbolExchangeTable.symbol_id == SymbolTable.id)
+        & cast(ColumnElement, SymbolExchangeTable.exchange_id == exchange_id)
+    )
     return session.exec(
-        select(SymbolExchangeTable)
-        .where(SymbolExchangeTable.exchange_id == exchange_id)
-        .where(cast(ColumnElement, SymbolExchangeTable.symbol_id).endswith(suffix))
+        select(SymbolTable)
+        .where(cast(ColumnElement, SymbolTable.id).endswith(suffix))
+        .where(exchange_link)
     ).all()
 
 
@@ -267,15 +260,14 @@ class SymbolDataEtl(SymbolsCrud):
         not_open: dict[str, str] | None = None,
     ) -> None:
         """
-        Match the listing state of stored KuCoin futures links to KuCoin's listing.
+        Deactivate stored KuCoin futures contracts that KuCoin does not accept.
 
-        A KuCoin link becomes unavailable when KuCoin no longer lists the
-        contract, has scheduled it for delisting (`expireDate` set, whatever
-        the date), trades it in pre-market, or reports a status other than
-        Open (Closed, Paused, ...). It becomes available again once the
-        contract is listed normally. Open bots keep working: they load symbols
-        with `get_symbol`, which ignores availability. Links of other exchanges
-        and operator blacklists on the symbol are never changed.
+        A contract is deactivated when KuCoin no longer lists it, has scheduled
+        it for delisting (`expireDate` set, whatever the date), trades it in
+        pre-market, or reports a status other than Open (Closed, Paused, ...).
+        Open bots keep working: they load symbols with `get_symbol`, which
+        ignores `active`. A symbol that is already inactive with a reason is
+        left as it is, and no contract is reactivated automatically.
 
         Runs only for USDT, whose `USDTM` suffix is unique to futures. For other
         fiats the futures suffix equals the fiat and would also match spot
@@ -288,114 +280,25 @@ class SymbolDataEtl(SymbolsCrud):
         pre_market = pre_market or set()
         not_open = not_open or {}
         with get_db_session() as s:
-            stored = stored_links(s, ExchangeId.KUCOIN, FUTURES_SUFFIX)
+            stored = stored_symbols(s, ExchangeId.KUCOIN, FUTURES_SUFFIX)
             reasons = {
-                link.symbol_id: listing_reason(
-                    link.symbol_id, listed, scheduled, pre_market, not_open
-                )
-                for link in stored
+                row.id: listing_reason(row.id, listed, scheduled, pre_market, not_open)
+                for row in stored
             }
             apply_listing_state(s, "KuCoin futures", stored, len(listed), reasons)
-
-    def sync_spot_listing(
-        self, listed: set[str], disabled: set[str], at_risk: set[str]
-    ) -> None:
-        """
-        Match the listing state of stored KuCoin spot links to KuCoin's listing.
-
-        `listed` holds every pair KuCoin returned in the configured fiat. A
-        stored KuCoin link becomes unavailable when KuCoin no longer returns the
-        pair, has disabled its trading, or flags it `st` (at risk of delisting),
-        and available again once it trades normally. Open bots keep working:
-        they load symbols with `get_symbol`, which ignores availability.
-
-        Only KuCoin links in the configured fiat are compared: KuCoin's response
-        is filtered to that fiat, and other exchanges' links are not judged by it.
-        """
-        with get_db_session() as s:
-            stored = stored_links(s, ExchangeId.KUCOIN, self.fiat)
-            reasons = {
-                link.symbol_id: spot_listing_reason(
-                    link.symbol_id, listed, disabled, at_risk
-                )
-                for link in stored
-            }
-            apply_listing_state(s, "KuCoin spot", stored, len(listed), reasons)
-
-    def ingest_spot_data(self, all_raw_symbols: GetAllSymbolsResp):
-        """
-        - Inserts new KuCoin spot pairs in the configured fiat and refreshes the
-          increments of stored ones
-        - Marks the KuCoin link unavailable for pairs KuCoin no longer lists,
-          has disabled or flags `st` (at risk of delisting), and available
-          again if that changes
-        """
-        listed: set[str] = set()
-        disabled: set[str] = set()
-        at_risk: set[str] = set()
-        for item in all_raw_symbols.data:
-            symbol = item.symbol.replace("-", "")
-            if not symbol.endswith(self.fiat):
-                continue
-            listed.add(symbol)
-            if not item.enable_trading:
-                disabled.add(symbol)
-                continue
-            if item.symbol.startswith(("DOWN", "UP", "AUD", "EUR", "GBP")):
-                continue
-            if item.quote_currency not in list(QuoteAssets):
-                continue
-            if item.st:
-                at_risk.add(symbol)
-
-            price_precision = decimal_places(item.price_increment)
-            qty_precision = decimal_places(item.base_increment)
-            tick_size = float(item.price_increment)
-            lot_size = float(item.base_increment)
-            min_notional = float(item.min_funds or item.quote_min_size or 0)
-
-            with get_db_session() as s:
-                result = s.exec(
-                    select(SymbolTable).where(SymbolTable.id == symbol)
-                ).first()
-                if not result:
-                    # The listing sync below marks a new `st` pair's KuCoin
-                    # link unavailable until KuCoin clears the flag.
-                    self.add_symbol(
-                        symbol=symbol,
-                        quote_asset=item.quote_currency,
-                        base_asset=item.base_currency,
-                        exchange_id=ExchangeId.KUCOIN,
-                        active=symbol not in ("BTCUSDC", "ETHUSDC", "BNBUSDC"),
-                        price_precision=price_precision,
-                        qty_precision=qty_precision,
-                        min_notional=min_notional,
-                    )
-                self.upsert_exchange_link(
-                    s,
-                    symbol=symbol,
-                    exchange_id=ExchangeId.KUCOIN,
-                    min_notional=min_notional,
-                    price_precision=price_precision,
-                    qty_precision=qty_precision,
-                    is_margin_trading_allowed=item.is_margin_enabled,
-                    tick_size=tick_size,
-                    lot_size=lot_size,
-                )
-
-        self.sync_spot_listing(listed, disabled, at_risk)
 
     def store_catalog(
         self, exchange_id: ExchangeId, catalog: list[CatalogSymbol]
     ) -> None:
-        """Upsert each instrument's exchange link and reconcile its listing state.
+        """Upsert each instrument's exchange link and deactivate unlisted symbols.
 
-        Existing symbol settings, including operator blacklists, are kept. For
-        each market in the snapshot, a stored link of this exchange that the
-        snapshot no longer lists becomes unavailable, and one listed again
-        becomes available. The parsers drop instruments that cannot take new
-        orders, so missing means not tradable. Other exchanges' links are never
-        changed, and an empty or sharply shrunken snapshot changes nothing.
+        Existing symbol settings are kept. For each market in the snapshot, a
+        stored symbol linked to this exchange that the snapshot no longer lists
+        is deactivated with `Not trading on <Exchange> <market>`. The parsers
+        drop instruments that cannot take new orders, so missing means not
+        tradable. The rules of `apply_listing_state` apply: a symbol already
+        inactive with a reason is kept, and an empty or sharply shrunken
+        snapshot changes nothing.
         """
         if not catalog:
             return
@@ -450,23 +353,24 @@ class SymbolDataEtl(SymbolsCrud):
                 suffix = (
                     FUTURES_SUFFIX if market_type == MarketType.FUTURES else self.fiat
                 )
-                stored = stored_links(session, exchange_id, suffix)
+                stored = stored_symbols(session, exchange_id, suffix)
                 market = f"{exchange_name} {market_type.value.lower()}"
                 reasons = {
-                    link.symbol_id: (
-                        "" if link.symbol_id in listed else f"Not trading on {market}"
-                    )
-                    for link in stored
+                    row.id: "" if row.id in listed else f"Not trading on {market}"
+                    for row in stored
                 }
                 apply_listing_state(session, market, stored, len(listed), reasons)
         logging.info("Refreshed %s symbols for %s", len(catalog), exchange_name)
 
     def etl_symbols_ingestion(self, delete_existing: bool = False):
-        """Refresh the KuCoin, Binance, and OKX symbol catalogs."""
-        kucoin_spot = None
+        """Refresh KuCoin futures and the Binance and OKX symbol catalogs.
+
+        KuCoin spot pairs are not ingested: binbot trades KuCoin futures.
+        Stored KuCoin spot rows stay as they are and are not refreshed, even
+        by a full reset (`delete_existing=True`).
+        """
         kucoin_futures = None
         try:
-            kucoin_spot = self.kucoin_api.get_all_symbols()
             kucoin_futures = (
                 self.kucoin_futures_api.futures_market_api.get_all_symbols()
             )
@@ -491,11 +395,27 @@ class SymbolDataEtl(SymbolsCrud):
 
         # For a full reset, fetch the listings successfully before removing any rows.
         if delete_existing:
+            # Keep legacy KuCoin spot symbols: ingestion no longer rebuilds
+            # them, and open KuCoin spot and margin bots load them by their
+            # KuCoin link. Every other symbol is rebuilt below.
+            kucoin_spot = exists().where(
+                cast(ColumnElement, SymbolExchangeTable.symbol_id == SymbolTable.id)
+                & cast(
+                    ColumnElement, SymbolExchangeTable.exchange_id == ExchangeId.KUCOIN
+                )
+                & ~cast(ColumnElement, SymbolExchangeTable.symbol_id).endswith(
+                    FUTURES_SUFFIX
+                )
+            )
+            rebuilt = select(SymbolTable.id).where(~kucoin_spot)
             with get_db_session() as s:
-                s.execute(text("TRUNCATE TABLE symbol CASCADE"))
+                s.execute(
+                    delete(SymbolExchangeTable).where(
+                        col(SymbolExchangeTable.symbol_id).in_(rebuilt)
+                    )
+                )
+                s.execute(delete(SymbolTable).where(col(SymbolTable.id).in_(rebuilt)))
 
-        if kucoin_spot is not None:
-            self.ingest_spot_data(kucoin_spot)
         if kucoin_futures is not None:
             self.ingest_futures_data(kucoin_futures)
         for exchange_id, catalog in catalogs.items():

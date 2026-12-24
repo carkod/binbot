@@ -152,7 +152,6 @@ class MarketDominationController:
                 )
                 .where(
                     SymbolExchangeTable.exchange_id == ExchangeId.KUCOIN,
-                    col(SymbolExchangeTable.listing_reason) == "",
                     col(SymbolTable.active).is_(True),
                 )
             ).all()
