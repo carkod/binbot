@@ -48,10 +48,24 @@ class SymbolExchangeTable(SQLModel, table=True):
         "contracts, spot baseIncrement).",
     )
     instrument_id: str | None = Field(
-        default=None, description="Native instrument identifier on the exchange"
+        default=None,
+        description="The symbol as this exchange names it, for example "
+        "BTC-USDT-SWAP on OKX or xyz:TSLA on Hyperliquid. Use it in every "
+        "request to the exchange; it cannot be built from symbol_id.",
     )
     min_size: float | None = Field(
         default=None,
         description="Minimum size in base units for spot or contracts for futures",
+    )
+    price_significant_figures: int | None = Field(
+        default=None,
+        description="Most significant figures a price may have (Hyperliquid: "
+        "5), on top of the price_precision decimal limit. None where the "
+        "exchange uses a fixed tick_size.",
+    )
+    max_leverage: int | None = Field(
+        default=None,
+        description="Highest leverage this exchange allows for the symbol. "
+        "None when the exchange catalog does not report it.",
     )
     symbol: "SymbolTable" = Relationship(back_populates="exchange_values")

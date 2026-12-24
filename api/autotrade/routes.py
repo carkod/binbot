@@ -7,6 +7,7 @@ from api.databases.utils import get_session
 from pybinbot import (
     AutotradeSettingsResponse,
     AutotradeSettingsSchema,
+    BinbotErrors,
 )
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import ValidationError
@@ -31,6 +32,8 @@ def edit_settings(
         if not result:
             raise HTTPException(status_code=404, detail="Autotrade settings not found")
         return json_response({"message": "Successfully updated settings"})
+    except BinbotErrors as error:
+        return json_response_error(error.message)
     except ValidationError as error:
         msg = ""
         for field, desc in error.args[0].items():

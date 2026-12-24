@@ -6,7 +6,7 @@ separate.
 | | Symbol table (API database) | Candlesticks (kline streams) |
 | --- | --- | --- |
 | Content | What the exchange accepts: tradeable symbols, price and quantity precision, contract multiplier, margin flag | Market data: open, high, low, close and volume per interval |
-| Source | KuCoin futures active contracts (`/api/v1/contracts/active`) and the Binance and OKX catalogs | KuCoin websocket streams, one topic per symbol |
+| Source | KuCoin futures active contracts (`/api/v1/contracts/active`) and the Binance, OKX and Hyperliquid catalogs | KuCoin websocket streams, one topic per symbol |
 | Change rate | Rarely: listings, delistings, tick-size changes | Continuously |
 | Refresh | Re-ingestion (see [Schedule](#schedule)) | Streamed |
 
@@ -108,16 +108,43 @@ Stored KuCoin spot rows stay as they are, and re-ingestion does not refresh
 them. A full reset (`delete_existing=true`) also keeps them, because open
 KuCoin spot and margin bots load their symbol through the KuCoin link.
 
-### Binance and OKX
+### Binance, OKX and Hyperliquid
 
-`store_catalog` refreshes the Binance and OKX links from each catalog
+`store_catalog` refreshes the Binance, OKX and Hyperliquid links from each catalog
 snapshot. Then it compares the stored symbols linked to that exchange with the
-snapshot, one market at a time (spot in the configured fiat, and `USDTM`
-futures). The parsers drop instruments that cannot take new orders (Binance
-status other than `TRADING`, OKX state other than `live` or rule type other than
-`normal`). Thus a stored symbol that is not in the snapshot is deactivated with
+snapshot, one market at a time (spot in the configured fiat, and futures by
+their settle currency: `USDTM` on OKX, `USDCM` on Hyperliquid). The parsers drop
+instruments that cannot take new orders (Binance status other than `TRADING`,
+OKX state other than `live` or rule type other than `normal`, Hyperliquid
+markets marked delisted). Thus a stored symbol that is not in the snapshot is deactivated with
 `Not trading on <Exchange> <market>`. The link and its metadata stay. A failed
 fetch gives no snapshot, so nothing changes.
+
+### Hyperliquid
+
+`get_hyperliquid_catalog` reads public data only (`HyperliquidFuturesPublic`,
+no credentials). It ingests the main DEX and the `xyz` HIP-3 DEX; on
+2026-12-25 that was 177 + 141 = 318 USDC perps.
+
+| Hyperliquid | Symbol id | `instrument_id` |
+| --- | --- | --- |
+| Main DEX coin | `{BASE}USDCM`, BTC as XBT: `XBTUSDCM`, `GALAUSDCM` | `BTC`, `GALA` |
+| k coin (1 unit = 1000 tokens) | `1000{BASE}USDCM`: `1000PEPEUSDCM` | `kPEPE` |
+| `xyz` market | `XYZ{BASE}USDCM`: `XYZTSLAUSDCM` | `xyz:TSLA` |
+
+- An `xyz` market whose base also trades on the main DEX is skipped. A
+  same-named HIP-3 market can be another asset: `STX` is Stacks on the main
+  DEX, Seagate on `xyz`.
+- A third party runs `xyz` (oracle prices, leverage limits, halts). New `xyz`
+  symbols are created inactive with `HIP-3 market: enable manually`; an
+  operator enables each one. A refresh never reactivates or deactivates them
+  for that reason alone.
+- Each link stores Hyperliquid's price rule (`price_significant_figures` = 5,
+  `price_precision` = 6 - szDecimals; there is no fixed `tick_size` step, the
+  stored one is the finest), `lot_size` = 10^-szDecimals, `multiplier` = 1,
+  `min_notional` = 10 USDC and the market's `max_leverage`.
+- The catalog is ingested whatever the configured fiat: Hyperliquid perps
+  settle in USDC.
 
 ### Trusted listings
 
@@ -140,7 +167,7 @@ sync changes nothing and logs a warning.
 | --- | --- |
 | Cron (`cronjobs/main.py`, job `update_symbols`) | Every Wednesday and Saturday at 04:00 in the cronjobs `TZ` |
 | API startup (`ApiDb.init_symbols`) | Only when the symbol table is empty; a normal deploy does not re-ingest |
-| Manual | `GET /symbol/reingest` (background task). `delete_existing=true` deletes every symbol except legacy KuCoin spot symbols, with their operator settings, then rebuilds KuCoin futures, Binance and OKX. Use it only to recover from bad data |
+| Manual | `GET /symbol/reingest` (background task). `delete_existing=true` deletes every symbol except legacy KuCoin spot symbols, with their operator settings, then rebuilds KuCoin futures, Binance, OKX and Hyperliquid. Use it only to recover from bad data |
 
 Decision (2026-12-05): keep the weekly schedule. Precision and listing changes
 are infrequent; run a manual re-ingestion after a known change or a deploy that

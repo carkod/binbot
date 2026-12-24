@@ -2,8 +2,8 @@ from fastapi.testclient import TestClient
 from typing import Generator
 from unittest.mock import MagicMock
 
-from pybinbot import CloseConditions, ExchangeId, UserRoles
-from pytest import fixture
+from pybinbot import BinbotErrors, CloseConditions, ExchangeId, UserRoles
+from pytest import fixture, mark, raises
 from api.user.models.user import UserTokenData
 from api.user.services.auth import get_current_user
 from api.databases.crud.autotrade_crud import AutotradeCrud
@@ -112,3 +112,39 @@ def test_edit_autotrade_settings_preserves_unsent_database_values() -> None:
 
     assert settings.exchange_id == ExchangeId.KUCOIN
     assert settings.fiat == "EUR"
+
+
+def test_switching_to_an_exchange_binbot_cannot_trade_is_refused(
+    client: TestClient,
+) -> None:
+    """Hyperliquid symbols are ingested, but its trading is not finished."""
+    r = client.put("/autotrade-settings/bots", json={"exchange_id": "hyperliquid"})
+
+    assert r.status_code == 422
+    assert "not supported yet" in r.json()["message"]
+    assert mocked_db_data.exchange_id == ExchangeId.KUCOIN
+
+
+def test_saving_a_fiat_outside_fiat_currency_is_refused(client: TestClient) -> None:
+    """The settings request uses pybinbot's FiatCurrency enum."""
+    r = client.put("/autotrade-settings/bots", json={"fiat": "EUR"})
+
+    assert r.status_code == 422
+    assert mocked_db_data.fiat == "USDC"
+
+
+@mark.parametrize(
+    "update",
+    [{}, {"exchange_id": "kucoin"}],
+)
+def test_supported_new_values_are_accepted(update: dict) -> None:
+    AutotradeCrud.validate_new_values(update)
+
+
+@mark.parametrize(
+    "update",
+    [{"exchange_id": "hyperliquid"}, {"exchange_id": "binance"}],
+)
+def test_unsupported_new_values_are_refused(update: dict) -> None:
+    with raises(BinbotErrors):
+        AutotradeCrud.validate_new_values(update)

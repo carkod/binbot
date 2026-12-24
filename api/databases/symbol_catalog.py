@@ -1,12 +1,17 @@
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat
-from pybinbot import BinanceApi, MarketType, QuoteAssets
+from pybinbot import BinanceApi, HyperliquidFuturesPublic, MarketType, QuoteAssets
 from requests import get
 
 
 OKX_INSTRUMENTS_URL = "https://www.okx.com/api/v5/public/instruments"
 CATALOG_TIMEOUT = 15
+# Hyperliquid perp DEXs that binbot ingests: the main DEX ("") and the xyz
+# HIP-3 DEX. A third party runs xyz (oracle, limits, halts), so its markets
+# start inactive until an operator enables each one.
+HYPERLIQUID_DEXS = ("", "xyz")
+HIP3_INACTIVE_REASON = "HIP-3 market: enable manually"
 
 
 class CatalogSymbol(BaseModel):
@@ -23,6 +28,13 @@ class CatalogSymbol(BaseModel):
     multiplier: PositiveFloat = 1.0
     is_margin_trading_allowed: bool = False
     market_type: MarketType = MarketType.SPOT
+    price_significant_figures: int | None = Field(default=None, ge=1)
+    max_leverage: int | None = Field(default=None, ge=1)
+    inactive_reason: str = Field(
+        default="",
+        description="Set on a symbol only when this catalog creates it; an "
+        "existing symbol keeps its own state.",
+    )
 
 
 def catalog_rows(payload: Any, key: str) -> list[dict[str, Any]]:
@@ -116,6 +128,60 @@ def get_okx_catalog(fiat: str) -> list[CatalogSymbol]:
                     min_size=row["minSz"],
                     multiplier=multiplier,
                     market_type=market_type,
+                )
+            )
+    return symbols
+
+
+def hyperliquid_base(coin: str) -> str:
+    """The base asset of a Hyperliquid coin. kPEPE counts 1000 PEPE as one
+    unit, so its base is 1000PEPE. BTC is XBT, as on KuCoin."""
+    if coin.startswith("k") and coin[1:].isupper():
+        return f"1000{coin[1:]}"
+    return "XBT" if coin == "BTC" else coin
+
+
+def hyperliquid_symbol_id(name: str, quote: str) -> str:
+    """Binbot id of a Hyperliquid perp: BTC -> XBTUSDCM, kPEPE ->
+    1000PEPEUSDCM, xyz:TSLA -> XYZTSLAUSDCM. The DEX goes in front because
+    DEXs can list the same base."""
+    dex, _, coin = name.rpartition(":")
+    return f"{dex.upper()}{hyperliquid_base(coin)}{quote}M"
+
+
+def get_hyperliquid_catalog(fiat: str) -> list[CatalogSymbol]:
+    """Live perps of the main DEX and xyz. Public data, no credentials.
+
+    Hyperliquid perps settle in their DEX collateral (USDC for both), whatever
+    the configured fiat. An xyz market whose base also trades on the main
+    DEX is skipped: the main market is used, and a same-named HIP-3 market can
+    be a different asset (STX is Stacks on main, Seagate on xyz).
+    """
+    client = HyperliquidFuturesPublic()
+    names = {dex: list(client.get_asset_contexts(dex)) for dex in HYPERLIQUID_DEXS}
+    main_bases = {hyperliquid_base(name) for name in names[""]}
+    symbols = []
+    for dex in HYPERLIQUID_DEXS:
+        for name in names[dex]:
+            coin = name.rpartition(":")[2]
+            if dex and hyperliquid_base(coin) in main_bases:
+                continue
+            spec = client.get_contract_spec(name)
+            symbols.append(
+                CatalogSymbol(
+                    symbol_id=hyperliquid_symbol_id(name, spec.settle_currency),
+                    instrument_id=name,
+                    base_asset=hyperliquid_base(coin),
+                    quote_asset=spec.settle_currency,
+                    tick_size=spec.tick_size,
+                    lot_size=spec.lot_size,
+                    min_size=spec.min_size,
+                    min_notional=spec.min_notional,
+                    multiplier=spec.multiplier,
+                    market_type=MarketType.FUTURES,
+                    price_significant_figures=spec.price_significant_figures,
+                    max_leverage=spec.max_leverage,
+                    inactive_reason=HIP3_INACTIVE_REASON if dex else "",
                 )
             )
     return symbols
