@@ -1,14 +1,18 @@
 """
-Tests for KuCoin spot and futures symbol ingestion.
+Tests for symbol catalog ingestion and listing reconciliation.
 """
 
 import pytest
 from types import SimpleNamespace
+from requests.exceptions import Timeout
 from sqlmodel import Session, select
+from api.bots.routes import inactive_symbol_message
+from api.databases.symbol_catalog import CatalogSymbol
 from api.databases.symbols_etl import SymbolDataEtl
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
-from pybinbot import ExchangeId
+from api.symbols.models import SymbolRequestPayload
+from pybinbot import ExchangeId, MarketType
 
 
 @pytest.fixture(autouse=True)
@@ -194,7 +198,9 @@ def futures_etl(create_symbol_test_tables):
     return etl
 
 
-def _store_contract(engine, symbol, *, active=True, reason="", price_precision=4):
+def _store_contract(
+    engine, symbol, *, active=True, reason="", price_precision=4, listing_reason=""
+):
     with Session(engine) as session:
         session.add(
             SymbolTable(
@@ -214,6 +220,7 @@ def _store_contract(engine, symbol, *, active=True, reason="", price_precision=4
                 qty_precision=0,
                 is_margin_trading_allowed=False,
                 multiplier=1.0,
+                listing_reason=listing_reason,
             )
         )
         session.commit()
@@ -224,11 +231,17 @@ def _row(engine, symbol):
         return session.exec(select(SymbolTable).where(SymbolTable.id == symbol)).one()
 
 
-def _link(engine, symbol):
+def _link(engine, symbol, exchange_id=ExchangeId.KUCOIN):
     with Session(engine) as session:
         return session.exec(
-            select(SymbolExchangeTable).where(SymbolExchangeTable.symbol_id == symbol)
+            select(SymbolExchangeTable)
+            .where(SymbolExchangeTable.symbol_id == symbol)
+            .where(SymbolExchangeTable.exchange_id == exchange_id)
         ).one()
+
+
+def _reason(engine, symbol, exchange_id=ExchangeId.KUCOIN):
+    return _link(engine, symbol, exchange_id).listing_reason
 
 
 def test_reingest_refreshes_a_narrowed_tick_size(
@@ -271,22 +284,19 @@ def test_delisted_contracts_are_deactivated_and_relisted_ones_return(
     engine = create_symbol_test_tables
     _store_contract(engine, "LIVEUSDTM")
     _store_contract(engine, "GONEUSDTM")
-    _store_contract(
-        engine, "BACKUSDTM", active=False, reason="Delisted from KuCoin futures"
-    )
+    _store_contract(engine, "BACKUSDTM", listing_reason="Delisted from KuCoin futures")
     _store_contract(engine, "MANUALUSDTM", active=False, reason="Manual blacklist")
 
     futures_etl.ingest_futures_data(
         _listing([_contract(s) for s in ("LIVEUSDTM", "BACKUSDTM", "MANUALUSDTM")])
     )
 
-    assert _row(engine, "LIVEUSDTM").active is True
-    gone = _row(engine, "GONEUSDTM")
-    assert gone.active is False
-    assert gone.blacklist_reason == "Delisted from KuCoin futures"
-    # Only contracts the sync deactivated come back when listed again.
-    back = _row(engine, "BACKUSDTM")
-    assert back.active is True and back.blacklist_reason == ""
+    assert _reason(engine, "LIVEUSDTM") == ""
+    assert _reason(engine, "GONEUSDTM") == "Delisted from KuCoin futures"
+    assert _reason(engine, "BACKUSDTM") == ""
+    # The listing state lives on the KuCoin link; the shared symbol keeps
+    # only the operator blacklist.
+    assert _row(engine, "GONEUSDTM").active is True
     manual = _row(engine, "MANUALUSDTM")
     assert manual.active is False and manual.blacklist_reason == "Manual blacklist"
 
@@ -301,7 +311,7 @@ def test_an_empty_or_shrunken_listing_deactivates_nothing(
 
     futures_etl.ingest_futures_data(_listing([_contract(s) for s in listing]))
 
-    assert all(_row(engine, s).active for s in ("ONEUSDTM", "TWOUSDTM", "THREEUSDTM"))
+    assert all(_reason(engine, s) == "" for s in ("ONEUSDTM", "TWOUSDTM", "THREEUSDTM"))
 
 
 def test_listing_sync_only_runs_for_usdt(create_symbol_test_tables, futures_etl):
@@ -311,7 +321,7 @@ def test_listing_sync_only_runs_for_usdt(create_symbol_test_tables, futures_etl)
 
     futures_etl.sync_futures_listing({"OTHERUSDTM"})
 
-    assert _row(create_symbol_test_tables, "KEEPUSDTM").active is True
+    assert _reason(create_symbol_test_tables, "KEEPUSDTM") == ""
 
 
 SNXX_EXPIRY_MS = 1796626800000  # 2026-12-07 07:00 UTC
@@ -331,12 +341,10 @@ def test_scheduled_delisting_deactivates_now_whatever_the_date(
         )
     )
 
-    snxx = _row(engine, "SNXXUSDTM")
-    assert snxx.active is False
-    assert snxx.blacklist_reason == (
+    assert _reason(engine, "SNXXUSDTM") == (
         "KuCoin futures delisting scheduled for 2026-12-07 07:00 UTC"
     )
-    assert _row(engine, "LIVEUSDTM").active is True
+    assert _reason(engine, "LIVEUSDTM") == ""
 
 
 def test_scheduled_delisting_becomes_delisted_and_cancellation_reactivates(
@@ -355,14 +363,12 @@ def test_scheduled_delisting_becomes_delisted_and_cancellation_reactivates(
     futures_etl.ingest_futures_data(
         _listing([_contract("SNXXUSDTM"), _contract("LIVEUSDTM")])
     )
-    assert _row(engine, "SNXXUSDTM").active is True
+    assert _reason(engine, "SNXXUSDTM") == ""
 
     # Scheduled again, then removed from the listing: the reason follows.
     futures_etl.ingest_futures_data(_listing(scheduled))
     futures_etl.ingest_futures_data(_listing([_contract("LIVEUSDTM")]))
-    gone = _row(engine, "SNXXUSDTM")
-    assert gone.active is False
-    assert gone.blacklist_reason == "Delisted from KuCoin futures"
+    assert _reason(engine, "SNXXUSDTM") == "Delisted from KuCoin futures"
 
 
 def test_pre_market_contracts_are_skipped_until_they_trade_normally(
@@ -385,8 +391,7 @@ def test_pre_market_contracts_are_skipped_until_they_trade_normally(
     # Not ingested while pre-market; an already stored one stops taking trades.
     with Session(engine) as session:
         assert session.get(SymbolTable, "OPENAIUSDTM") is None
-    oura = _row(engine, "OURAUSDTM")
-    assert oura.active is False and oura.blacklist_reason == "KuCoin futures pre-market"
+    assert _reason(engine, "OURAUSDTM") == "KuCoin futures pre-market"
 
     futures_etl.ingest_futures_data(
         _listing(
@@ -398,8 +403,9 @@ def test_pre_market_contracts_are_skipped_until_they_trade_normally(
         )
     )
 
-    assert _row(engine, "OURAUSDTM").active is True
+    assert _reason(engine, "OURAUSDTM") == ""
     assert _row(engine, "OPENAIUSDTM").active is True
+    assert _reason(engine, "OPENAIUSDTM") == ""
 
 
 def test_intentionally_inactive_symbols_are_never_reactivated(
@@ -525,11 +531,9 @@ def test_symbol_reads_return_the_stored_tick_and_lot_size(
     assert _link(engine, "STEPUSDTM").price_precision == symbol.price_precision == 2
 
 
-def test_reingest_reads_kucoin_spot_then_futures_whatever_the_configured_exchange(
+def test_reingest_refreshes_binance_even_when_okx_is_unavailable(
     create_symbol_test_tables, monkeypatch
 ):
-    """Binance is being deprecated: the isolated fixtures configure it, yet the
-    reingest still reads KuCoin spot and then KuCoin futures."""
     etl = SymbolDataEtl()
     assert etl.autotrade_settings.exchange_id == ExchangeId.BINANCE
     spot_listing = SimpleNamespace(data=[])
@@ -551,10 +555,108 @@ def test_reingest_reads_kucoin_spot_then_futures_whatever_the_configured_exchang
     monkeypatch.setattr(
         etl, "ingest_futures_data", lambda listing: calls.append(("futures", listing))
     )
+    binance_catalog = [
+        CatalogSymbol(
+            symbol_id="NEWBINANCEUSDC",
+            instrument_id="NEWBINANCEUSDC",
+            base_asset="NEWBINANCE",
+            quote_asset="USDC",
+            tick_size=0.01,
+            lot_size=0.1,
+            min_size=0.5,
+        )
+    ]
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_binance_catalog", lambda fiat: binance_catalog
+    )
+
+    def unavailable_okx(fiat):
+        raise Timeout("OKX catalog unavailable")
+
+    monkeypatch.setattr("api.databases.symbols_etl.get_okx_catalog", unavailable_okx)
 
     etl.etl_symbols_ingestion()
+    etl.etl_symbols_ingestion()
 
-    assert calls == [("spot", spot_listing), ("futures", futures_listing)]
+    assert calls == [("spot", spot_listing), ("futures", futures_listing)] * 2
+    link = _link(create_symbol_test_tables, "NEWBINANCEUSDC", ExchangeId.BINANCE)
+    assert link.exchange_id == ExchangeId.BINANCE
+    assert (link.tick_size, link.lot_size, link.min_size) == (0.01, 0.1, 0.5)
+
+
+def test_okx_reingest_adds_links_to_shared_symbols_and_creates_new_symbols(
+    create_symbol_test_tables, spot_etl, monkeypatch
+):
+    engine = create_symbol_test_tables
+    _store_spot(engine, "SHAREDUSDT", active=False, reason="Manual blacklist")
+    catalog = [
+        CatalogSymbol(
+            symbol_id="SHAREDUSDT",
+            instrument_id="SHARED-USDT",
+            base_asset="SHARED",
+            quote_asset="USDT",
+            tick_size=0.01,
+            lot_size=0.05,
+            min_size=0.25,
+        ),
+        CatalogSymbol(
+            symbol_id="OKXONLYUSDTM",
+            instrument_id="OKXONLY-USDT-SWAP",
+            base_asset="OKXONLY",
+            quote_asset="USDT",
+            tick_size=0.01,
+            lot_size=0.1,
+            min_size=0.5,
+            multiplier=0.01,
+            market_type=MarketType.FUTURES,
+        ),
+    ]
+    monkeypatch.setattr(
+        spot_etl,
+        "kucoin_api",
+        SimpleNamespace(get_all_symbols=lambda: _spot_listing([])),
+    )
+    monkeypatch.setattr(
+        spot_etl,
+        "kucoin_futures_api",
+        SimpleNamespace(
+            futures_market_api=SimpleNamespace(get_all_symbols=lambda: _listing([]))
+        ),
+    )
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_binance_catalog", lambda fiat: []
+    )
+    monkeypatch.setattr(
+        "api.databases.symbols_etl.get_okx_catalog", lambda fiat: catalog
+    )
+
+    spot_etl.etl_symbols_ingestion()
+    catalog[0].tick_size = 0.001
+    spot_etl.etl_symbols_ingestion()
+
+    # KuCoin can reconcile its own futures without deactivating an OKX-only contract.
+    _store_contract(engine, "KUCOINONLYUSDTM")
+    spot_etl.sync_futures_listing({"KUCOINONLYUSDTM", "ANOTHERUSDTM"})
+
+    shared = _row(engine, "SHAREDUSDT")
+    assert (shared.active, shared.blacklist_reason) == (False, "Manual blacklist")
+    with Session(engine) as session:
+        links = session.exec(
+            select(SymbolExchangeTable).where(
+                SymbolExchangeTable.symbol_id == "SHAREDUSDT"
+            )
+        ).all()
+        assert sorted(link.exchange_id.value for link in links) == ["kucoin", "okx"]
+        okx = next(link for link in links if link.exchange_id.value == "okx")
+        assert (okx.instrument_id, okx.tick_size, okx.min_size) == (
+            "SHARED-USDT",
+            0.001,
+            0.25,
+        )
+    assert _row(engine, "OKXONLYUSDTM").active is True
+    future = _link(engine, "OKXONLYUSDTM", ExchangeId.OKX)
+    assert future.exchange_id.value == "okx"
+    assert (future.lot_size, future.min_size, future.multiplier) == (0.1, 0.5, 0.01)
 
 
 def test_symbol_list_returns_the_configured_exchange_values_not_a_stale_link(
@@ -600,15 +702,6 @@ SNXX_REASON = "KuCoin futures delisting scheduled for 2026-12-07 07:00 UTC"
 
 
 @pytest.mark.parametrize(
-    "edited_reason",
-    [
-        f"{SNXX_REASON} — keep blocked pending review",
-        f"Manual: {SNXX_REASON}",
-        "KuCoin futures delisting scheduled for next week",
-        "Manual blacklist",
-    ],
-)
-@pytest.mark.parametrize(
     "contracts",
     [
         # Schedule unchanged, schedule withdrawn, and contract gone from the list.
@@ -618,53 +711,18 @@ SNXX_REASON = "KuCoin futures delisting scheduled for 2026-12-07 07:00 UTC"
     ],
     ids=["unchanged", "withdrawn", "removed"],
 )
-def test_an_operator_edited_reason_stays_a_manual_blacklist(
-    create_symbol_test_tables, futures_etl, edited_reason, contracts
+def test_the_listing_sync_never_changes_an_operator_blacklist(
+    create_symbol_test_tables, futures_etl, contracts
 ):
-    """Inactive for another reason: never rewritten, never reactivated."""
     engine = create_symbol_test_tables
     _store_contract(engine, "LIVEUSDTM")
-    _store_contract(engine, "SNXXUSDTM", active=False, reason=edited_reason)
+    _store_contract(engine, "SNXXUSDTM", active=False, reason="Manual blacklist")
 
     futures_etl.ingest_futures_data(_listing(contracts))
 
     row = _row(engine, "SNXXUSDTM")
     assert row.active is False
-    assert row.blacklist_reason == edited_reason
-
-
-def test_the_exact_generated_reason_is_still_managed(
-    create_symbol_test_tables, futures_etl
-):
-    engine = create_symbol_test_tables
-    _store_contract(engine, "LIVEUSDTM")
-    _store_contract(engine, "SNXXUSDTM", active=False, reason=SNXX_REASON)
-
-    # The exchange withdraws the delisting: the sync-owned row comes back.
-    futures_etl.ingest_futures_data(
-        _listing([_contract("SNXXUSDTM"), _contract("LIVEUSDTM")])
-    )
-
-    row = _row(engine, "SNXXUSDTM")
-    assert row.active is True and row.blacklist_reason == ""
-
-
-def test_an_active_contract_scheduled_for_delisting_is_deactivated_again(
-    create_symbol_test_tables, futures_etl
-):
-    """Enabling a contract by hand does not override KuCoin's delisting."""
-    engine = create_symbol_test_tables
-    _store_contract(engine, "LIVEUSDTM")
-    _store_contract(engine, "SNXXUSDTM", active=True, reason=SNXX_REASON)
-
-    futures_etl.ingest_futures_data(
-        _listing(
-            [_contract("SNXXUSDTM", expire_date=SNXX_EXPIRY_MS), _contract("LIVEUSDTM")]
-        )
-    )
-
-    row = _row(engine, "SNXXUSDTM")
-    assert row.active is False and row.blacklist_reason == SNXX_REASON
+    assert row.blacklist_reason == "Manual blacklist"
 
 
 @pytest.mark.parametrize("status", ["Closed", "Paused", "CancelOnly", "BeingSettled"])
@@ -679,10 +737,8 @@ def test_an_active_contract_that_is_not_open_is_deactivated(
         _listing([_contract("LIVEUSDTM"), _contract("ABCUSDTM", status=status)])
     )
 
-    row = _row(engine, "ABCUSDTM")
-    assert row.active is False
-    assert row.blacklist_reason == f"KuCoin futures status {status}"
-    assert _row(engine, "LIVEUSDTM").active is True
+    assert _reason(engine, "ABCUSDTM") == f"KuCoin futures status {status}"
+    assert _reason(engine, "LIVEUSDTM") == ""
 
 
 def test_a_delisted_contract_returned_as_closed_is_not_reactivated(
@@ -691,17 +747,13 @@ def test_a_delisted_contract_returned_as_closed_is_not_reactivated(
     """Present in the response is not the same as tradable."""
     engine = create_symbol_test_tables
     _store_contract(engine, "LIVEUSDTM")
-    _store_contract(
-        engine, "ABCUSDTM", active=False, reason="Delisted from KuCoin futures"
-    )
+    _store_contract(engine, "ABCUSDTM", listing_reason="Delisted from KuCoin futures")
 
     futures_etl.ingest_futures_data(
         _listing([_contract("LIVEUSDTM"), _contract("ABCUSDTM", status="Closed")])
     )
 
-    row = _row(engine, "ABCUSDTM")
-    assert row.active is False
-    assert row.blacklist_reason == "KuCoin futures status Closed"
+    assert _reason(engine, "ABCUSDTM") == "KuCoin futures status Closed"
 
 
 def test_a_closed_contract_is_not_inserted_and_opens_again_later(
@@ -720,6 +772,7 @@ def test_a_closed_contract_is_not_inserted_and_opens_again_later(
         _listing([_contract("LIVEUSDTM"), _contract("NEWUSDTM")])
     )
     assert _row(engine, "NEWUSDTM").active is True
+    assert _reason(engine, "NEWUSDTM") == ""
 
 
 def test_a_contract_that_opens_again_is_reactivated(
@@ -727,16 +780,13 @@ def test_a_contract_that_opens_again_is_reactivated(
 ):
     engine = create_symbol_test_tables
     _store_contract(engine, "LIVEUSDTM")
-    _store_contract(
-        engine, "ABCUSDTM", active=False, reason="KuCoin futures status Paused"
-    )
+    _store_contract(engine, "ABCUSDTM", listing_reason="KuCoin futures status Paused")
 
     futures_etl.ingest_futures_data(
         _listing([_contract("LIVEUSDTM"), _contract("ABCUSDTM")])
     )
 
-    row = _row(engine, "ABCUSDTM")
-    assert row.active is True and row.blacklist_reason == ""
+    assert _reason(engine, "ABCUSDTM") == ""
 
 
 def test_a_closed_contract_with_an_expiry_reports_its_status(
@@ -755,23 +805,7 @@ def test_a_closed_contract_with_an_expiry_reports_its_status(
         )
     )
 
-    assert _row(engine, "ABCUSDTM").blacklist_reason == "KuCoin futures status Closed"
-
-
-def test_an_edited_status_reason_stays_a_manual_blacklist(
-    create_symbol_test_tables, futures_etl
-):
-    engine = create_symbol_test_tables
-    _store_contract(engine, "LIVEUSDTM")
-    edited = "KuCoin futures status Paused - keep blocked"
-    _store_contract(engine, "ABCUSDTM", active=False, reason=edited)
-
-    futures_etl.ingest_futures_data(
-        _listing([_contract("LIVEUSDTM"), _contract("ABCUSDTM")])
-    )
-
-    row = _row(engine, "ABCUSDTM")
-    assert row.active is False and row.blacklist_reason == edited
+    assert _reason(engine, "ABCUSDTM") == "KuCoin futures status Closed"
 
 
 def test_a_mostly_not_open_listing_is_not_trusted(
@@ -790,7 +824,7 @@ def test_a_mostly_not_open_listing_is_not_trusted(
         )
     )
 
-    assert all(_row(engine, s).active for s in symbols)
+    assert all(_reason(engine, s) == "" for s in symbols)
 
 
 def _spot_pair(
@@ -815,7 +849,15 @@ def _spot_listing(pairs):
     return SimpleNamespace(data=pairs)
 
 
-def _store_spot(engine, symbol, *, active=True, reason="", exchange=ExchangeId.KUCOIN):
+def _store_spot(
+    engine,
+    symbol,
+    *,
+    active=True,
+    reason="",
+    exchange=ExchangeId.KUCOIN,
+    listing_reason="",
+):
     with Session(engine) as session:
         session.add(
             SymbolTable(
@@ -826,7 +868,11 @@ def _store_spot(engine, symbol, *, active=True, reason="", exchange=ExchangeId.K
                 blacklist_reason=reason,
             )
         )
-        session.add(SymbolExchangeTable(symbol_id=symbol, exchange_id=exchange))
+        session.add(
+            SymbolExchangeTable(
+                symbol_id=symbol, exchange_id=exchange, listing_reason=listing_reason
+            )
+        )
         session.commit()
 
 
@@ -853,16 +899,14 @@ def test_spot_pairs_kucoin_no_longer_lists_are_deactivated_and_return_when_relis
 
     spot_etl.ingest_spot_data(_spot_listing([_spot_pair("LIVE-USDT")]))
 
-    assert _row(engine, "GONEUSDT").active is False
-    assert _row(engine, "GONEUSDT").blacklist_reason == "Delisted from KuCoin spot"
-    assert _row(engine, "LIVEUSDT").active is True
+    assert _reason(engine, "GONEUSDT") == "Delisted from KuCoin spot"
+    assert _reason(engine, "LIVEUSDT") == ""
 
     spot_etl.ingest_spot_data(
         _spot_listing([_spot_pair("LIVE-USDT"), _spot_pair("GONE-USDT")])
     )
 
-    assert _row(engine, "GONEUSDT").active is True
-    assert _row(engine, "GONEUSDT").blacklist_reason == ""
+    assert _reason(engine, "GONEUSDT") == ""
 
 
 def test_spot_pairs_with_trading_disabled_are_deactivated(
@@ -878,9 +922,8 @@ def test_spot_pairs_with_trading_disabled_are_deactivated(
         )
     )
 
-    assert _row(engine, "HALTUSDT").active is False
-    assert _row(engine, "HALTUSDT").blacklist_reason == "KuCoin spot trading disabled"
-    assert _row(engine, "LIVEUSDT").active is True
+    assert _reason(engine, "HALTUSDT") == "KuCoin spot trading disabled"
+    assert _reason(engine, "LIVEUSDT") == ""
 
 
 def test_spot_pairs_at_risk_are_deactivated_and_reactivated_once_cleared(
@@ -898,8 +941,8 @@ def test_spot_pairs_at_risk_are_deactivated_and_reactivated_once_cleared(
     )
 
     for symbol in ("RISKUSDT", "NEWUSDT"):
-        assert _row(engine, symbol).active is False
-        assert _row(engine, symbol).blacklist_reason == "At risk to be delisted soon"
+        assert _reason(engine, symbol) == "At risk to be delisted soon"
+        assert _row(engine, symbol).active is True
     assert _link(engine, "NEWUSDT").tick_size == 0.001
 
     spot_etl.ingest_spot_data(
@@ -907,8 +950,7 @@ def test_spot_pairs_at_risk_are_deactivated_and_reactivated_once_cleared(
     )
 
     for symbol in ("RISKUSDT", "NEWUSDT"):
-        assert _row(engine, symbol).active is True
-        assert _row(engine, symbol).blacklist_reason == ""
+        assert _reason(engine, symbol) == ""
 
 
 def test_spot_sync_leaves_manual_blacklists_and_pairs_kucoin_does_not_judge(
@@ -927,8 +969,8 @@ def test_spot_sync_leaves_manual_blacklists_and_pairs_kucoin_does_not_judge(
     assert _row(engine, "MANUALUSDT").blacklist_reason == "Manual blacklist"
     assert _row(engine, "QUIETUSDT").active is False
     assert _row(engine, "QUIETUSDT").blacklist_reason == ""
-    assert _row(engine, "LEGACYUSDT").active is True
-    assert _row(engine, "LIVEBTC").active is True
+    assert _reason(engine, "LEGACYUSDT", ExchangeId.BINANCE) == ""
+    assert _reason(engine, "LIVEBTC") == ""
 
 
 @pytest.mark.parametrize("listing", [[], ["ONE-USDT"]])
@@ -942,4 +984,168 @@ def test_an_empty_or_shrunken_spot_listing_deactivates_nothing(
     spot_etl.ingest_spot_data(_spot_listing([_spot_pair(s) for s in listing]))
 
     for symbol in ("ONEUSDT", "TWOUSDT", "THREEUSDT"):
-        assert _row(engine, symbol).active is True
+        assert _reason(engine, symbol) == ""
+
+
+AT_RISK = "At risk to be delisted soon"
+
+
+def _catalog(symbol, market_type=MarketType.SPOT):
+    return CatalogSymbol(
+        symbol_id=symbol,
+        instrument_id=symbol,
+        base_asset=symbol.removesuffix("USDTM").removesuffix("USDT"),
+        quote_asset="USDT",
+        tick_size=0.01,
+        lot_size=0.1,
+        min_size=0.1,
+        market_type=market_type,
+    )
+
+
+def _active_ids(etl, exchange_id):
+    etl.exchange_id = exchange_id
+    return {symbol.id for symbol in etl.get_all(active=True)}
+
+
+def test_a_kucoin_listing_restriction_does_not_block_the_binance_link(
+    create_symbol_test_tables, spot_etl
+):
+    """KuCoin flags YGG-USDT at risk while Binance lists YGGUSDT as TRADING."""
+    engine = create_symbol_test_tables
+    spot_etl.ingest_spot_data(
+        _spot_listing([_spot_pair("YGG-USDT", st=True), _spot_pair("LIVE-USDT")])
+    )
+    spot_etl.store_catalog(
+        ExchangeId.BINANCE, [_catalog("YGGUSDT"), _catalog("LIVEUSDT")]
+    )
+
+    assert _reason(engine, "YGGUSDT") == AT_RISK
+    assert _reason(engine, "YGGUSDT", ExchangeId.BINANCE) == ""
+    assert "YGGUSDT" in _active_ids(spot_etl, ExchangeId.BINANCE)
+    binance = spot_etl.get_symbol("YGGUSDT")
+    assert (binance.active, binance.blacklist_reason) == (True, "")
+    assert "YGGUSDT" not in _active_ids(spot_etl, ExchangeId.KUCOIN)
+    kucoin = spot_etl.get_symbol("YGGUSDT")
+    assert (kucoin.active, kucoin.blacklist_reason) == (False, AT_RISK)
+    with Session(engine) as session:
+        assert inactive_symbol_message(session, "YGGUSDT", ExchangeId.BINANCE) is None
+        assert AT_RISK in (
+            inactive_symbol_message(session, "YGGUSDT", ExchangeId.KUCOIN) or ""
+        )
+
+
+def test_an_operator_blacklist_blocks_every_exchange(
+    create_symbol_test_tables, spot_etl
+):
+    engine = create_symbol_test_tables
+    _store_spot(engine, "BANUSDT", active=False, reason="Manual blacklist")
+    spot_etl.store_catalog(ExchangeId.BINANCE, [_catalog("BANUSDT")])
+
+    with Session(engine) as session:
+        for exchange_id in (ExchangeId.KUCOIN, ExchangeId.BINANCE):
+            message = inactive_symbol_message(session, "BANUSDT", exchange_id)
+            assert message is not None and "Manual blacklist" in message
+    assert "BANUSDT" not in _active_ids(spot_etl, ExchangeId.BINANCE)
+
+
+def test_a_binance_refresh_marks_pairs_it_no_longer_lists_unavailable(
+    create_symbol_test_tables, spot_etl
+):
+    """A pair that changes from TRADING to BREAK leaves the parsed snapshot."""
+    engine = create_symbol_test_tables
+    _store_spot(engine, "SHAREDUSDT")
+    pairs = ["ONEUSDT", "TWOUSDT", "SHAREDUSDT", "BREAKUSDT"]
+    spot_etl.store_catalog(ExchangeId.BINANCE, [_catalog(s) for s in pairs])
+
+    spot_etl.store_catalog(
+        ExchangeId.BINANCE, [_catalog(s) for s in ("ONEUSDT", "TWOUSDT")]
+    )
+
+    for symbol in ("BREAKUSDT", "SHAREDUSDT"):
+        assert _reason(engine, symbol, ExchangeId.BINANCE) == (
+            "Not trading on Binance spot"
+        )
+    # Historical metadata stays, and KuCoin's listing of the pair is unchanged.
+    assert _link(engine, "BREAKUSDT", ExchangeId.BINANCE).tick_size == 0.01
+    assert _reason(engine, "SHAREDUSDT") == ""
+    assert _row(engine, "BREAKUSDT").active is True
+    assert "BREAKUSDT" not in _active_ids(spot_etl, ExchangeId.BINANCE)
+    with Session(engine) as session:
+        assert inactive_symbol_message(session, "BREAKUSDT", ExchangeId.BINANCE)
+
+    spot_etl.store_catalog(ExchangeId.BINANCE, [_catalog(s) for s in pairs])
+
+    assert _reason(engine, "BREAKUSDT", ExchangeId.BINANCE) == ""
+    assert "BREAKUSDT" in _active_ids(spot_etl, ExchangeId.BINANCE)
+
+
+def test_an_okx_refresh_reconciles_each_market_against_its_own_snapshot(
+    create_symbol_test_tables, spot_etl
+):
+    engine = create_symbol_test_tables
+    spot_etl.store_catalog(
+        ExchangeId.OKX,
+        [
+            _catalog("SOLUSDT"),
+            _catalog("SOLUSDTM", MarketType.FUTURES),
+            _catalog("ADAUSDTM", MarketType.FUTURES),
+        ],
+    )
+
+    spot_etl.store_catalog(
+        ExchangeId.OKX,
+        [_catalog("SOLUSDT"), _catalog("SOLUSDTM", MarketType.FUTURES)],
+    )
+
+    assert _reason(engine, "ADAUSDTM", ExchangeId.OKX) == "Not trading on OKX futures"
+    assert _reason(engine, "SOLUSDTM", ExchangeId.OKX) == ""
+    assert _reason(engine, "SOLUSDT", ExchangeId.OKX) == ""
+
+
+def test_a_shrunken_catalog_snapshot_changes_no_listing(
+    create_symbol_test_tables, spot_etl
+):
+    engine = create_symbol_test_tables
+    pairs = ("ONEUSDT", "TWOUSDT", "THREEUSDT")
+    spot_etl.store_catalog(ExchangeId.BINANCE, [_catalog(s) for s in pairs])
+
+    spot_etl.store_catalog(ExchangeId.BINANCE, [_catalog("ONEUSDT")])
+
+    assert all(_reason(engine, s, ExchangeId.BINANCE) == "" for s in pairs)
+
+
+def test_saving_a_symbol_in_the_terminal_keeps_the_listing_reason_off_the_symbol(
+    create_symbol_test_tables, spot_etl
+):
+    """The terminal sends back the active flag and reason it showed."""
+    engine = create_symbol_test_tables
+    _store_spot(engine, "YGGUSDT", listing_reason=AT_RISK)
+    spot_etl.exchange_id = ExchangeId.KUCOIN
+    shown = spot_etl.get_symbol("YGGUSDT")
+
+    saved = spot_etl.edit_symbol_item(
+        SymbolRequestPayload(
+            symbol=shown.id,
+            active=shown.active,
+            blacklist_reason=shown.blacklist_reason,
+            futures_leverage=2,
+            exchange_id=shown.exchange_id,
+        )
+    )
+
+    row = _row(engine, "YGGUSDT")
+    assert (row.active, row.blacklist_reason, row.futures_leverage) == (True, "", 2)
+    assert (saved.active, saved.blacklist_reason) == (False, AT_RISK)
+
+    spot_etl.edit_symbol_item(
+        SymbolRequestPayload(
+            symbol="YGGUSDT",
+            active=False,
+            blacklist_reason="Manual blacklist",
+            exchange_id=ExchangeId.KUCOIN,
+        )
+    )
+
+    row = _row(engine, "YGGUSDT")
+    assert (row.active, row.blacklist_reason) == (False, "Manual blacklist")
