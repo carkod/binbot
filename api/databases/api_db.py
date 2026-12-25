@@ -11,6 +11,7 @@ from api.databases.tables.bot_table import BotTable
 from sqlmodel import Session, select, text
 from pybinbot import (
     ExchangeId,
+    HyperliquidErrors,
     Status,
     OrderStatus,
     QuoteAssets,
@@ -27,7 +28,8 @@ from api.account.controller import ConsolidatedAccounts
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.account_balances import ConsolidatedBalancesTable
 from api.databases.crud.symbols_crud import SymbolsCrud
-from api.tools.config import Config as AppConfig
+from api.tools.config import Config as AppConfig, ConfigurationError
+from api.exchange_apis.hyperliquid.account import check_exchange_credentials
 from api.tools.utils import utc_now
 
 
@@ -49,6 +51,7 @@ class ApiDb:
             self.run_migrations()
             self.init_users()
             self.init_autotrade_settings()
+            self.report_exchange_credentials()
             self.create_dummy_bot()
             self.init_symbols()
             # Depends on autotrade settings
@@ -169,6 +172,24 @@ class ApiDb:
             settings.fiat,
             settings.autotrade,
         )
+
+    def report_exchange_credentials(self) -> None:
+        """Report at startup when the autotrade exchange cannot trade.
+
+        A failure is logged, not raised: the rest of the startup (symbols,
+        balances) must still run. The Hyperliquid client checks the account
+        again before its first order, so it never trades with bad credentials.
+        """
+        settings = AutotradeCrud(self.session).get_settings()
+        try:
+            check_exchange_credentials(settings.exchange_id)
+        except (HyperliquidErrors, ConfigurationError) as error:
+            logging.error(
+                "Autotrade exchange %s cannot trade with the configured "
+                "credentials: %s",
+                ExchangeId(settings.exchange_id).value,
+                error,
+            )
 
     def init_users(self):
         """

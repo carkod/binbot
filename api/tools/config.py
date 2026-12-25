@@ -176,6 +176,20 @@ class Config:
     def okx_passphrase(self) -> str:
         return self._get_required("OKX_PASSPHRASE")
 
+    # Hyperliquid settings. Not in the startup check: only code that calls
+    # Hyperliquid reads them. There is no API key, secret or passphrase:
+    # reads use the main account address, and an API (agent) wallet key that
+    # the main wallet approved signs orders. Never the main wallet's own key.
+    @property
+    def hyperliquid_account_address(self) -> str:
+        """The main wallet address that holds the funds."""
+        return self._get_required("HYPERLIQUID_WALLET")
+
+    @property
+    def hyperliquid_api_private_key(self) -> str:
+        """The API wallet key from app.hyperliquid.xyz/API."""
+        return self._get_required("HYPERLIQUID_API_PRIVATE_KEY")
+
     @property
     def service_password(self) -> str:
         return self._get_optional("SERVICE_PASSWORD")
