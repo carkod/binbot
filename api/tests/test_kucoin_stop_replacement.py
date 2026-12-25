@@ -19,6 +19,7 @@ from pybinbot import (
 )
 from pybinbot.models.deal import ConditionalCloseOrder
 
+from tests.fixtures.contract_spec import kucoin_contract
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
 from tests.test_kucoin_futures_stop_loss import (
     _exchange_order,
@@ -42,7 +43,7 @@ def replacement(request):
     )
     engine.kucoin_symbol = "APLDUSDTM"
     engine.price_precision = 2
-    engine.kucoin_symbol_data = SimpleNamespace(tick_size=0.01, multiplier=1)
+    engine.contract_spec = kucoin_contract(0.01)
     engine.tick_size = 0.01
     engine.symbol_info = SimpleNamespace(qty_precision=0)
     engine.active_bot.deal.opening_price = 100

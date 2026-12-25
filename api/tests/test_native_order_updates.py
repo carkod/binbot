@@ -3,13 +3,10 @@ from typing import Any, cast
 from unittest.mock import Mock, call
 
 import pytest
-from kucoin_universal_sdk.generate.futures.order import (
-    GetOrderListResp,
-    GetOrderListItems,
-)
-from kucoin_universal_sdk.model.common import RestError
+from kucoin_universal_sdk.model.common import RestResponse
 from pybinbot import (
     BotBase,
+    KucoinOrderRejected,
     BotModel,
     DealType,
     ExchangeId,
@@ -25,7 +22,6 @@ from streaming.lifecycle import Lifecycle
 from tests.test_kucoin_futures_stop_loss import (
     _exchange_order,
     _position,
-    _stop_order,
 )
 from tests.test_kucoin_futures_take_profit import (
     _placed_response,
@@ -60,9 +56,6 @@ def native_order():
     api = deal.kucoin_futures_api
     api.place_futures_stop_limit_order = Mock(return_value=_placed_response())
     api.get_position = Mock(return_value=_position(6))
-    api.futures_order_api = SimpleNamespace(
-        get_order_list=Mock(return_value=GetOrderListResp(items=[], total_page=1))
-    )
     position = cast(Any, FuturesPosition.__new__(FuturesPosition))
     position.execution = deal
     position.base_streaming = SimpleNamespace(
@@ -139,8 +132,8 @@ def test_order_updates_recovers_lost_ack_and_includes_partial_fill_in_panic_clos
 def test_rejected_take_profit_is_logged_and_does_not_block_panic_close(native_order):
     position, deal, crud = native_order
     api = deal.kucoin_futures_api
-    api.place_futures_stop_limit_order.side_effect = RestError(
-        response=SimpleNamespace(code="300003", message="Balance not enough"), msg=""
+    api.place_futures_stop_limit_order.side_effect = KucoinOrderRejected(
+        RestResponse(code="300003", message="Balance not enough"), "Balance not enough"
     )
     deal.place_take_profit(10)
     rejected = deal.active_bot.orders[-1]
@@ -279,8 +272,8 @@ def test_activation_after_rejection_uses_a_new_identity_and_keeps_rejection_hist
 ):
     position, deal, crud = native_order
     api = deal.kucoin_futures_api
-    api.place_futures_stop_limit_order.side_effect = RestError(
-        response=SimpleNamespace(code="300003", message="Balance not enough"), msg=""
+    api.place_futures_stop_limit_order.side_effect = KucoinOrderRejected(
+        RestResponse(code="300003", message="Balance not enough"), "Balance not enough"
     )
     deal.place_take_profit(10)
     rejected = deal.active_bot.orders[-1]
@@ -557,8 +550,8 @@ def test_absent_take_profit_submission_expires_without_losing_its_client_identit
     assert crud.get_active_for_symbol(bot.pair) is None
 
 
-def test_missing_client_lookup_adopts_a_triggered_partial_fill_from_paginated_order_history(
-    native_order, monkeypatch
+def test_a_lost_take_profit_found_after_it_triggered_is_adopted_with_its_partial_fill(
+    native_order,
 ):
     position, deal, crud = native_order
     api = deal.kucoin_futures_api
@@ -566,66 +559,32 @@ def test_missing_client_lookup_adopts_a_triggered_partial_fill_from_paginated_or
     deal.place_take_profit(10)
     pending = deal.active_bot.orders[-1]
     original_id = pending.client_oid
-    monkeypatch.setattr(
-        "streaming.futures_position.datetime",
-        SimpleNamespace(
-            now=lambda: SimpleNamespace(
-                timestamp=lambda: (pending.timestamp + 300_001) / 1000
-            )
-        ),
-    )
-    api.get_order.by_client_oid.return_value = None
     history_id = f"tp-history-{deal.active_bot.id}"
-    # A triggered take profit with 4 of 10 contracts filled, found by its id.
-    api.get_order.by_id = Mock(
-        return_value=_exchange_order(
-            history_id,
-            client_oid=original_id,
-            filled_size=4,
-            avg_price=105,
-            price=105,
-            size=10,
-            is_active=True,
-            is_conditional=True,
-            triggered=True,
-            trigger_price=105,
-        )
+    # The client found it in KuCoin's order history: it triggered and 4 of
+    # its 10 contracts filled.
+    api.get_order.by_client_oid.return_value = _exchange_order(
+        history_id,
+        client_oid=original_id,
+        filled_size=4,
+        avg_price=105,
+        price=105,
+        size=10,
+        is_active=True,
+        is_conditional=True,
+        triggered=True,
+        trigger_price=105,
     )
-    api.futures_order_api.get_order_list.side_effect = [
-        GetOrderListResp(
-            items=[GetOrderListItems(id="unrelated", client_oid="other")], total_page=2
-        ),
-        GetOrderListResp(
-            items=[
-                GetOrderListItems(
-                    id=history_id,
-                    client_oid=original_id,
-                    status="open",
-                    filled_size=4,
-                    avg_deal_price="105",
-                    price="105",
-                    size=10,
-                    created_at=1,
-                    stop="up",
-                    stop_price_type="TP",
-                )
-            ],
-            total_page=2,
-        ),
-    ]
     position.order_updates()
-    api.get_order.by_id.assert_called_once_with(history_id)
     assert pending.order_id == history_id
     assert pending.qty == 4
     assert pending.price == 105
     assert pending.status == OrderStatus.NEW
     assert pending.client_oid == original_id
-    assert api.futures_order_api.get_order_list.call_count == 2
     assert deal.active_bot.deal.current_position_qty == 6
 
 
-def test_missing_client_lookup_adopts_native_stop_with_populated_trigger_enums(
-    native_order, monkeypatch
+def test_a_lost_take_profit_found_resting_is_adopted_without_a_resubmission(
+    native_order,
 ):
     position, deal, crud = native_order
     api = deal.kucoin_futures_api
@@ -634,27 +593,16 @@ def test_missing_client_lookup_adopts_native_stop_with_populated_trigger_enums(
     pending = deal.active_bot.orders[-1]
     original_id = pending.client_oid
     exchange_id = f"tp-native-{deal.active_bot.id}"
-    monkeypatch.setattr(
-        "streaming.futures_position.datetime",
-        SimpleNamespace(
-            now=lambda: SimpleNamespace(
-                timestamp=lambda: (pending.timestamp + 300_001) / 1000
-            )
-        ),
-    )
-    api.get_order.by_client_oid.return_value = None
-    api.list_protective_orders = Mock(
-        return_value=[
-            _stop_order(
-                exchange_id,
-                105,
-                take_profit=True,
-                client_oid=original_id,
-                size=10,
-                limit_price=105,
-                created_at=1,
-            )
-        ]
+    # The client found it among the resting stops: nothing has filled.
+    api.get_order.by_client_oid.return_value = _exchange_order(
+        exchange_id,
+        client_oid=original_id,
+        size=10,
+        price=105,
+        is_active=True,
+        is_conditional=True,
+        triggered=False,
+        trigger_price=105,
     )
     position.order_updates()
 
@@ -665,12 +613,10 @@ def test_missing_client_lookup_adopts_native_stop_with_populated_trigger_enums(
     assert saved.qty == 0
     assert saved.status == OrderStatus.NEW
     api.place_futures_stop_limit_order.assert_called_once()
-    api.futures_order_api.get_order_list.assert_not_called()
 
 
-@pytest.mark.parametrize("source", ["native-stop", "order-history"])
-def test_malformed_take_profit_match_keeps_pending_identity_and_reconciles_stop_fill(
-    native_order, monkeypatch, source
+def test_a_failed_take_profit_lookup_keeps_its_pending_identity_and_reconciles_the_stop(
+    native_order,
 ):
     position, deal, crud = native_order
     bot = deal.active_bot
@@ -683,35 +629,11 @@ def test_malformed_take_profit_match_keeps_pending_identity_and_reconciles_stop_
     deal.place_take_profit(10)
     pending = bot.orders[-1]
     original_id = pending.client_oid
-    monkeypatch.setattr(
-        "streaming.futures_position.datetime",
-        SimpleNamespace(
-            now=lambda: SimpleNamespace(
-                timestamp=lambda: (pending.timestamp + 300_001) / 1000
-            )
-        ),
+    # The client cannot read what KuCoin sent for that client id. That
+    # must not prevent the stop's own fill being read.
+    api.get_order.by_client_oid.side_effect = ValueError(
+        "KuCoin sent an order without an id"
     )
-    api.get_order.by_client_oid.return_value = None
-    malformed_id = f"tp-malformed-{bot.id}"
-    # KuCoin sends the matching order with a status the client cannot read.
-    # A malformed match must not prevent other fills being read.
-    if source == "native-stop":
-        api.list_protective_orders = Mock(
-            side_effect=ValueError("KuCoin sent an unreadable stop order")
-        )
-    else:
-        api.futures_order_api.get_order_list.return_value = GetOrderListResp(
-            items=[
-                GetOrderListItems(
-                    id=malformed_id,
-                    client_oid=original_id,
-                    status="invalid-status",
-                    stop="up",
-                    stop_price_type="TP",
-                )
-            ],
-            total_page=1,
-        )
     filled_stop = _exchange_order(
         stop_id,
         status=OrderStatus.FILLED,
@@ -721,12 +643,7 @@ def test_malformed_take_profit_match_keeps_pending_identity_and_reconciles_stop_
         is_active=False,
     )
 
-    def details(order_id):
-        if order_id == malformed_id:
-            raise ValueError(f"Order {order_id} has an unknown status")
-        return filled_stop
-
-    api.get_order.by_id = Mock(side_effect=details)
+    api.get_order.by_id = Mock(return_value=filled_stop)
     api.get_position.return_value = None
     position.order_updates()
 
@@ -737,7 +654,7 @@ def test_malformed_take_profit_match_keeps_pending_identity_and_reconciles_stop_
     assert bot.status == Status.active
     assert bot.deal.closing_qty == 10
     assert bot.deal.closing_price == 98
-    assert any("acknowledgement still unresolved" in log for log in bot.logs)
+    assert any("acknowledgement pending" in log for log in bot.logs)
     # The bot stays active until its unresolved TP is retired.
     assert crud.get_active_for_symbol(bot.pair).id == bot.id
 

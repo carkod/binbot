@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from pybinbot import (
+    FuturesBalance,
     BinbotErrors,
     BotModel,
     DealType,
@@ -50,7 +51,7 @@ def conditional_deal(monkeypatch):
     bot.entry_expires_at = 100_000
     bot.status = Status.pending
     execution.fiat = "USDT"
-    execution.kucoin_symbol_data.tick_size = 0.1
+    execution.contract_spec.tick_size = 0.1
     execution.tick_size = 0.1
     execution.controller = SimpleNamespace(
         save=Mock(), delete=Mock(), update_logs=Mock()
@@ -88,11 +89,10 @@ def conditional_deal(monkeypatch):
         ),
     )
     monkeypatch.setattr("api.deals.conditional_entry.timestamp", lambda: 2000)
-    balance = Mock(return_value=({}, 100, 100))
-    monkeypatch.setattr(
-        "api.deals.conditional_entry.KucoinFuturesBalance",
-        lambda: SimpleNamespace(compute_futures_balance=balance),
+    balance = Mock(
+        return_value=FuturesBalance(currency="USDT", available=100, equity=100)
     )
+    execution.kucoin_futures_api.get_balance = balance
     return execution, balance
 
 
@@ -189,7 +189,7 @@ def test_closed_candidate_is_not_processed_by_streaming(conditional_deal):
 
 def test_insufficient_funds_archives_unsubmitted_candidate(conditional_deal):
     execution, balance = conditional_deal
-    balance.return_value = ({}, 0, 0)
+    balance.return_value = FuturesBalance(currency="USDT", available=0, equity=0)
     with pytest.raises(ConditionalEntryClosed):
         execution.open_deal()
     execution.controller.delete.assert_not_called()
@@ -436,10 +436,6 @@ def test_unresolved_entry_fill_is_saved_in_bot_logs(
             kucoin_futures_api=api,
         ),
         raising=False,
-    )
-    monkeypatch.setattr(
-        "streaming.futures_position.convert_to_kucoin_symbol",
-        lambda _bot: execution.kucoin_symbol,
     )
 
     position.order_updates()

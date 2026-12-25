@@ -178,10 +178,9 @@ class StopLoss(ProtectiveOrders):
         # would make current_stop_price == new_stop_price in Case 3 and
         # permanently disable the ratchet the first time drift is seen.
         ratcheted_target = self.active_bot.deal.stop_loss_price
-        if (
-            bot_known_price is not None
-            and abs(exchange_price - bot_known_price) > self.tick_size
-        ):
+        if bot_known_price is not None and abs(
+            exchange_price - bot_known_price
+        ) > self.tick_at(exchange_price):
             self.active_bot.add_log(
                 f"Exchange SL drift detected: bot={bot_known_price} exchange={exchange_price}; trusting exchange."
             )
@@ -257,7 +256,7 @@ class StopLoss(ProtectiveOrders):
             exchange_qty = exchange_order.size
             if self._is_take_profit_stop(exchange_order):
                 continue
-            if abs(exchange_price - stop_price) > self.tick_size:
+            if abs(exchange_price - stop_price) > self.tick_at(exchange_price):
                 continue
             # An explicit fill quantity must not adopt a stop whose size the
             # exchange has omitted; that does not confirm full protection.

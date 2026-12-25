@@ -1,3 +1,4 @@
+from decimal import ROUND_DOWN, Decimal
 from time import time
 from typing import Type
 from uuid import uuid4
@@ -9,7 +10,8 @@ from pybinbot import (
     DealType,
     ExchangeOrder,
     Fill,
-    KucoinFutures,
+    ExchangeId,
+    FuturesExchange,
     OrderBase,
     OrderModel,
     OrderSide,
@@ -20,8 +22,8 @@ from pybinbot import (
     Status,
     StopDirection,
     TriggerPriceType,
-    convert_to_kucoin_symbol,
     resolve_tick_size,
+    tick_size_at_price,
     stop_limit_price,
 )
 from pybinbot.models.deal import ConditionalCloseOrder
@@ -29,6 +31,7 @@ from pybinbot.models.deal import ConditionalCloseOrder
 from api.databases.crud.bot_crud import BotTableCrud
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.tables.bot_table import BotTable
+from api.exchange_apis.futures_exchange import futures_exchange
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
 
 
@@ -68,7 +71,7 @@ class ProtectiveOrders(KucoinBaseBalance):
         self,
         bot: BotModel,
         db_table: Type[BotTable] = BotTable,
-        kucoin_futures_api: KucoinFutures | None = None,
+        kucoin_futures_api: FuturesExchange | None = None,
         controller: BotTableCrud | None = None,
         symbols_crud: SymbolsCrud | None = None,
         interval_ms: int | None = None,
@@ -76,10 +79,8 @@ class ProtectiveOrders(KucoinBaseBalance):
         super().__init__()
         self.active_bot = bot
         self.db_table = db_table
-        self.kucoin_futures_api = kucoin_futures_api or KucoinFutures(
-            key=self.config.kucoin_key,
-            secret=self.config.kucoin_secret,
-            passphrase=self.config.kucoin_passphrase,
+        self.kucoin_futures_api = kucoin_futures_api or futures_exchange(
+            ExchangeId(self.autotrade_settings.exchange_id), self.config
         )
         if controller is not None:
             self.controller = controller
@@ -91,16 +92,40 @@ class ProtectiveOrders(KucoinBaseBalance):
             interval_ms or BinanceKlineIntervals(bot.candlestick_interval).get_ms()
         )
         self.symbol_info = self.symbols_crud.get_symbol(bot.pair)
-        self.kucoin_futures_api.DEFAULT_LEVERAGE = self.active_bot.futures_leverage
-        self.kucoin_symbol = convert_to_kucoin_symbol(bot)
-        self.kucoin_symbol_data = self.kucoin_futures_api.get_symbol_info(
+        # The contract's name on the configured exchange (symbol_exchange).
+        self.kucoin_symbol = self.symbol_info.symbol
+        self.contract_spec = self.kucoin_futures_api.get_contract_spec(
             self.kucoin_symbol
         )
         self.price_precision = self.symbol_info.price_precision
         # KuCoin's live contract tick is the price grid for every futures order;
         # the stored decimal count is only a fallback when it is missing.
         self.tick_size = resolve_tick_size(
-            self.kucoin_symbol_data.tick_size, self.price_precision
+            self.contract_spec.tick_size, self.price_precision
+        )
+
+    def to_lot_grid(
+        self, quantity: Decimal | float, rounding: str = ROUND_DOWN
+    ) -> float:
+        """``quantity`` in whole lots of the contract, rounded down by
+        default. Whole contracts come back as an int, so KuCoin sizes read
+        as before; Hyperliquid lots are fractions of a coin."""
+        lot_size = Decimal(str(self.contract_spec.lot_size))
+        lots = (Decimal(str(quantity)) / lot_size).to_integral_value(rounding=rounding)
+        on_grid = lots * lot_size
+        if on_grid == on_grid.to_integral_value():
+            return int(on_grid)
+        return float(on_grid)
+
+    def tick_at(self, price: float) -> float:
+        """The exchange's price step at ``price``. Fixed on KuCoin; on
+        Hyperliquid it grows with the price (five significant figures), so
+        a price the exchange rounded is compared within its own step."""
+        return tick_size_at_price(
+            price,
+            self.tick_size,
+            self.price_precision,
+            self.contract_spec.price_significant_figures,
         )
 
     def _direction_multiplier(self) -> int:

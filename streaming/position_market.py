@@ -12,7 +12,6 @@ from pybinbot import (
     KucoinFutures,
     KucoinKlineIntervals,
     Status,
-    convert_to_kucoin_symbol,
     round_numbers,
 )
 
@@ -122,13 +121,13 @@ class PositionMarket:
             old_size = self.execution.active_bot.deal.base_order_size
             old_commissions = self.execution.active_bot.deal.total_commissions
             if position is None:
-                kucoin_symbol = convert_to_kucoin_symbol(self.execution.active_bot)
+                kucoin_symbol = self.execution.kucoin_symbol
                 position = self.base_streaming.kucoin_futures_api.get_position(
                     kucoin_symbol
                 )
             # None is a confirmed flat position.
-            if position is not None and int(position.quantity) > 0:
-                new_size = round_numbers(int(position.quantity), self.qty_precision)
+            if position is not None:
+                new_size = round_numbers(position.quantity, self.qty_precision)
                 self.execution.active_bot.deal.current_position_qty = new_size
                 if new_size != old_size:
                     self.execution.active_bot.deal.base_order_size = new_size

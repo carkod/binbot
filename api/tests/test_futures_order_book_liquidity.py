@@ -3,9 +3,7 @@ from time import time_ns
 from typing import cast
 
 import pytest
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
-
-from pybinbot import FuturesExchange, OrderBookSnapshot
+from pybinbot import FuturesExchange, OrderBookSnapshot, OrderSide
 
 from api.exchange_apis.kucoin.futures.liquidity import (
     ORDER_BOOK_DEPTH_LEVELS,
@@ -37,7 +35,7 @@ def representative_order_book() -> FuturesOrderBook:
 def test_buy_liquidity_snapshot_reports_depth_vwap_slippage_and_imbalance():
     snapshot = calculate_liquidity_snapshot(
         representative_order_book(),
-        AddOrderReq.SideEnum.BUY,
+        OrderSide.buy,
         requested_contracts=4,
         permitted_price_band_bps=25,
     )
@@ -60,7 +58,7 @@ def test_buy_liquidity_snapshot_reports_depth_vwap_slippage_and_imbalance():
 def test_sell_liquidity_snapshot_walks_bid_levels_for_requested_size():
     snapshot = calculate_liquidity_snapshot(
         representative_order_book(),
-        AddOrderReq.SideEnum.SELL,
+        OrderSide.sell,
         requested_contracts=8,
         permitted_price_band_bps=25,
     )

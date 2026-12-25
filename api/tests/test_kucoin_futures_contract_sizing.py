@@ -9,6 +9,9 @@ from uuid import uuid4
 
 import pytest
 from pybinbot import (
+    ExchangeId,
+    FuturesBalance,
+    ContractSpec,
     BinbotErrors,
     BotModel,
     DealType,
@@ -30,6 +33,7 @@ from pybinbot import (
 )
 from pybinbot import FuturesPosition as ExchangePosition
 
+from tests.fixtures.contract_spec import kucoin_contract
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
 from api.exchange_apis.kucoin.futures.entry_pricing import (
     EntryLiquidityError,
@@ -82,7 +86,7 @@ def entry_pricing_from(deal: Any) -> EntryPricing:
         deal.active_bot,
         deal.kucoin_futures_api,
         deal.kucoin_symbol,
-        deal.kucoin_symbol_data,
+        deal.contract_spec,
         deal.tick_size,
         deal.controller,
     )
@@ -137,12 +141,12 @@ def make_sizing_deal(
     )
     deal.price_precision = 5
     deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_symbol_data = types.SimpleNamespace(
+    deal.contract_spec = kucoin_contract(
+        0.00001,
         multiplier=multiplier,
-        taker_fee_rate=0.0006,
         lot_size=lot_size,
-        mark_price=0.93269,
-        tick_size=0.00001,
+        taker_fee_rate=0.0006,
+        symbol="TESTUSDTM",
     )
     deal.tick_size = 0.00001
     deal.kucoin_futures_api = types.SimpleNamespace(
@@ -243,17 +247,23 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
         self.fiat = "USDT"
 
     class DummyFuturesApi:
-        DEFAULT_LEVERAGE = 1
-
         def __init__(self, *args, **kwargs):
             pass
 
-        def get_symbol_info(self, symbol):
-            return types.SimpleNamespace(multiplier=1, lot_size=1, tick_size=0.05)
+        def get_contract_spec(self, symbol):
+            return ContractSpec(
+                symbol=symbol,
+                settle_currency="USDT",
+                multiplier=1,
+                lot_size=1,
+                min_size=1,
+                tick_size=0.05,
+            )
 
     class DummySymbolsCrud:
         def get_symbol(self, symbol):
             return types.SimpleNamespace(
+                symbol=symbol,
                 futures_leverage=1,
                 price_precision=4,
                 qty_precision=0,
@@ -264,7 +274,7 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
 
     monkeypatch.setattr(KucoinBaseBalance, "__init__", base_balance_init)
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.protective_orders.KucoinFutures",
+        "api.exchange_apis.futures_exchange.KucoinFutures",
         DummyFuturesApi,
     )
     monkeypatch.setattr(
@@ -292,7 +302,6 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
     assert deal.symbols_crud is symbols_crud
     assert deal.controller is controller
     assert deal.interval_ms == 900_000
-    assert futures_api.DEFAULT_LEVERAGE == 5
     # The live contract's tick is the price grid, not the stored decimal count.
     assert deal.tick_size == 0.05
 
@@ -403,16 +412,31 @@ def test_available_balance_handles_empty_accounts(
     deal = make_sizing_deal()
     deal.fiat = "USDT"
     deal.compute_balance = Mock(return_value=(spot_balances, 0, 0))
-    balance = Mock()
-    balance.compute_futures_balance.return_value = ({}, 0, futures_available)
-    monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.futures_deal.KucoinFuturesBalance",
-        Mock(return_value=balance),
+    deal.kucoin_futures_api.exchange_id = ExchangeId.KUCOIN
+    deal.kucoin_futures_api.get_balance = Mock(
+        return_value=FuturesBalance(
+            currency="USDT", available=futures_available, equity=futures_available
+        )
     )
 
     assert deal.compute_available_balance() == expected
+    deal.kucoin_futures_api.get_balance.assert_called_once_with("USDT")
     if futures_available > 0:
         deal.compute_balance.assert_not_called()
+
+
+def test_only_kucoin_falls_back_to_its_spot_accounts():
+    """Hyperliquid's unified account already holds every idle USDC."""
+    deal = make_sizing_deal()
+    deal.fiat = "USDC"
+    deal.compute_balance = Mock(return_value=({"main": {"USDC": "12"}}, 0, 0))
+    deal.kucoin_futures_api.exchange_id = ExchangeId.HYPERLIQUID
+    deal.kucoin_futures_api.get_balance = Mock(
+        return_value=FuturesBalance(currency="USDC", available=0, equity=0)
+    )
+
+    assert deal.compute_available_balance() == 0
+    deal.compute_balance.assert_not_called()
 
 
 def test_notional_stays_within_thirty_at_autotrade_default_and_two_x_leverage():
@@ -1265,7 +1289,7 @@ def test_entry_limit_price_sits_on_a_tick_grid_that_is_not_a_power_of_ten(
         candle_range=2.0,
     )
     deal.active_bot.recovery_params = None
-    deal.kucoin_symbol_data.tick_size = 0.05
+    deal.contract_spec.tick_size = 0.05
     deal.tick_size = 0.05
 
     limit_price = deal.body_capped_entry_limit_price()
@@ -1520,7 +1544,7 @@ def test_top_gainer_retest_uses_exact_tick_distance(monkeypatch):
     )
     deal.active_bot.name = "top_gainer_early_momentum"
     deal.active_bot.recovery_params = None
-    deal.kucoin_symbol_data.tick_size = 0.25
+    deal.contract_spec.tick_size = 0.25
     deal.tick_size = 0.25
 
     provisional_limit_price = deal.body_capped_entry_limit_price()
@@ -1564,7 +1588,7 @@ def test_top_gainer_retest_uses_cap_safe_tick_for_low_priced_contract(monkeypatc
     )
     deal.active_bot.name = "top_gainer_early_momentum"
     deal.active_bot.recovery_params = None
-    deal.kucoin_symbol_data.tick_size = 0.00001
+    deal.contract_spec.tick_size = 0.00001
     deal.tick_size = 0.00001
     provisional_limit_price = deal.body_capped_entry_limit_price()
     attach_order_book(
@@ -1593,7 +1617,7 @@ def test_top_gainer_retest_rejects_when_minimum_ticks_cannot_fit_within_cap(
     )
     deal.active_bot.name = "top_gainer_early_momentum"
     deal.active_bot.recovery_params = None
-    deal.kucoin_symbol_data.tick_size = 2.0
+    deal.contract_spec.tick_size = 2.0
     deal.tick_size = 2.0
     provisional_limit_price = deal.body_capped_entry_limit_price()
     saved: list[BotModel] = []

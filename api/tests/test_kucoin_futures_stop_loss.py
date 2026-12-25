@@ -26,6 +26,7 @@ from pybinbot import (
 
 from pybinbot.models.deal import ConditionalCloseOrder
 
+from tests.fixtures.contract_spec import kucoin_contract
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
 from api.exchange_apis.kucoin.futures.utils import (
     TRAILING_STOP_REPLACE_COOLDOWN_MS,
@@ -135,7 +136,7 @@ def _make_deal(
     deal = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
     deal.price_precision = 2
     deal.kucoin_symbol = "BEATUSDTM"
-    deal.kucoin_symbol_data = types.SimpleNamespace(tick_size=0.01, multiplier=1)
+    deal.contract_spec = kucoin_contract(0.01)
     deal.tick_size = 0.01
     deal.symbol_info = types.SimpleNamespace(futures_leverage=1, qty_precision=0)
     deal.active_bot = BotModel(
@@ -241,7 +242,7 @@ def test_place_stop_loss_for_margin_short_uses_price_above_entry():
     deal = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
     deal.price_precision = 4
     deal.kucoin_symbol = "BEATUSDTM"
-    deal.kucoin_symbol_data = types.SimpleNamespace(tick_size=0.0001, multiplier=1)
+    deal.contract_spec = kucoin_contract(0.0001)
     deal.tick_size = 0.0001
     deal.symbol_info = types.SimpleNamespace(futures_leverage=1)
     deal.kucoin_futures_api = types.SimpleNamespace(
@@ -1011,7 +1012,7 @@ def test_top_gainer_short_low_price_stop_is_not_widened():
     deal.execution.active_bot.trailing = False
     deal.execution.active_bot.deal.opening_price = 0.04
     deal.execution.price_precision = 5
-    deal.execution.kucoin_symbol_data.tick_size = 0.00001
+    deal.execution.contract_spec.tick_size = 0.00001
     deal.execution.tick_size = 0.00001
     deal.klines = None
 

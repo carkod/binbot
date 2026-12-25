@@ -107,7 +107,7 @@ def filled_deal(sdk: FakeKucoinSdk, position: Position = Position.long) -> Any:
     )
     symbols = SimpleNamespace(
         get_symbol=lambda pair: SimpleNamespace(
-            price_precision=2, qty_precision=0, futures_leverage=2
+            symbol=SYMBOL, price_precision=2, qty_precision=0, futures_leverage=2
         )
     )
     return KucoinPositionDeal(

@@ -34,6 +34,7 @@ from pybinbot import (
 )
 from pybinbot.models.deal import ConditionalCloseOrder
 
+from tests.fixtures.contract_spec import kucoin_contract
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
 from streaming.base import BaseStreaming
 from streaming.lifecycle import Lifecycle
@@ -73,9 +74,7 @@ def _make_fheusdtm_lifecycle(*, closed_close: float) -> Lifecycle:
     execution = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
     execution.price_precision = 5
     execution.kucoin_symbol = "FHEUSDTM"
-    execution.kucoin_symbol_data = types.SimpleNamespace(
-        tick_size=0.00001, multiplier=1
-    )
+    execution.contract_spec = kucoin_contract(0.00001)
     execution.tick_size = 0.00001
     execution.symbol_info = types.SimpleNamespace(
         futures_leverage=2,

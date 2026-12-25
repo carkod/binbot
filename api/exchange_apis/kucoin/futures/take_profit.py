@@ -1,8 +1,8 @@
 from time import time
 from uuid import NAMESPACE_OID, uuid5
 
-from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
+    OrderRejected,
     DealType,
     OrderModel,
     OrderSide,
@@ -107,13 +107,10 @@ class TakeProfit(StopLoss):
                 client_oid=order.client_oid,
             )
         except Exception as error:
-            if isinstance(error, RestError):
-                code = str(error.response.code)
-                if new_submission and (
-                    code.startswith(("3", "4"))
-                    or code in {"100001", "100003", "100004", "100005"}
-                ):
-                    order.status = OrderStatus.REJECTED
+            # Only a refusal proves nothing was placed; anything else may
+            # have reached the exchange, so its identity stays pending.
+            if new_submission and isinstance(error, OrderRejected):
+                order.status = OrderStatus.REJECTED
             bot.add_log(
                 f"Take profit submission {'rejected' if order.status == OrderStatus.REJECTED else 'unconfirmed'}: {error}. "
                 "Stop-loss protection remains independent; order_updates owns any pending acknowledgement."
@@ -190,9 +187,9 @@ class TakeProfit(StopLoss):
             # Streaming owns reconciliation of any partial native execution.
             return
         remaining_qty = order.requested_qty - order.qty
-        if abs(order.stop_price - bot.deal.take_profit_price) > self.tick_size or (
-            order.requested_qty > 0 and remaining_qty != qty
-        ):
+        if abs(order.stop_price - bot.deal.take_profit_price) > self.tick_at(
+            bot.deal.take_profit_price
+        ) or (order.requested_qty > 0 and remaining_qty != qty):
             bot.add_log(
                 f"Take profit parameters changed: {order.stop_price} x "
                 f"{remaining_qty}, expected {bot.deal.take_profit_price} x {qty}; replacing."

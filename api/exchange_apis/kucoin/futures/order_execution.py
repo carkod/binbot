@@ -1,3 +1,4 @@
+from decimal import ROUND_HALF_UP
 from time import sleep
 
 from pybinbot import (
@@ -77,7 +78,7 @@ class OrderExecution(TakeProfit):
         return 0.0, order.price
 
     def _close_with_market_fallback(
-        self, side: OrderSide, qty: int, *, market_only: bool = False
+        self, side: OrderSide, qty: float, *, market_only: bool = False
     ) -> list[tuple[OrderBase, float, float]]:
         """Cross the spread with an IOC limit at the 1-tick matching-engine
         price first (better fill than a market order when the book has the
@@ -131,7 +132,7 @@ class OrderExecution(TakeProfit):
         market_order = self.kucoin_futures_api.place_futures_market_order(
             symbol=self.kucoin_symbol,
             side=side,
-            size=int(round(remaining_qty)),
+            size=self.to_lot_grid(remaining_qty, ROUND_HALF_UP),
             leverage=self.active_bot.futures_leverage,
         )
         sleep(self.CLOSE_ALL_FILL_CHECK_SLEEP_S)
@@ -228,7 +229,7 @@ class OrderExecution(TakeProfit):
         position = self.kucoin_futures_api.get_position(self.kucoin_symbol)
 
         if position is not None:
-            qty = int(position.quantity)
+            qty = self.to_lot_grid(position.quantity, ROUND_HALF_UP)
             close_side = (
                 OrderSide.buy if position.side == Position.short else OrderSide.sell
             )

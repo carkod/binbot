@@ -6,7 +6,6 @@ bot-execution instance state.
 
 from time import time
 
-from kucoin_universal_sdk.model.common import RestError
 from pybinbot import BotModel, EntryMode, Position
 
 from api.tools.price_grid import to_decimal
@@ -164,16 +163,3 @@ def should_refresh_trailing_stop_loss(
         abs(current_stop_price) * TRAILING_STOP_REFRESH_MIN_IMPROVEMENT_RATIO
     )
     return improvement >= min_improvement
-
-
-def is_order_not_found(exc: RestError) -> bool:
-    """KuCoin reports an unknown or purged order id with code 100001."""
-    return str(exc.response.code) == "100001" and any(
-        phrase in str(exc.response.message).lower()
-        for phrase in (
-            "order not found",
-            "order not exist",
-            "order does not exist",
-            "getorder.ordernotexist",
-        )
-    )

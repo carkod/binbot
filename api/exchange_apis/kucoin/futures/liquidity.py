@@ -1,7 +1,6 @@
 from time import time_ns
 
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
-from pybinbot import FuturesExchange
+from pybinbot import FuturesExchange, OrderSide
 
 from api.exchange_apis.kucoin.futures.models import (
     FuturesOrderBook,
@@ -76,7 +75,7 @@ def _depth_within_bps(
 
 def calculate_liquidity_snapshot(
     order_book: FuturesOrderBook,
-    side: AddOrderReq.SideEnum,
+    side: OrderSide,
     requested_contracts: float,
     permitted_price_band_bps: float,
 ) -> LiquiditySnapshot:
@@ -115,14 +114,14 @@ def calculate_liquidity_snapshot(
         (bid_depth[50] - ask_depth[50]) / depth_50_total if depth_50_total > 0 else None
     )
 
-    if side == AddOrderReq.SideEnum.BUY:
+    if side == OrderSide.buy:
         upper_boundary = midpoint * (1 + permitted_price_band_bps / 10_000)
         execution_levels = tuple(
             level
             for level in order_book.asks
             if level.price <= upper_boundary + midpoint * 1e-12
         )
-    elif side == AddOrderReq.SideEnum.SELL:
+    elif side == OrderSide.sell:
         lower_boundary = midpoint * (1 - permitted_price_band_bps / 10_000)
         execution_levels = tuple(
             level
@@ -153,7 +152,7 @@ def calculate_liquidity_snapshot(
     )
     expected_slippage_bps: float | None = None
     if expected_average_fill_price is not None:
-        if side == AddOrderReq.SideEnum.BUY:
+        if side == OrderSide.buy:
             expected_slippage_bps = (
                 (expected_average_fill_price - midpoint) / midpoint * 10_000
             )

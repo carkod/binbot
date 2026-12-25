@@ -319,10 +319,7 @@ class Lifecycle:
         if entry_price <= 0 or closing_price <= 0 or contracts <= 0:
             return 0
 
-        multiplier = (
-            self.execution.kucoin_symbol_data.multiplier
-            or self.execution.kucoin_futures_api.DEFAULT_MULTIPLIER
-        )
+        multiplier = self.execution.contract_spec.multiplier
         direction = 1 if source_bot.position == Position.long else -1
         price_pnl = (closing_price - entry_price) * contracts * multiplier * direction
         loss = max(-price_pnl, 0) + source_bot.deal.total_commissions
@@ -659,7 +656,7 @@ class Lifecycle:
                 sl_pct,
                 direction,
                 resolve_tick_size(
-                    self.execution.kucoin_symbol_data.tick_size,
+                    self.execution.contract_spec.tick_size,
                     self.execution.price_precision,
                 ),
             )
@@ -707,7 +704,7 @@ class Lifecycle:
                     trailing_deviation=self.execution.active_bot.trailing_deviation,
                     direction=direction,
                     tick_size=resolve_tick_size(
-                        self.execution.kucoin_symbol_data.tick_size,
+                        self.execution.contract_spec.tick_size,
                         self.execution.price_precision,
                     ),
                     floor_at_entry=(
@@ -848,11 +845,13 @@ class Lifecycle:
             # reflected. Same single call as before; close_price stays last-price.
             position = None
             if bot.market_type == MarketType.FUTURES:
-                position = self.base_streaming.kucoin_futures_api.get_position(bot.pair)
+                position = self.base_streaming.kucoin_futures_api.get_position(
+                    self.execution.kucoin_symbol
+                )
                 if close_price <= 0:
                     close_price = (
                         self.base_streaming.kucoin_futures_api.get_ticker_price(
-                            bot.pair
+                            self.execution.kucoin_symbol
                         )
                     )
 

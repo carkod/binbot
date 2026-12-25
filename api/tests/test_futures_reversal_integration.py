@@ -14,6 +14,7 @@ from pybinbot import (
     RecoveryBotModel,
 )
 
+from tests.fixtures.contract_spec import kucoin_contract
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
 from api.databases.tables.recovery_bot_table import RecoveryBotTable
@@ -123,11 +124,7 @@ def make_position_deal(bot, futures_api):
         (),
         {"futures_leverage": 1, "cooldown": 0, "qty_precision": 0},
     )()
-    execution.kucoin_symbol_data = type(
-        "KucoinSymbolInfo",
-        (),
-        {"multiplier": 0.001},
-    )()
+    execution.contract_spec = kucoin_contract(multiplier=0.001)
     execution.symbols_crud = DummySymbolsCrud()
     execution.price_precision = 4
     execution.interval_ms = 15 * 60 * 1000
