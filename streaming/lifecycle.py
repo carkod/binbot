@@ -802,7 +802,7 @@ class Lifecycle:
             except ConditionalEntryStopped as error:
                 logging.info("Conditional entry %s: %s", bot.id, error)
                 return self.execution.active_bot
-            except (BinbotErrors, ValueError, RestError) as error:
+            except (BinbotErrors, ValueError, RestError, HyperliquidErrors) as error:
                 logging.warning("Conditional entry %s deferred: %s", bot.id, error)
                 return self.execution.active_bot
         close_price = 0.0
