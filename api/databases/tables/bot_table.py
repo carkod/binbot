@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 from pybinbot import (
     BinanceKlineIntervals,
     CloseConditions,
+    ExchangeId,
     MarketType,
     Position,
     QuoteAssets,
@@ -40,6 +41,18 @@ class BotTable(SQLModel, table=True):
         default=None, foreign_key="signals.id", ondelete="SET NULL", index=True
     )
     pair: str = Field(index=True)
+    exchange_id: ExchangeId = Field(
+        default=ExchangeId.KUCOIN,
+        sa_column=Column(
+            Enum(ExchangeId, name="exchange_id_enum"),
+            nullable=False,
+            server_default=ExchangeId.KUCOIN.name,
+        ),
+        description=(
+            "Exchange the bot trades on, taken from the autotrade settings when "
+            "the bot is created. Those settings cannot change while a bot is open."
+        ),
+    )
     fiat: str = Field(default="USDC", index=True)
     quote_asset: QuoteAssets = Field(default=QuoteAssets.USDC)
     fiat_order_size: float = Field(

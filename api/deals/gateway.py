@@ -1,6 +1,6 @@
 from typing import Type, Union
 
-from pybinbot import BotModel, BinbotErrors, EntryMode, ExchangeId, MarketType, Position
+from pybinbot import BotModel, ExchangeId, MarketType, Position
 
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.bot_table import BotTable
@@ -57,11 +57,6 @@ class DealGateway:
         db_table: Type[BotTable],
     ) -> None:
         self.autotrade_settings = AutotradeCrud().get_settings()
-        if (
-            bot.entry_mode == EntryMode.conditional_limit
-            and self.autotrade_settings.exchange_id != ExchangeId.KUCOIN
-        ):
-            raise BinbotErrors("Conditional entry currently requires KuCoin futures")
         self.bot = bot
         self.db_table = db_table
         self.deal: Deal = deal_class(self.autotrade_settings.exchange_id, bot)(

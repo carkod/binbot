@@ -12,6 +12,7 @@ from pybinbot import (
     DealType,
     EntryMode,
     ExchangeId,
+    HyperliquidOrderRejected,
     MarketType,
     OrderBase,
     OrderSide,
@@ -830,3 +831,41 @@ def test_activation_returns_current_conditional_failure_logs_without_double_logg
     assert "Fiat order size" in response.data.logs[-1]
     execution.controller.update_logs.assert_called_once()
     gateway.update_logs.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "position, expected",
+    [(Position.short, 10.013), (Position.long, 10.012)],
+)
+def test_limit_is_rounded_on_the_hyperliquid_price_grid(
+    conditional_deal, position, expected
+):
+    execution, _ = conditional_deal
+    execution.contract_spec.tick_size = 0.00001
+    execution.tick_size = 0.00001
+    execution.contract_spec.price_significant_figures = 5
+    execution.active_bot.position = position
+    execution.active_bot.entry_price = 10.01234
+
+    execution.open_deal()
+
+    args = execution.futures_api.place_futures_limit_order.call_args.kwargs
+    assert args["price"] == pytest.approx(expected)
+
+
+def test_a_hyperliquid_refusal_defers_the_entry_for_a_retry(conditional_deal):
+    execution, _ = conditional_deal
+    execution.active_bot.position = Position.short
+    execution.futures_api.place_futures_limit_order.side_effect = (
+        HyperliquidOrderRejected("Insufficient margin", "order", refused=True)
+    )
+    lifecycle = Lifecycle.__new__(Lifecycle)
+    lifecycle.execution = execution
+
+    result = lifecycle.process_tick()
+
+    assert result.status == Status.pending
+    assert (
+        "Insufficient margin"
+        in execution.controller.update_logs.call_args.kwargs["log_message"]
+    )

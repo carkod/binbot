@@ -1,4 +1,4 @@
-"""Conditional KuCoin entry workflow."""
+"""Conditional entry workflow for futures."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from pybinbot import (
     BotModel,
     DealType,
     EntryMode,
+    HyperliquidErrors,
     Position,
     Status,
     ceil_price_to_tick,
@@ -105,7 +106,7 @@ class ConditionalEntry:
             except ConditionalEntryStopped:
                 # The status and reason are already saved.
                 raise
-            except (BinbotErrors, ValueError, RestError) as error:
+            except (BinbotErrors, ValueError, RestError, HyperliquidErrors) as error:
                 message = f"Conditional entry deferred: {error}"
                 previous = next(
                     (
@@ -157,7 +158,7 @@ class ConditionalEntry:
     def submit(self) -> BotModel:
         """Place the limit order at the explicit entry price right away.
 
-        The order rests on KuCoin until it fills, is cancelled or expires.
+        The order rests on the exchange until it fills, is cancelled or expires.
         Streaming reconciles the fill through order_updates, which then calls
         open_deal to activate the bot. A retry reuses the persisted identity
         and expiry instead of sending a second order.
@@ -183,7 +184,7 @@ class ConditionalEntry:
                     self.expire(bot, "expired before submission")
                 if bot.entry_price is None:
                     raise BinbotErrors("Conditional entry requires an entry price")
-                tick_size = float(execution.contract_spec.tick_size)
+                tick_size = execution.tick_at(bot.entry_price)
                 limit_price = (
                     ceil_price_to_tick(bot.entry_price, tick_size)
                     if bot.position == Position.short

@@ -14,6 +14,7 @@ from pybinbot import (
     MarketType,
     EntryMode,
     ExchangeId,
+    HyperliquidErrors,
     DealType,
     OrderStatus,
 )
@@ -214,13 +215,12 @@ def create_bot(
     session: Session = Depends(get_session),
     _: UserTokenData = Depends(get_current_user),
 ):
-    if (
-        bot_item.entry_mode == EntryMode.conditional_limit
-        and AutotradeCrud(session).get_settings().exchange_id != ExchangeId.KUCOIN
-    ):
+    if bot_item.entry_mode == EntryMode.conditional_limit and AutotradeCrud(
+        session
+    ).get_settings().exchange_id not in (ExchangeId.KUCOIN, ExchangeId.HYPERLIQUID):
         raise HTTPException(
             status_code=422,
-            detail="Conditional entry currently requires KuCoin futures",
+            detail="Conditional entry requires KuCoin or Hyperliquid futures",
         )
     inactive_reason = inactive_symbol_message(session, bot_item.pair)
     if inactive_reason:
@@ -338,7 +338,7 @@ def activate_bot(
     except EntryLiquidityError as e:
         updated_bot = BotModel.dump_from_table(BotTableCrud().get_one(bot_id=bot_id))
         return BotResponse(message=str(e), data=updated_bot, error=1)
-    except (BinbotErrors, BinanceErrors, RestError) as e:
+    except (BinbotErrors, BinanceErrors, RestError, HyperliquidErrors) as e:
         if bot_model.entry_mode == EntryMode.conditional_limit:
             current_bot = deal_gateway.deal.active_bot
             if current_bot.logs and current_bot.logs[-1].partition("] ")[2] == (

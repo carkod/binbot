@@ -310,6 +310,23 @@ def test_futures_leverage_is_capped_at_the_markets_limit(
     assert any("Leverage capped" in log for log in data["logs"]) is capped
 
 
+def test_a_new_bot_takes_its_exchange_from_the_settings(
+    client: TestClient, create_test_tables
+):
+    with Session(create_test_tables) as session:
+        configured = AutotradeCrud(session).get_settings().exchange_id
+
+    # The request cannot choose it: the settings decide where a bot trades.
+    data = client.post(
+        "/bot", json={"pair": "EXCHANGEUSDC", "exchange_id": "okx"}
+    ).json()["data"]
+
+    with Session(create_test_tables) as session:
+        row = session.get(BotTable, UUID(data["id"]))
+        assert row is not None
+        assert row.exchange_id == configured
+
+
 def test_another_exchanges_leverage_limit_does_not_cap_the_bot(
     client: TestClient, create_test_tables
 ):
