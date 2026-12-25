@@ -43,3 +43,10 @@ def test_okx_never_runs_another_exchanges_deals(market_type, position):
 def test_binance_deals_are_not_supported(market_type, position):
     with pytest.raises(NotImplementedError, match="Binance deals"):
         deal_class(ExchangeId.BINANCE, bot(market_type, position))
+
+
+@pytest.mark.parametrize("market_type", list(MarketType))
+@pytest.mark.parametrize("position", list(Position))
+def test_hyperliquid_deals_are_not_implemented_yet(market_type, position):
+    with pytest.raises(NotImplementedError, match="Hyperliquid deals"):
+        deal_class(ExchangeId.HYPERLIQUID, bot(market_type, position))

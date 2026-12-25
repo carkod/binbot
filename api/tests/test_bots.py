@@ -271,6 +271,60 @@ def test_bot_futures_leverage_uses_explicit_value_or_symbol_default(
     assert client.get(f"/bot/{bot_id}").json()["data"]["futures_leverage"] == 2
 
 
+def add_futures_symbol_with_limit(
+    engine, pair: str, max_leverage: int, exchange_id: ExchangeId | None = None
+) -> None:
+    """A futures symbol whose default leverage is 5x, with a link that allows
+    at most `max_leverage` (on the configured exchange by default)."""
+    with Session(engine) as session:
+        session.add(SymbolTable(id=pair, futures_leverage=5))
+        session.add(
+            SymbolExchangeTable(
+                symbol_id=pair,
+                exchange_id=exchange_id
+                or AutotradeCrud(session).get_settings().exchange_id,
+                max_leverage=max_leverage,
+            )
+        )
+        session.commit()
+
+
+@mark.parametrize(
+    "submitted,expected,capped",
+    [(None, 3, True), (5, 3, True), (2, 2, False)],
+)
+def test_futures_leverage_is_capped_at_the_markets_limit(
+    client: TestClient, create_test_tables, submitted, expected, capped
+):
+    """Hyperliquid allows 3x on GALA: a 5x bot (from the symbol default or
+    the request) is created at 3x, and the bot log says why."""
+    pair = f"CAPPED{submitted}USDCM"
+    add_futures_symbol_with_limit(create_test_tables, pair, max_leverage=3)
+    payload = {"pair": pair, "fiat": "USDT", "market_type": "FUTURES"}
+    if submitted is not None:
+        payload["futures_leverage"] = submitted
+
+    data = client.post("/bot", json=payload).json()["data"]
+
+    assert data["futures_leverage"] == expected
+    assert any("Leverage capped" in log for log in data["logs"]) is capped
+
+
+def test_another_exchanges_leverage_limit_does_not_cap_the_bot(
+    client: TestClient, create_test_tables
+):
+    pair = "OTHERLIMITUSDCM"
+    add_futures_symbol_with_limit(
+        create_test_tables, pair, max_leverage=3, exchange_id=ExchangeId.HYPERLIQUID
+    )
+
+    data = client.post(
+        "/bot", json={"pair": pair, "fiat": "USDT", "market_type": "FUTURES"}
+    ).json()["data"]
+
+    assert data["futures_leverage"] == 5
+
+
 def test_create_bot_without_recovery_params_creates_no_recovery_row(
     client: TestClient, create_test_tables
 ):

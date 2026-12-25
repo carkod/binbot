@@ -8,6 +8,7 @@ from pybinbot import (
     BotBase,
     BotModel,
     BotUpdate,
+    ExchangeId,
     MarketType,
     OrderModel,
     Position,
@@ -22,6 +23,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, asc, case, col, desc, func, select
 
+from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
 from api.databases.tables.order_table import ExchangeOrderTable
@@ -276,13 +278,12 @@ class BotTableCrud:
             )
 
         with get_db_session(self._external_session) as s:
-            if (
-                data.market_type == MarketType.FUTURES
-                and "futures_leverage" not in data.model_fields_set
-            ):
+            if data.market_type == MarketType.FUTURES:
                 symbol = s.get(SymbolTable, data.pair)
                 if symbol is not None:
-                    new_bot.futures_leverage = symbol.futures_leverage
+                    if "futures_leverage" not in data.model_fields_set:
+                        new_bot.futures_leverage = symbol.futures_leverage
+                    self.cap_leverage_to_exchange(s, new_bot, symbol)
             s.add(new_bot)
             s.flush()
             if self._commit:
@@ -291,6 +292,38 @@ class BotTableCrud:
             detach_bot_graph(s, new_bot)
 
         return new_bot
+
+    @staticmethod
+    def cap_leverage_to_exchange(
+        session: Session, bot: BotTable, symbol: SymbolTable
+    ) -> None:
+        """Lower the bot's leverage to the most its market allows.
+
+        The market's limit comes from the symbol link of the configured
+        exchange (Hyperliquid lists it per market, for example 3x on GALA).
+        A higher leverage would be refused when the leverage is set before
+        the entry. Lowering it keeps margin per contract higher, so notional
+        and the stop's risk budget only shrink. KuCoin links report no
+        limit, so KuCoin bots keep their leverage.
+        """
+        exchange_id = AutotradeCrud(session).get_settings().exchange_id
+        max_leverage = next(
+            (
+                link.max_leverage
+                for link in symbol.exchange_values or []
+                if link.exchange_id == exchange_id
+            ),
+            None,
+        )
+        if max_leverage is None or bot.futures_leverage <= max_leverage:
+            return
+        bot.logs = [
+            *bot.logs,
+            f"[{ts_to_humandate(timestamp())}] Leverage capped from "
+            f"{bot.futures_leverage}x to {max_leverage}x: {symbol.id} allows at "
+            f"most {max_leverage}x on {ExchangeId(exchange_id).value}",
+        ]
+        bot.futures_leverage = max_leverage
 
     def save(
         self,

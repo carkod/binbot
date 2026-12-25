@@ -135,7 +135,7 @@ def test_saving_a_fiat_outside_fiat_currency_is_refused(client: TestClient) -> N
 
 @mark.parametrize(
     "update",
-    [{}, {"exchange_id": "kucoin"}],
+    [{}, {"fiat": "USDT"}, {"fiat": "USDC"}, {"exchange_id": "kucoin"}],
 )
 def test_supported_new_values_are_accepted(update: dict) -> None:
     AutotradeCrud.validate_new_values(update)
@@ -143,8 +143,58 @@ def test_supported_new_values_are_accepted(update: dict) -> None:
 
 @mark.parametrize(
     "update",
-    [{"exchange_id": "hyperliquid"}, {"exchange_id": "binance"}],
+    [{"fiat": "EUR"}, {"exchange_id": "hyperliquid"}, {"exchange_id": "binance"}],
 )
 def test_unsupported_new_values_are_refused(update: dict) -> None:
     with raises(BinbotErrors):
         AutotradeCrud.validate_new_values(update)
+
+
+def settings_session(stored: ExchangeId, open_bots: list, open_ladders: list):
+    session = MagicMock()
+    session.get.return_value = AutotradeTable(
+        id="autotrade_settings", exchange_id=stored, fiat="USDT"
+    )
+    session.exec.side_effect = [
+        MagicMock(all=MagicMock(return_value=open_bots)),
+        MagicMock(all=MagicMock(return_value=open_ladders)),
+    ]
+    return session
+
+
+@mark.parametrize("open_bots,open_ladders", [(["bot-1"], []), ([], ["ladder-1"])])
+def test_exchange_change_is_refused_while_positions_are_open(
+    open_bots: list, open_ladders: list
+) -> None:
+    """Open positions on the old exchange would lose their stops and fill
+    reconciliation."""
+    session = settings_session(ExchangeId.BINANCE, open_bots, open_ladders)
+
+    with raises(BinbotErrors, match="Cannot change the exchange"):
+        AutotradeCrud(session=session).edit_settings(
+            AutotradeSettingsSchema(exchange_id=ExchangeId.KUCOIN)
+        )
+
+    assert session.get.return_value.exchange_id == ExchangeId.BINANCE
+    session.commit.assert_not_called()
+
+
+def test_exchange_change_is_saved_when_nothing_is_open() -> None:
+    session = settings_session(ExchangeId.BINANCE, [], [])
+
+    AutotradeCrud(session=session).edit_settings(
+        AutotradeSettingsSchema(exchange_id=ExchangeId.KUCOIN)
+    )
+
+    assert session.get.return_value.exchange_id == ExchangeId.KUCOIN
+
+
+def test_saving_the_same_exchange_does_not_check_positions() -> None:
+    session = settings_session(ExchangeId.KUCOIN, ["bot-1"], [])
+
+    AutotradeCrud(session=session).edit_settings(
+        AutotradeSettingsSchema(exchange_id=ExchangeId.KUCOIN, base_order_size=20)
+    )
+
+    session.exec.assert_not_called()
+    assert session.get.return_value.base_order_size == 20

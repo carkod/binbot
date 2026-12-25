@@ -11,6 +11,7 @@ from api.databases.crud.top_gainers_losers_series_crud import (
 from api.databases.symbols_etl import SymbolDataEtl
 from api.charts.controllers import MarketDominationController
 from api.databases.utils import independent_session
+from api.exchange_apis.hyperliquid.account import alert_api_wallet_expiry
 from pybinbot import configure_logging
 from api.tools.config import Config
 from cronjobs.cvd.collector import CvdCollector
@@ -46,6 +47,15 @@ def create_scheduler() -> BlockingScheduler:
         hour=1,
         minute=1,
         id="store_balance",
+    )
+    # Hyperliquid API wallets expire; warn on Telegram before they do.
+    scheduler.add_job(
+        func=alert_api_wallet_expiry,
+        trigger="cron",
+        timezone=config.timezone,
+        hour=9,
+        minute=0,
+        id="alert_hyperliquid_api_wallet_expiry",
     )
     scheduler.add_job(
         func=signals_crud.delete_entries_older_than_14_days,
