@@ -160,6 +160,7 @@ class FuturesPosition(PositionMarket):
         if log_message:
             self.execution.active_bot.add_log(log_message)
         self.execution.active_bot = self.execution.open_deal()
+        self.execution.log_balance("with the position open")
 
     def _cancel_pending_entry_and_confirm_unfilled(
         self,
@@ -847,6 +848,13 @@ class FuturesPosition(PositionMarket):
                         )
                         continue
 
+                    if protective and filled_size > 0 and filled_size != order.qty:
+                        self.execution.active_bot.add_log(
+                            f"{DealType(order.deal_type).value} order {order.order_id} filled "
+                            f"{filled_size} at {price_used}: status={OrderStatus(status).value}, "
+                            f"exchange_status={system_order.exchange_status}, "
+                            f"linked_order_id={system_order.linked_order_id}."
+                        )
                     self._apply_system_order_update(
                         order, system_order, status, filled_size, price_used
                     )

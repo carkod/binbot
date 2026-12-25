@@ -1,3 +1,4 @@
+import logging
 from decimal import ROUND_DOWN, Decimal
 from time import time
 from typing import Type
@@ -269,6 +270,20 @@ class ProtectiveOrders(KucoinBaseBalance):
                 order = next(
                     (row for row in bot.orders if str(row.order_id) == order_id), None
                 )
+                if order is None or order.qty != quantity:
+                    owner = (
+                        DealType(order.deal_type).value
+                        if order is not None
+                        else "no order"
+                    )
+                    known = [
+                        f"{DealType(row.deal_type).value}={row.order_id}"
+                        for row in bot.orders
+                    ]
+                    bot.add_log(
+                        f"Closing fill under order {order_id} ({owner} of this bot): "
+                        f"{quantity} at {price}. Recorded orders: {', '.join(known)}."
+                    )
                 if order is None:
                     owned_intent = (
                         intent
@@ -525,8 +540,29 @@ class ProtectiveOrders(KucoinBaseBalance):
         else:
             existing.__dict__.update(order.__dict__)
             order = existing
+        if existing is None:
+            self.active_bot.add_log(
+                f"Placed {DealType(intent.deal_type).value} order {order.order_id}: "
+                f"trigger={intent.stop_price}, size={intent.requested_qty}."
+            )
         self.controller.save(self.active_bot)
         return order
+
+    def log_balance(self, moment: str) -> None:
+        """Record the account's balance on a Hyperliquid bot, to compare with
+        the Hyperliquid app. Other exchanges get no extra request."""
+        if getattr(self.active_bot, "exchange_id", None) != ExchangeId.HYPERLIQUID:
+            return
+        try:
+            balance = self.futures_api.get_balance(self.fiat)
+        except Exception:
+            logging.warning("Could not read the balance %s", moment, exc_info=True)
+            return
+        self.active_bot.add_log(
+            f"Balance {moment}: available={balance.available}, "
+            f"equity={balance.equity} {self.fiat}."
+        )
+        self.controller.save(self.active_bot)
 
     def cancel_current_sl(self, *, deal_type: DealType | None = None) -> None:
         """Cancel only this bot's protection, retaining execution history.
@@ -738,4 +774,5 @@ class ProtectiveOrders(KucoinBaseBalance):
             and any(order.deal_type == DealType.stop_loss for order in closing_orders)
         ):
             bot.status = Status.completed
+            self.log_balance("after the close")
         return True

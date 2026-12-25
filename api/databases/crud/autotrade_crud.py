@@ -1,3 +1,4 @@
+import logging
 from api.databases.tables.autotrade_table import (
     AutotradeTable,
     SettingsDocument,
@@ -104,6 +105,11 @@ class AutotradeCrud:
             with submission_lock(s) if switching else nullcontext():
                 if switching:
                     self.check_no_open_positions(s)
+                    logging.info(
+                        "Exchange change from %s to %s",
+                        ExchangeId(settings.exchange_id).value,
+                        ExchangeId(update_data["exchange_id"]).value,
+                    )
                 settings.sqlmodel_update(update_data)
                 s.add(settings)
                 s.commit()
