@@ -1,6 +1,9 @@
-import { useState, type ReactNode } from "react";
-import { useFuturesLiquidityQuery } from "../../features/kucoinApiSlice";
-import { OBI_POLL_INTERVAL_MS } from "../../features/kucoinLiquidity";
+import { useCallback, useState, type ReactNode } from "react";
+import {
+  useFuturesLiquidityQuery,
+  useHyperliquidLiquidityQuery,
+} from "../../features/kucoinApiSlice";
+import { OBI_POLL_INTERVAL_MS } from "../../utils/liquidity";
 import { MicrostructureContext } from "../hooks/useMicrostructureData";
 import { useOrderBookHistory } from "../hooks/useOrderBookHistory";
 
@@ -10,16 +13,34 @@ export const MicrostructureProvider = ({
   children: ReactNode;
 }) => {
   // Keep the last bot symbol collecting across tabs and navigation.
-  const [symbol, selectSymbol] = useState("");
+  const [symbol, setSymbol] = useState("");
 
-  const liquidity = useFuturesLiquidityQuery(symbol, {
-    skip: !symbol,
+  const [hyperliquidName, setHyperliquidName] = useState("");
+
+  const selectSymbol = useCallback((next: string, name = "") => {
+    setSymbol(next);
+    setHyperliquidName(name);
+  }, []);
+
+  const polling = {
     pollingInterval: OBI_POLL_INTERVAL_MS,
     skipPollingIfUnfocused: false,
     refetchOnMountOrArgChange: true,
     refetchOnFocus: true,
     refetchOnReconnect: true,
+  };
+
+  const kucoin = useFuturesLiquidityQuery(symbol, {
+    skip: !symbol || Boolean(hyperliquidName),
+    ...polling,
   });
+
+  const hyperliquid = useHyperliquidLiquidityQuery(hyperliquidName, {
+    skip: !hyperliquidName,
+    ...polling,
+  });
+
+  const liquidity = hyperliquidName ? hyperliquid : kucoin;
 
   const snapshot = liquidity.currentData;
 
@@ -32,7 +53,13 @@ export const MicrostructureProvider = ({
 
   return (
     <MicrostructureContext.Provider
-      value={{ symbol, selectSymbol, liquidity, orderBookHistory }}
+      value={{
+        symbol,
+        hyperliquidName,
+        selectSymbol,
+        liquidity,
+        orderBookHistory,
+      }}
     >
       {children}
     </MicrostructureContext.Provider>

@@ -22,9 +22,15 @@ import {
   type OrderLineField,
 } from "../../utils/charting/editing";
 import { updateOrderLines } from "../../utils/charting/index";
-import { BotPosition, BotStatus, MarketType } from "../../utils/enums";
+import {
+  BotPosition,
+  BotStatus,
+  ExchangeId,
+  MarketType,
+} from "../../utils/enums";
 import { roundDecimals } from "../../utils/math";
 import { useAppDispatch, useAppSelector, useSymbolData } from "../hooks";
+import { useHyperliquidMarket } from "../hooks/useHyperliquidMarket";
 import { type AppDispatch } from "../store";
 
 const ChartContainer: FC<{
@@ -60,6 +66,8 @@ const ChartContainer: FC<{
     autotradeSettings?.exchange_id?.toLowerCase() === "binance"
       ? Exchange.BINANCE
       : Exchange.KUCOIN;
+
+  const { isHyperliquid, name: hyperliquidName } = useHyperliquidMarket(bot);
 
   const orderLinePrice =
     currentChartPrice ??
@@ -352,9 +360,9 @@ const ChartContainer: FC<{
             {dragError}
           </Text>
         )}
-        {bot?.pair && (
+        {bot?.pair && (!isHyperliquid || hyperliquidName) && (
           <TVChartContainer
-            symbol={exchangeSymbol}
+            symbol={isHyperliquid ? hyperliquidName : exchangeSymbol}
             interval={interval}
             timescaleMarks={timescaleMarks}
             timeMarker={expiryMarker}
@@ -364,9 +372,11 @@ const ChartContainer: FC<{
             orderLines={currentOrderLines}
             onTick={(tick) => updatedPrice(parseFloat(tick.close))}
             getLatestBar={(bar) => handleInitialPrice(parseFloat(bar[3]))}
-            exchange={exchangeState}
+            exchange={isHyperliquid ? ExchangeId.HYPERLIQUID : exchangeState}
             fetchFn={
-              exchangeState === Exchange.KUCOIN ? kucoinFetch : undefined
+              !isHyperliquid && exchangeState === Exchange.KUCOIN
+                ? kucoinFetch
+                : undefined
             }
             style={{ minHeight: "100%", height: "600px", width: "100%" }}
           />

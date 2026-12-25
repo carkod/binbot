@@ -5,6 +5,7 @@ import { useFuturesContractQuery } from "../../features/kucoinApiSlice";
 import { MarketType } from "../../utils/enums";
 import { isPositiveFinite } from "../../utils/math";
 import { useAppSelector, useSymbolData } from "../hooks";
+import { useHyperliquidMarket } from "../hooks/useHyperliquidMarket";
 
 export default function PnlAnalysis() {
   const { bot, previewStopLossSettings, previewTrailingSettings } =
@@ -14,18 +15,26 @@ export default function PnlAnalysis() {
 
   const isFutures = bot.market_type === MarketType.FUTURES;
 
+  const { isHyperliquid } = useHyperliquidMarket(bot);
+
   const { currentData: contract } = useFuturesContractQuery(bot.pair, {
-    skip: !isFutures || !bot.pair || !bot.deal?.base_order_size,
+    skip:
+      isHyperliquid || !isFutures || !bot.pair || !bot.deal?.base_order_size,
   });
 
   const estimates = estimateBotExitPnl(bot, {
-    contractMultiplier: contract?.multiplier,
+    // Hyperliquid sizes are in coins, not contracts.
+    contractMultiplier: isHyperliquid ? 1 : contract?.multiplier,
     futuresLeverage,
     previewStopLossSettings,
     previewTrailingSettings,
   });
 
-  const currency = isFutures ? "USDT" : bot.quote_asset;
+  const currency = !isFutures
+    ? bot.quote_asset
+    : isHyperliquid
+      ? "USDC"
+      : "USDT";
 
   return (
     <Card mb="md">

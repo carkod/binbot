@@ -32,6 +32,8 @@ def _make_controller(
     controller.session = session
     controller.exchange = exchange_id
     controller.autotrade_settings = AutotradeTable(fiat=fiat, exchange_id=exchange_id)
+    controller.autotrade_db = Mock()
+    controller.autotrade_db.get_settings.return_value = controller.autotrade_settings
     return controller
 
 

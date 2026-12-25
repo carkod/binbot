@@ -1,10 +1,8 @@
-import { summarizeRecentTrades, type KucoinMarketTrade } from "./kucoinTrades";
+import { summarizeRecentTrades, type MarketTrade } from "./trades";
 
 const NOW = 1_000_000;
 
-const trade = (
-  overrides: Partial<KucoinMarketTrade> = {},
-): KucoinMarketTrade => ({
+const trade = (overrides: Partial<MarketTrade> = {}): MarketTrade => ({
   tradeId: "1",
   side: "buy",
   price: 100,

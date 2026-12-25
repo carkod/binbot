@@ -9,6 +9,7 @@ from pybinbot import (
     BotModel,
     Candles,
     ContractSpec,
+    ExchangeId,
     FuturesExchange,
     Position,
     Status,
@@ -283,6 +284,10 @@ class EntryPricing:
         )
         return True
 
+    @property
+    def exchange_name(self) -> str:
+        return ExchangeId(self.active_bot.exchange_id).display_name
+
     def body_capped_entry_limit_price(self) -> float:
         interval = BinanceKlineIntervals(
             self.active_bot.candlestick_interval
@@ -358,7 +363,7 @@ class EntryPricing:
                 )
             except (TypeError, ValueError) as exc:
                 self.active_bot.add_log(
-                    f"Entry rejected: invalid KuCoin futures tick size ({exc})."
+                    f"Entry rejected: invalid {self.exchange_name} futures tick size ({exc})."
                 )
                 raise BinbotErrors(
                     "Reliable tick-size data is unavailable for futures entry."
@@ -443,7 +448,7 @@ class EntryPricing:
             except Exception as error:
                 if attempt + 1 == self.ENTRY_BOOK_MAX_ATTEMPTS:
                     self.reject_entry_for_liquidity(
-                        f"Entry rejected: unable to load a reliable KuCoin futures order book after {self.ENTRY_BOOK_MAX_ATTEMPTS} attempts ({error}).",
+                        f"Entry rejected: unable to load a reliable {self.exchange_name} futures order book after {self.ENTRY_BOOK_MAX_ATTEMPTS} attempts ({error}).",
                         cause=error,
                     )
                 self.active_bot.add_log(
@@ -603,7 +608,7 @@ class EntryPricing:
             candidate_limit_price, lower_reference_bound, upper_reference_bound
         ):
             self.reject_entry_for_displacement(
-                f"Entry rejected: KuCoin futures limit price {candidate_limit_price:.8g} is outside the candle-reference band {lower_reference_bound:.8g}-{upper_reference_bound:.8g}."
+                f"Entry rejected: {self.exchange_name} futures limit price {candidate_limit_price:.8g} is outside the candle-reference band {lower_reference_bound:.8g}-{upper_reference_bound:.8g}."
             )
         self.active_bot.add_log(
             f"Futures entry limit prepared at {candidate_limit_price:.8g}; best bid/ask={best_bid:.8g}/{best_ask:.8g}. Fill confirmation is deferred to lifecycle order updates."

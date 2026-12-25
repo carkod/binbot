@@ -1,8 +1,8 @@
-import { isPositiveFinite } from "../utils/math";
+import { isPositiveFinite } from "./math";
 
 export type LiquidityLabel = "High liquidity" | "Low liquidity";
 
-export interface KucoinMicrostructure {
+export interface Microstructure {
   liquidity: LiquidityLabel;
   obi: number | null;
   spreadRatio: number;
@@ -10,24 +10,24 @@ export interface KucoinMicrostructure {
   askDepth: number;
 }
 
-export interface ObiSnapshot extends KucoinMicrostructure {
+export interface ObiSnapshot extends Microstructure {
   timestamp: number;
   multiplier: number;
 }
 
-export interface KucoinOrderBook {
+export interface OrderBook {
   symbol: string;
   ts: number | string;
   bids: [number | string, number | string][];
   asks: [number | string, number | string][];
 }
 
-// Initial heuristic for linear USDT futures: a spread no wider than 0.1%,
+// Initial heuristic for linear USDT or USDC futures: a spread no wider than 0.1%,
 // with at least 10,000 USDT on EACH side within 0.5% of the midpoint.
 // Visible depth is a snapshot, not a prediction of direction or future fills.
 const MAX_SPREAD_RATIO = 0.001;
 
-const DEPTH_BAND_RATIO = 0.005;
+export const DEPTH_BAND_RATIO = 0.005;
 
 const MIN_SIDE_NOTIONAL_USDT = 10_000;
 
@@ -35,10 +35,20 @@ export const OBI_WINDOW_MS = 15 * 60 * 1000;
 
 export const OBI_POLL_INTERVAL_MS = 15_000;
 
-export const analyzeKucoinOrderBook = (
-  book: KucoinOrderBook,
+export const liquidityLabel = (
+  spreadRatio: number,
+  bidDepth: number,
+  askDepth: number,
+): LiquidityLabel =>
+  spreadRatio <= MAX_SPREAD_RATIO &&
+  Math.min(bidDepth, askDepth) >= MIN_SIDE_NOTIONAL_USDT
+    ? "High liquidity"
+    : "Low liquidity";
+
+export const analyzeOrderBook = (
+  book: OrderBook,
   multiplier: number,
-): KucoinMicrostructure => {
+): Microstructure => {
   if (
     !isPositiveFinite(multiplier) ||
     !Array.isArray(book?.bids) ||
@@ -46,13 +56,13 @@ export const analyzeKucoinOrderBook = (
     book.bids.length === 0 ||
     book.asks.length === 0
   ) {
-    throw new Error("Incomplete KuCoin liquidity data");
+    throw new Error("Incomplete liquidity data");
   }
 
   const [bids, asks] = [book.bids, book.asks].map((levels) =>
     levels.map((level) => {
       if (!Array.isArray(level) || level.length < 2) {
-        throw new Error("Invalid KuCoin order-book level");
+        throw new Error("Invalid order-book level");
       }
 
       const price = Number(level[0]);
@@ -60,7 +70,7 @@ export const analyzeKucoinOrderBook = (
       const contracts = Number(level[1]);
 
       if (![price, contracts].every(isPositiveFinite)) {
-        throw new Error("Invalid KuCoin order-book level");
+        throw new Error("Invalid order-book level");
       }
       return { price, notional: price * contracts * multiplier };
     }),
@@ -71,7 +81,7 @@ export const analyzeKucoinOrderBook = (
   const bestAsk = Math.min(...asks.map(({ price }) => price));
 
   if (bestAsk <= bestBid) {
-    throw new Error("Crossed KuCoin order book");
+    throw new Error("Crossed order book");
   }
 
   const midpoint = (bestBid + bestAsk) / 2;
@@ -89,11 +99,7 @@ export const analyzeKucoinOrderBook = (
   const totalDepth = bidDepth + askDepth;
 
   return {
-    liquidity:
-      spreadRatio <= MAX_SPREAD_RATIO &&
-      Math.min(bidDepth, askDepth) >= MIN_SIDE_NOTIONAL_USDT
-        ? "High liquidity"
-        : "Low liquidity",
+    liquidity: liquidityLabel(spreadRatio, bidDepth, askDepth),
     obi: totalDepth > 0 ? (bidDepth - askDepth) / totalDepth : null,
     spreadRatio,
     bidDepth,

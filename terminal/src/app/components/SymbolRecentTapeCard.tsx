@@ -3,16 +3,18 @@ import { useEffect, useMemo, useState } from "react";
 import {
   useFuturesContractQuery,
   useFuturesTradesQuery,
+  useHyperliquidTradesQuery,
 } from "../../features/kucoinApiSlice";
 import {
   summarizeRecentTrades,
   TRADES_POLL_INTERVAL_MS,
   TRADES_WINDOW_MS,
-} from "../../features/kucoinTrades";
+} from "../../utils/trades";
 import LivePlotlyChart from "./LivePlotlyChart";
 
 type SymbolRecentTapeCardProps = {
   symbol: string;
+  hyperliquidName?: string;
   enabled: boolean;
 };
 
@@ -22,32 +24,48 @@ const SELL_COLOR = "#dc3545";
 
 const CHART_HEIGHT = 300;
 
+/** Hyperliquid sizes are in coins, not contracts. */
+const HYPERLIQUID_CONTRACT = { multiplier: 1 };
+
 const formatUsdt = (value: number) =>
   value.toLocaleString(undefined, { maximumFractionDigits: 0 });
 
 const SymbolRecentTapeCard = ({
   symbol,
+  hyperliquidName = "",
   enabled,
 }: SymbolRecentTapeCardProps) => {
   const skip = !enabled || !symbol;
+
+  const currency = hyperliquidName ? "USDC" : "USDT";
+
+  const hyperliquidTrades = useHyperliquidTradesQuery(hyperliquidName, {
+    skip: skip || !hyperliquidName,
+  });
+
+  const kucoinTrades = useFuturesTradesQuery(symbol, {
+    skip: skip || Boolean(hyperliquidName),
+    pollingInterval: TRADES_POLL_INTERVAL_MS,
+    refetchOnMountOrArgChange: true,
+  });
 
   const {
     currentData: trades,
     isFetching: isFetchingTrades,
     isError: isTradesError,
     refetch: refetchTrades,
-  } = useFuturesTradesQuery(symbol, {
-    skip,
-    pollingInterval: TRADES_POLL_INTERVAL_MS,
-    refetchOnMountOrArgChange: true,
-  });
+  } = hyperliquidName ? hyperliquidTrades : kucoinTrades;
 
   const {
-    currentData: contract,
+    currentData: kucoinContract,
     isFetching: isFetchingContract,
     isError: isContractError,
     refetch: refetchContract,
-  } = useFuturesContractQuery(symbol, { skip });
+  } = useFuturesContractQuery(symbol, {
+    skip: skip || Boolean(hyperliquidName),
+  });
+
+  const contract = hyperliquidName ? HYPERLIQUID_CONTRACT : kucoinContract;
 
   const isFetching = isFetchingTrades || isFetchingContract;
 
@@ -97,10 +115,11 @@ const SymbolRecentTapeCard = ({
           ),
         },
         hovertemplate:
-          "%{x|%H:%M:%S}<br>Price: %{y}<br>Notional: %{customdata:,.0f} USDT<extra></extra>",
+          "%{x|%H:%M:%S}<br>Price: %{y}<br>Notional: %{customdata:,.0f} " +
+          `${currency}<extra></extra>`,
       };
     });
-  }, [summary]);
+  }, [summary, currency]);
 
   const layout = useMemo(
     () => ({
@@ -119,11 +138,11 @@ const SymbolRecentTapeCard = ({
       },
       yaxis: {
         autorange: true,
-        title: { text: "Price (USDT)", standoff: 16 },
+        title: { text: `Price (${currency})`, standoff: 16 },
         automargin: true,
       },
     }),
-    [now],
+    [now, currency],
   );
 
   if (skip) return <Text>Enter a symbol</Text>;
@@ -134,19 +153,19 @@ const SymbolRecentTapeCard = ({
         <Title order={5}>Recent tape</Title>
         <Text c="dimmed" mb={0}>
           Executed taker trades on the contract in the last 5 minutes. Marker
-          size is USDT notional.
+          size is {currency} notional.
         </Text>
       </Box>
       {summary && (
         <Group mb="sm" gap="lg">
           <Text mb={0}>
-            Buy: <strong>{formatUsdt(summary.buy)}</strong> USDT
+            Buy: <strong>{formatUsdt(summary.buy)}</strong> {currency}
           </Text>
           <Text mb={0}>
-            Sell: <strong>{formatUsdt(summary.sell)}</strong> USDT
+            Sell: <strong>{formatUsdt(summary.sell)}</strong> {currency}
           </Text>
           <Text mb={0}>
-            Delta: <strong>{formatUsdt(summary.delta)}</strong> USDT
+            Delta: <strong>{formatUsdt(summary.delta)}</strong> {currency}
           </Text>
           <Text mb={0} c="dimmed">
             {summary.trades.length} trades
@@ -196,7 +215,7 @@ const SymbolRecentTapeCard = ({
         y-axis to judge their size.
         <br />
         Positive delta: buyers eating sellers&apos; offers (buy pressure), with
-        more USDT traded by buyers taking offers than sellers taking bids.
+        more {currency} traded by buyers taking offers than sellers taking bids.
       </Text>
     </Box>
   );

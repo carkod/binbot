@@ -4,11 +4,17 @@ import { kucoinFetch, kucoinPath } from "../utils/kucoinTransport";
 import { BinanceKlineIntervals, KucoinKlineIntervals } from "../utils/enums";
 import { floatSafe } from "../utils/math";
 import {
-  analyzeKucoinOrderBook,
-  type KucoinOrderBook,
+  analyzeOrderBook,
+  type OrderBook,
   type ObiSnapshot,
-} from "./kucoinLiquidity";
-import type { KucoinMarketTrade } from "./kucoinTrades";
+} from "../utils/liquidity";
+import {
+  hyperliquidLiquidity,
+  hyperliquidRankings,
+  mergeHyperliquidTrades,
+  streamHyperliquidTrades,
+} from "./hyperliquidMarket";
+import type { MarketTrade } from "../utils/trades";
 
 export interface KucoinFuturesTicker24 {
   sequence: number;
@@ -121,6 +127,19 @@ export const transformBtcSpotWeek = (
   };
 };
 
+async function queryHyperliquid<T>(read: () => Promise<T>) {
+  try {
+    return { data: await read() };
+  } catch (error) {
+    return {
+      error: {
+        status: "CUSTOM_ERROR" as const,
+        error: getApiErrorMessage(error, "Invalid Hyperliquid market data"),
+      },
+    };
+  }
+}
+
 /** KuCoin spot API, which returns up to 1,500 candles a request. */
 const kucoinSpotBaseQuery = fetchBaseQuery({
   baseUrl: kucoinPath("spot", "/api/v1"),
@@ -152,7 +171,7 @@ export const kucoinApiSlice = createApi({
 
         const book = bookResult.data as {
           code: string;
-          data?: KucoinOrderBook;
+          data?: OrderBook;
         };
 
         const contract = contractResult.data as {
@@ -199,10 +218,7 @@ export const kucoinApiSlice = createApi({
           }
           return {
             data: {
-              ...analyzeKucoinOrderBook(
-                book.data,
-                Number(contract.data.multiplier),
-              ),
+              ...analyzeOrderBook(book.data, Number(contract.data.multiplier)),
               timestamp,
               multiplier: Number(contract.data.multiplier),
             },
@@ -294,7 +310,7 @@ export const kucoinApiSlice = createApi({
         return allPercentageChanges;
       },
     }),
-    futuresTrades: build.query<KucoinMarketTrade[], string>({
+    futuresTrades: build.query<MarketTrade[], string>({
       // KuCoin returns only the latest ~100 public trades, newest data first.
       query: (symbol) => ({ url: "/trade/history", params: { symbol } }),
       transformResponse: (response: {
@@ -321,6 +337,35 @@ export const kucoinApiSlice = createApi({
         }));
       },
     }),
+    hyperliquidLiquidity: build.query<ObiSnapshot, string>({
+      queryFn: (name) => queryHyperliquid(() => hyperliquidLiquidity(name)),
+    }),
+    hyperliquidRankings: build.query<
+      { symbol: string; priceChangePercent: string }[],
+      void
+    >({
+      queryFn: () => queryHyperliquid(hyperliquidRankings),
+    }),
+    hyperliquidTrades: build.query<MarketTrade[], string>({
+      // The stream fills this list; its first message has the latest trades.
+      queryFn: () => ({ data: [] }),
+      keepUnusedDataFor: 0,
+      async onCacheEntryAdded(
+        name,
+        { updateCachedData, cacheDataLoaded, cacheEntryRemoved },
+      ) {
+        await cacheDataLoaded;
+
+        const stop = streamHyperliquidTrades(name, (trades) =>
+          updateCachedData((current) =>
+            mergeHyperliquidTrades(current, trades, Date.now()),
+          ),
+        );
+
+        await cacheEntryRemoved;
+        stop();
+      },
+    }),
     futuresContract: build.query<KucoinFuturesContract, string>({
       query: (symbol) => ({
         url: `/contracts/${symbol}`,
@@ -340,4 +385,7 @@ export const {
   useFuturesRankingsQuery,
   useFuturesContractQuery,
   useFuturesTradesQuery,
+  useHyperliquidLiquidityQuery,
+  useHyperliquidRankingsQuery,
+  useHyperliquidTradesQuery,
 } = kucoinApiSlice;

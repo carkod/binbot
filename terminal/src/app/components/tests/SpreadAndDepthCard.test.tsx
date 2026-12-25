@@ -1,10 +1,7 @@
 import "@testing-library/jest-dom";
 import type { ComponentProps } from "react";
 import { vi } from "vitest";
-import {
-  OBI_WINDOW_MS,
-  type ObiSnapshot,
-} from "../../../features/kucoinLiquidity";
+import { OBI_WINDOW_MS, type ObiSnapshot } from "../../../utils/liquidity";
 import {
   act,
   fireEvent,

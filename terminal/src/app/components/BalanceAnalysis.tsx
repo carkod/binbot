@@ -4,6 +4,7 @@ import { selectBot } from "../../features/bots/botSlice";
 import { type BalanceData } from "../../features/features.types";
 import { roundDecimals } from "../../utils/math";
 import { useAppSelector } from "../hooks";
+import { useHyperliquidMarket } from "../hooks/useHyperliquidMarket";
 import { useRiskBeta } from "../hooks/useRiskBeta";
 
 const BalanceAnalysis: FC<{
@@ -11,9 +12,13 @@ const BalanceAnalysis: FC<{
 }> = ({ accountData }) => {
   const { bot } = useAppSelector(selectBot);
 
+  const { exchange, isHyperliquid, name } = useHyperliquidMarket(bot);
+
   const { beta, isLoading: loadingBeta } = useRiskBeta(
     bot.pair,
     bot.market_type,
+    isHyperliquid ? (name ?? "") : undefined,
+    exchange,
   );
 
   return (

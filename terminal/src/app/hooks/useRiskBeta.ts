@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { useGetSettingsQuery } from "../../features/autotradeApiSlice";
+import { hyperliquidCandles } from "../../features/hyperliquidMarket";
 import {
   BinanceKlineIntervals,
   ExchangeId,
   KucoinKlineIntervals,
   MarketType,
 } from "../../utils/enums";
+import { fetchJson } from "../../utils/api";
 import { kucoinFetch, kucoinPath } from "../../utils/kucoinTransport";
 import { floorToMultiple } from "../../utils/math";
 import {
@@ -58,12 +60,8 @@ export async function loadCandles(
   // Binance is not behind the KuCoin transport.
   const send = futures || exchange === ExchangeId.KUCOIN ? kucoinFetch : fetch;
 
-  const response = await send(url, { signal });
-
-  if (!response.ok)
-    throw new Error(`Risk beta data request failed: ${response.status}`);
-
-  const payload = await response.json();
+  // Binance answers with the rows; KuCoin wraps them in `data`.
+  const payload = await fetchJson<any>(url, { signal }, send);
 
   const rows =
     exchange === ExchangeId.BINANCE && !futures ? payload : payload.data;
@@ -80,10 +78,20 @@ export async function loadCandles(
   });
 }
 
-export function useRiskBeta(symbol: string, marketType: MarketType) {
+/**
+ * `hyperliquidName` is Hyperliquid's name for a pair that trades there, empty
+ * while it loads, and undefined for a pair on another exchange. `botExchange`
+ * is where a saved bot traded; the autotrade exchange stands in without one.
+ */
+export function useRiskBeta(
+  symbol: string,
+  marketType: MarketType,
+  hyperliquidName?: string,
+  botExchange?: ExchangeId,
+) {
   const { data: settings, isLoading: loadingSettings } = useGetSettingsQuery();
 
-  const exchange = settings?.exchange_id;
+  const exchange = botExchange ?? settings?.exchange_id;
 
   const fiat = settings?.fiat;
 
@@ -93,15 +101,19 @@ export function useRiskBeta(symbol: string, marketType: MarketType) {
 
   useEffect(() => {
     setBeta(null);
-    if (loadingSettings) {
+    if (loadingSettings || hyperliquidName === "") {
       setIsLoading(true);
       return;
     }
+
+    const onHyperliquid = hyperliquidName !== undefined;
+
     if (
       !symbol ||
       !exchange ||
       !fiat ||
       (marketType === MarketType.FUTURES &&
+        !onHyperliquid &&
         (exchange !== ExchangeId.KUCOIN || !symbol.endsWith("USDTM")))
     ) {
       setIsLoading(false);
@@ -122,25 +134,31 @@ export function useRiskBeta(symbol: string, marketType: MarketType) {
 
     setIsLoading(true);
 
-    const benchmarkRequest = loadCandles(
-      benchmarkSymbol,
-      exchange,
-      completedBefore,
-      controller.signal,
-      futures,
-    );
-
-    Promise.all([
-      benchmarkRequest,
-      symbol === benchmarkSymbol
-        ? benchmarkRequest
+    const load = (market: string) =>
+      onHyperliquid
+        ? hyperliquidCandles(
+            market,
+            completedBefore - (RISK_BETA_CANDLE_COUNT + 2) * FIFTEEN_MINUTES_MS,
+            completedBefore - 1,
+            controller.signal,
+          )
         : loadCandles(
-            symbol,
+            market,
             exchange,
             completedBefore,
             controller.signal,
             futures,
-          ),
+          );
+
+    const benchmark = onHyperliquid ? "BTC" : benchmarkSymbol;
+
+    const asset = onHyperliquid ? hyperliquidName : symbol;
+
+    const benchmarkRequest = load(benchmark);
+
+    Promise.all([
+      benchmarkRequest,
+      asset === benchmark ? benchmarkRequest : load(asset),
     ])
       .then(([benchmark, asset]) => {
         if (!controller.signal.aborted)
@@ -154,7 +172,7 @@ export function useRiskBeta(symbol: string, marketType: MarketType) {
       });
 
     return () => controller.abort();
-  }, [symbol, marketType, exchange, fiat, loadingSettings]);
+  }, [symbol, marketType, exchange, fiat, loadingSettings, hyperliquidName]);
 
   return { beta, isLoading };
 }

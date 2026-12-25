@@ -101,14 +101,8 @@ def settings_session() -> MagicMock:
 
 
 def test_switching_to_hyperliquid_with_bad_credentials_is_refused() -> None:
-    """Hyperliquid is not an autotrade exchange yet; when it is, a switch
-    with an unapproved API wallet must not be saved."""
     session = settings_session()
     with (
-        patch(
-            "api.databases.crud.autotrade_crud.AUTOTRADE_EXCHANGES",
-            (ExchangeId.KUCOIN, ExchangeId.HYPERLIQUID),
-        ),
         patch(
             "api.databases.crud.autotrade_crud.check_exchange_credentials",
             side_effect=HyperliquidAccountErrors("not approved"),

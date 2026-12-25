@@ -163,6 +163,18 @@ export const notifification = (type: NotificationType, message: string) => {
   });
 };
 
+/** The JSON body of a request to another service, with no binbot credentials. */
+export async function fetchJson<T>(
+  url: string,
+  init: RequestInit,
+  send: typeof fetch = fetch,
+): Promise<T> {
+  const response = await send(url, init);
+
+  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+  return response.json() as Promise<T>;
+}
+
 export function readApiResponse<T>(
   { data, message, error }: StandardResponse<T>,
   notifySuccess = false,

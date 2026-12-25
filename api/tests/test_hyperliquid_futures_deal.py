@@ -15,12 +15,19 @@ from pybinbot import (
     BotModel,
     ContractSpec,
     DealModel,
+    DealType,
     ExchangeId,
+    ExchangeOrder,
+    Fill,
+    FuturesBalance,
     FuturesPosition,
     MarketType,
+    OrderModel,
     OrderSide,
+    OrderStatus,
     Position,
     ProtectiveOrder,
+    Status,
     StopDirection,
 )
 
@@ -139,3 +146,72 @@ def test_a_stop_rounded_by_hyperliquid_is_adopted_not_placed_again(deal: Any) ->
 
     api.place_futures_stop_limit_order.assert_not_called()
     assert [order.order_id for order in deal.active_bot.orders] == ["hl-1"]
+
+
+def test_a_position_that_hyperliquid_settles_completes_the_bot(deal: Any) -> None:
+    """A halted xyz market, a delisting or a liquidation closes the position
+    with an order that binbot did not place, and cancels its triggers."""
+    api = deal.futures_api
+    bot = deal.active_bot
+    bot.status = Status.active
+    bot.deal.current_position_qty = 0.00101
+    bot.orders.append(
+        OrderModel(
+            order_id="11",
+            order_type="limit",
+            time_in_force="GTC",
+            pair="BTC",
+            timestamp=1,
+            order_side="sell",
+            qty=0,
+            price=98123,
+            requested_qty=0.00101,
+            status=OrderStatus.NEW,
+            deal_type=DealType.stop_loss,
+        )
+    )
+    api.list_fills = Mock(
+        return_value=[
+            Fill(
+                order_id="99",
+                trade_id="1",
+                symbol="BTC",
+                side=OrderSide.sell,
+                size=0.00101,
+                price=97000,
+                time=2,
+            )
+        ]
+    )
+    api.get_order = Mock(
+        return_value=ExchangeOrder(
+            order_id="11",
+            symbol="BTC",
+            side=OrderSide.sell,
+            order_type="limit",
+            status=OrderStatus.CANCELED,
+            size=0.00101,
+            is_active=False,
+        )
+    )
+
+    bot.exchange_id = ExchangeId.HYPERLIQUID
+    api.get_balance = Mock(
+        return_value=FuturesBalance(currency="USDC", available=13.5, equity=13.5)
+    )
+
+    result = deal.backfill_position_from_fills()
+
+    logs = " ".join(result.logs)
+    assert "Closing fill under order 99 (no order of this bot)" in logs
+    assert "stop_loss=11" in logs
+    assert "Balance after the close: available=13.5" in logs
+    assert result.status == Status.completed
+    assert result.deal.closing_price == 97000
+    assert result.deal.closing_qty == pytest.approx(0.00101)
+    # An exchange close must never open the opposite trade.
+    assert result.deal.recovery_cancelled
+    assert [(order.deal_type, order.status) for order in result.orders] == [
+        (DealType.stop_loss, OrderStatus.CANCELED),
+        (DealType.panic_close, OrderStatus.FILLED),
+    ]

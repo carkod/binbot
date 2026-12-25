@@ -1,10 +1,10 @@
 import { Badge, Box, Card, Tabs, Text, Title } from "@mantine/core";
 import { useUncontrolled } from "@mantine/hooks";
 import { useEffect, useId, type ComponentProps } from "react";
-import { useGetSettingsQuery } from "../../features/autotradeApiSlice";
 import { computeSingleBotProfit } from "../../features/bots/profits";
 import { BotPosition, BotStatus, MarketType } from "../../utils/enums";
 import { capitalizeFirst } from "../../utils/strings";
+import { useHyperliquidMarket } from "../hooks/useHyperliquidMarket";
 import { useMicrostructureData } from "../hooks/useMicrostructureData";
 import ChartContainer from "./ChartContainer";
 import OrderBookAnalysis from "./OrderBookAnalysis";
@@ -37,21 +37,19 @@ const BotChartTabs = ({
     return () => cancelAnimationFrame(frame);
   }, [activeTab]);
 
-  const { data: settings } = useGetSettingsQuery();
+  const { name, isReady } = useHyperliquidMarket(bot);
 
   const { symbol, selectSymbol } = useMicrostructureData();
 
-  const supportsAnalysis =
-    marketType === MarketType.FUTURES &&
-    settings?.exchange_id?.toLowerCase() === "kucoin";
+  const supportsAnalysis = marketType === MarketType.FUTURES;
 
   const pair = bot.pair.trim().toUpperCase();
 
   const profit = computeSingleBotProfit(bot);
 
   useEffect(() => {
-    if (supportsAnalysis && pair) selectSymbol(pair);
-  }, [supportsAnalysis, pair, selectSymbol]);
+    if (supportsAnalysis && isReady && pair) selectSymbol(pair, name);
+  }, [supportsAnalysis, isReady, pair, name, selectSymbol]);
   return (
     <>
       <Title order={2} size="h4" mt={0} mb={24} c="dimmed">
@@ -129,13 +127,13 @@ const BotChartTabs = ({
               <>
                 {!supportsAnalysis ? (
                   <Text c="dimmed">
-                    Order book analysis is available for KuCoin futures bots.
+                    Order book analysis is available for futures bots.
                   </Text>
                 ) : !pair ? (
                   <Text c="dimmed">
                     Select a bot symbol to view order book analysis.
                   </Text>
-                ) : symbol !== pair ? (
+                ) : symbol !== pair || !isReady ? (
                   <Text role="status">Starting order book analysis…</Text>
                 ) : (
                   <OrderBookAnalysis

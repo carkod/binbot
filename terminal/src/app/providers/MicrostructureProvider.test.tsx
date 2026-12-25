@@ -20,6 +20,7 @@ import { MicrostructureProvider } from "./MicrostructureProvider";
 
 vi.mock("../../features/kucoinApiSlice", () => ({
   useFuturesLiquidityQuery: vi.fn(),
+  useHyperliquidLiquidityQuery: vi.fn(() => ({})),
 }));
 
 const now = 1_790_000_040_000;

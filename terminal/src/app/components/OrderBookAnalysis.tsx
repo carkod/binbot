@@ -14,7 +14,8 @@ const OrderBookAnalysis = ({
   showError?: boolean;
   depthWindowMinutes?: number;
 }) => {
-  const { symbol, liquidity, orderBookHistory } = useMicrostructureData();
+  const { symbol, hyperliquidName, liquidity, orderBookHistory } =
+    useMicrostructureData();
 
   const { isFetching, isError, error, refetch } = liquidity;
 
@@ -22,7 +23,7 @@ const OrderBookAnalysis = ({
     <>
       {enabled && showError && isError && (
         <Alert color="danger">
-          {getApiErrorMessage(error, "KuCoin symbol request failed")}
+          {getApiErrorMessage(error, "Order book request failed")}
         </Alert>
       )}
       <SimpleGrid cols={{ base: 1, md: 2 }}>
@@ -38,7 +39,11 @@ const OrderBookAnalysis = ({
       </SimpleGrid>
       <Grid mt="md">
         <Grid.Col span={{ base: 12, md: 6 }}>
-          <SymbolRecentTapeCard symbol={symbol} enabled={enabled} />
+          <SymbolRecentTapeCard
+            symbol={symbol}
+            hyperliquidName={hyperliquidName}
+            enabled={enabled}
+          />
         </Grid.Col>
       </Grid>
     </>

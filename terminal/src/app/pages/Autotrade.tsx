@@ -15,6 +15,7 @@ import {
 import { useEffect, type FC } from "react";
 import { useForm, type FieldValues } from "react-hook-form";
 import {
+  AUTOTRADE_FIATS,
   useEditSettingsMutation,
   useGetSettingsQuery,
 } from "../../features/autotradeApiSlice";
@@ -24,7 +25,6 @@ import {
   setSettingsField,
   setSettingsToggle,
 } from "../../features/autotradeSlice";
-import { ExchangeId } from "../../utils/enums";
 import LightSwitch from "../components/LightSwitch";
 import SettingsInput from "../components/SettingsInput";
 import { useAppDispatch, useAppSelector } from "../hooks";
@@ -179,24 +179,21 @@ export const AutotradePage: FC<{}> = () => {
                     <NativeSelect
                       id="exchange_id"
                       name="exchange_id"
-                      onChange={(e) => {
-                        const { value } = e.target;
-
-                        dispatch(
-                          setSettingsField({
-                            name: "exchange_id",
-                            value,
-                          }),
-                        );
-                      }}
-                      onBlur={handleBlur}
                       {...register("exchange_id", {
                         required: true,
+                        onBlur: handleBlur,
+                        onChange: (e) => {
+                          const fiats = AUTOTRADE_FIATS[e.target.value];
+
+                          if (!fiats.includes(settings.fiat)) {
+                            setValue("fiat", fiats[0]);
+                          }
+                        },
                       })}
                     >
-                      {Object.values(ExchangeId).map((exchange, i) => (
-                        <option key={i} value={exchange.toString()}>
-                          {exchange.toString()}
+                      {Object.keys(AUTOTRADE_FIATS).map((exchange) => (
+                        <option key={exchange} value={exchange}>
+                          {exchange}
                         </option>
                       ))}
                     </NativeSelect>
@@ -272,14 +269,31 @@ export const AutotradePage: FC<{}> = () => {
                     type="text"
                     register={register}
                   />
-                  <SettingsInput
-                    value={settings.fiat}
-                    name={"fiat"}
-                    label={"Fiat currency to use for trading"}
-                    type="text"
-                    register={register}
-                    infoText="Careful! This is a global change of everything, from candlesticks to charts and bots as well as Binquant analytics"
-                  />
+                  <Stack gap={4} mb="sm">
+                    <Input.Label htmlFor="fiat">
+                      Fiat currency to use for trading
+                    </Input.Label>
+                    <NativeSelect
+                      id="fiat"
+                      {...register("fiat", {
+                        required: true,
+                        onBlur: handleBlur,
+                      })}
+                    >
+                      {(AUTOTRADE_FIATS[settings.exchange_id] ?? []).map(
+                        (fiat) => (
+                          <option key={fiat} value={fiat}>
+                            {fiat}
+                          </option>
+                        ),
+                      )}
+                    </NativeSelect>
+                    <Input.Description>
+                      Careful! This is a global change of everything, from
+                      candlesticks to charts and bots as well as Binquant
+                      analytics
+                    </Input.Description>
+                  </Stack>
                 </SimpleGrid>
                 <Divider my="sm" />
                 <SimpleGrid cols={{ base: 1, md: 4 }}>

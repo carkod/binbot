@@ -1,3 +1,5 @@
+from pybinbot import ExchangeId
+from api.databases.crud.autotrade_crud import AutotradeCrud
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -12,7 +14,18 @@ from api.databases.tables.account_balances import ConsolidatedBalancesTable
 from api.portfolio.controller import PortfolioController
 
 
-def test_get_benchmark_series(client: TestClient, create_test_tables) -> None:
+def test_get_benchmark_series(
+    client: TestClient, create_test_tables, monkeypatch
+) -> None:
+    # The benchmark prices here are Binance's.
+    get_settings = AutotradeCrud.get_settings
+
+    def binance_settings(self):
+        settings = get_settings(self)
+        settings.exchange_id = ExchangeId.BINANCE
+        return settings
+
+    monkeypatch.setattr(AutotradeCrud, "get_settings", binance_settings)
     now = datetime.now().replace(second=0, microsecond=0) - timedelta(hours=1)
     balance_points = [
         (int((now - timedelta(days=2)).timestamp() * 1000), 100.0),

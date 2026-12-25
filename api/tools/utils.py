@@ -47,15 +47,25 @@ JsonVariant = JSON().with_variant(JSONB(), "postgresql")
 
 
 @contextmanager
+def submission_lock(session: Session) -> Generator[None]:
+    """Serialize order submission with each other and with an exchange change.
+
+    One exchange account is configured for this installation. The local lock
+    also serializes SQLite tests; PostgreSQL coordinates separate processes
+    until the session commits or rolls back.
+    """
+    with _entry_lock:
+        if session.get_bind().dialect.name == "postgresql":
+            session.execute(text("SELECT pg_advisory_xact_lock(738124901)"))
+        yield
+
+
+@contextmanager
 def submission_guard(bot_id: UUID) -> Generator[tuple[BotModel, Session]]:
     # This module is also imported by table definitions, so defer CRUD imports.
     from api.databases.crud.bot_crud import BotTableCrud
 
-    # One exchange account is configured for this installation. The local lock
-    # also serializes SQLite tests; PostgreSQL coordinates separate processes.
-    with _entry_lock, get_db_session() as session:
-        if session.get_bind().dialect.name == "postgresql":
-            session.execute(text("SELECT pg_advisory_xact_lock(738124901)"))
+    with get_db_session() as session, submission_lock(session):
         bot = BotModel.dump_from_table(
             BotTableCrud(session).get_one(bot_id=str(bot_id))
         )

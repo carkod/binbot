@@ -21,7 +21,7 @@ from pybinbot import (
     timestamp,
 )
 from sqlalchemy import or_
-from sqlmodel import col, func, select
+from sqlmodel import Session, col, func, select
 
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.bot_table import BotTable
@@ -70,7 +70,9 @@ class ConditionalEntry:
         raise ConditionalEntryExpired(message)
 
     @contextmanager
-    def entry_submission(self, *, check_capacity: bool = True) -> Generator[BotModel]:
+    def entry_submission(
+        self, *, check_capacity: bool = True
+    ) -> Generator[tuple[BotModel, Session]]:
         with submission_guard(self.execution.active_bot.id) as (bot, session):
             self.execution.active_bot = bot
             try:
@@ -102,7 +104,7 @@ class ConditionalEntry:
                     ).one()
                     if occupied >= settings.max_active_autotrade_bots:
                         raise EntryCapacityError("Waiting for an available bot slot")
-                yield bot
+                yield bot, session
             except ConditionalEntryStopped:
                 # The status and reason are already saved.
                 raise
@@ -140,7 +142,7 @@ class ConditionalEntry:
         execution slot is free yet. Streaming itself never calls this: a stale
         worker must not revive a candidate that was deactivated meanwhile.
         """
-        with self.entry_submission(check_capacity=False) as bot:
+        with self.entry_submission(check_capacity=False) as (bot, session):
             self.execution.active_bot = bot
             if (
                 bot.entry_mode != EntryMode.conditional_limit
@@ -148,6 +150,11 @@ class ConditionalEntry:
             ):
                 return bot
             if bot.deal.entry_client_oid is None and not bot.orders:
+                # A pending bot blocks an exchange change and cannot be
+                # deactivated on another exchange, so check before arming.
+                mismatch = AutotradeCrud(session).venue_mismatch(bot.exchange_id)
+                if mismatch:
+                    raise BinbotErrors(mismatch)
                 if timestamp() >= bot.entry_expires_at:
                     self.expire(bot, "expired before activation")
                 bot.status = Status.pending
@@ -164,7 +171,7 @@ class ConditionalEntry:
         and expiry instead of sending a second order.
         """
         execution = self.execution
-        with self.entry_submission() as bot:
+        with self.entry_submission() as (bot, session):
             execution.active_bot = bot
             if (
                 bot.entry_mode != EntryMode.conditional_limit
@@ -174,6 +181,11 @@ class ConditionalEntry:
                 return bot
 
             client_oid = bot.deal.entry_client_oid
+            if client_oid is None:
+                # Read under the submission lock, so it cannot change now.
+                mismatch = AutotradeCrud(session).venue_mismatch(bot.exchange_id)
+                if mismatch:
+                    raise BinbotErrors(mismatch)
             if client_oid is not None:
                 restored = execution.restore_entry_order(client_oid)
                 if restored is None:

@@ -294,7 +294,6 @@ def activate_bot(
     crud = BotTableCrud(session)
     bot_row = crud.get_one(bot_id=bot_id)
     bot_model = BotModel.dump_from_table(bot_row)
-    deal_gateway = DealGateway(bot_model, db_table=BotTable)
     # Bots are ephemeral: a completed trade is never reopened.
     if bot_row.status == Status.completed:
         return BotResponse(
@@ -302,6 +301,12 @@ def activate_bot(
             data=bot_model,
             error=1,
         )
+    # Before the deal is built: it looks the pair up on the configured exchange.
+    mismatch = AutotradeCrud(session).venue_mismatch(bot_row.exchange_id)
+    if mismatch:
+        crud.update_logs(log_message=mismatch, bot=bot_model)
+        return BotResponse(message=mismatch, data=bot_model, error=1)
+    deal_gateway = DealGateway(bot_model, db_table=BotTable)
     # Activating an active or pending bot updates the trade it already has;
     # any other status opens a new one, which an inactive symbol refuses.
     if bot_row.status not in (Status.active, Status.pending):
@@ -372,6 +377,9 @@ def deactivate_bot(
         return BotResponse(message="Invalid bot data.", error=1)
 
     bot_model = BotModel.dump_from_table(bot_row)
+    mismatch = AutotradeCrud(session).venue_mismatch(bot_row.exchange_id)
+    if mismatch:
+        return BotResponse(message=mismatch, data=bot_model, error=1)
     deal_gateway = DealGateway(bot_model, db_table=BotTable)
     try:
         deactivated_bot = deal_gateway.deactivation(algorithmic_close=algorithmic_close)

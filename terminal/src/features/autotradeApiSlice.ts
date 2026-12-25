@@ -1,7 +1,13 @@
 import type { StandardResponse } from "../utils/api.types";
 import { readApiResponse } from "../utils/api";
-import { type CloseConditions, type ExchangeId } from "../utils/enums";
+import { type CloseConditions, ExchangeId, QuoteAsset } from "../utils/enums";
 import { userApiSlice } from "./userApiSlice";
+
+/** Exchanges that binbot can trade on, with the fiats each one settles in. */
+export const AUTOTRADE_FIATS: Partial<Record<ExchangeId, QuoteAsset[]>> = {
+  [ExchangeId.KUCOIN]: [QuoteAsset.USDT, QuoteAsset.USDC],
+  [ExchangeId.HYPERLIQUID]: [QuoteAsset.USDC],
+};
 
 export interface AutotradeSettings {
   id: "autotrade_settings";

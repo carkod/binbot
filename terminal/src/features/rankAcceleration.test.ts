@@ -68,6 +68,14 @@ describe("hourly mover rank continuity", () => {
     expect(observeRanks(history, first, NOW)).toBe(history);
   });
 
+  it("does not compare ranks across exchanges", () => {
+    const kucoin = moversSnapshot(NOW - 300_000);
+
+    const hyperliquid = { ...moversSnapshot(), source: "hyperliquid_futures" };
+
+    expect(observeRanks([kucoin], hyperliquid, NOW)).toEqual([hyperliquid]);
+  });
+
   it("warms up again after a gap and rejects future, stale or invalid source snapshots", () => {
     const current = moversSnapshot();
 

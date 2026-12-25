@@ -1,20 +1,20 @@
 import "@testing-library/jest-dom";
 import { vi } from "vitest";
-import { useGetSettingsQuery } from "../../../features/autotradeApiSlice";
 import { singleBot } from "../../../features/bots/botInitialState";
 import { setCurrentPrice } from "../../../features/bots/botSlice";
 import { useCvdSymbolQuery } from "../../../features/marketApiSlice";
-import { BotStatus, MarketType } from "../../../utils/enums";
+import { BotStatus, ExchangeId, MarketType } from "../../../utils/enums";
 import {
   fireEvent,
   render,
   screen as testingScreen,
 } from "../../../utils/render";
+import { useHyperliquidMarket } from "../../hooks/useHyperliquidMarket";
 import { useMicrostructureData } from "../../hooks/useMicrostructureData";
 import BotChartTabs from "../BotChartTabs";
 
-vi.mock("../../../features/autotradeApiSlice", () => ({
-  useGetSettingsQuery: vi.fn(),
+vi.mock("../../hooks/useHyperliquidMarket", () => ({
+  useHyperliquidMarket: vi.fn(),
 }));
 vi.mock("../../hooks/useMicrostructureData", () => ({
   useMicrostructureData: vi.fn(),
@@ -51,12 +51,16 @@ const props = { bot, setCurrentPrice, marketType: MarketType.FUTURES };
 
 describe("bot chart tabs", () => {
   beforeEach(() => {
-    vi.mocked(useGetSettingsQuery).mockReturnValue({
-      data: { exchange_id: "kucoin" },
-      refetch: vi.fn(),
-    } as ReturnType<typeof useGetSettingsQuery>);
+    selectSymbol.mockClear();
+    vi.mocked(useHyperliquidMarket).mockReturnValue({
+      exchange: ExchangeId.KUCOIN,
+      isHyperliquid: false,
+      name: undefined,
+      isReady: true,
+    });
     vi.mocked(useMicrostructureData).mockReturnValue({
       symbol: bot.pair,
+      hyperliquidName: "",
       selectSymbol,
       orderBookHistory: { history: [], chartPoints: [], now: Date.now() },
       liquidity: {
@@ -91,7 +95,7 @@ describe("bot chart tabs", () => {
 
   it("loads analysis before the tab opens and preserves charts across tab changes", () => {
     render(<BotChartTabs {...props} />);
-    expect(selectSymbol).toHaveBeenCalledWith("PROMUSDTM");
+    expect(selectSymbol).toHaveBeenCalledWith("PROMUSDTM", undefined);
     expect(useCvdSymbolQuery).toHaveBeenCalledWith(
       "PROMUSDTM",
       expect.objectContaining({ skip: false, pollingInterval: 5_000 }),
@@ -173,13 +177,38 @@ describe("bot chart tabs", () => {
     const { rerender } = render(<BotChartTabs {...props} />);
 
     rerender(<BotChartTabs {...props} bot={{ ...bot, pair: "XBTUSDTM" }} />);
-    expect(selectSymbol).toHaveBeenLastCalledWith("XBTUSDTM");
+    expect(selectSymbol).toHaveBeenLastCalledWith("XBTUSDTM", undefined);
     fireEvent.click(
       testingScreen.getByRole("tab", { name: "Order book analysis" }),
     );
     expect(testingScreen.getByRole("status")).toHaveTextContent(
       "Starting order book analysis",
     );
+  });
+
+  it("waits for Hyperliquid's own name before it collects a Hyperliquid pair", () => {
+    const market = {
+      exchange: ExchangeId.HYPERLIQUID,
+      isHyperliquid: true,
+      name: undefined,
+      isReady: false,
+    };
+
+    vi.mocked(useHyperliquidMarket).mockReturnValue(market);
+
+    const pepe = { ...bot, pair: "1000PEPEUSDCM" };
+
+    const { rerender } = render(<BotChartTabs {...props} bot={pepe} />);
+
+    expect(selectSymbol).not.toHaveBeenCalled();
+
+    vi.mocked(useHyperliquidMarket).mockReturnValue({
+      ...market,
+      name: "kPEPE",
+      isReady: true,
+    });
+    rerender(<BotChartTabs {...props} bot={{ ...pepe }} />);
+    expect(selectSymbol).toHaveBeenLastCalledWith("1000PEPEUSDCM", "kPEPE");
   });
 
   it("explains supported markets for spot bots without selecting a futures collector", () => {
@@ -189,7 +218,7 @@ describe("bot chart tabs", () => {
       testingScreen.getByRole("tab", { name: "Order book analysis" }),
     );
     expect(
-      testingScreen.getByText(/available for KuCoin futures bots/),
+      testingScreen.getByText(/available for futures bots/),
     ).toBeInTheDocument();
   });
 });

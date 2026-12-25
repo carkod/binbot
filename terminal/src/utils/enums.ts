@@ -58,6 +58,7 @@ export enum QuoteAsset {
 export enum ExchangeId {
   KUCOIN = "kucoin",
   BINANCE = "binance",
+  HYPERLIQUID = "hyperliquid",
 }
 
 /**

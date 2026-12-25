@@ -4,6 +4,7 @@ import {
   QuoteAsset,
   MarketType,
   EntryMode,
+  type ExchangeId,
 } from "../../utils/enums";
 
 export interface Deal {
@@ -46,6 +47,8 @@ export const defaultRecoveryParams: RecoveryParams = {
 export interface Bot {
   id: string;
   pair: string;
+  /** Set by the API when the bot is created. */
+  exchange_id?: ExchangeId;
   fiat?: string;
   quote_asset: QuoteAsset;
   fiat_order_size: number;

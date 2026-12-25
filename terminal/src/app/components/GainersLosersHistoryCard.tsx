@@ -90,7 +90,7 @@ const GainersLosersHistoryCard: FC<GainersLosersHistoryCardProps> = ({
             </Title>
             <Text mb={0}>
               Every 15 minutes, this samples the rolling 24h moves of all
-              registered, active KuCoin futures contracts. The line shows gain
+              registered, active futures contracts. The line shows gain
               magnitude minus loss magnitude as a percentage of their combined
               magnitude. Above zero, gainers lead; below zero, losers lead.
             </Text>

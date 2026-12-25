@@ -12,6 +12,7 @@ from pybinbot import (
     DealType,
     EntryMode,
     ExchangeId,
+    HyperliquidErrors,
     HyperliquidOrderRejected,
     MarketType,
     OrderBase,
@@ -23,7 +24,9 @@ from pybinbot import (
 from sqlmodel import Session, SQLModel, create_engine
 
 from api.bots.routes import activate_bot
+from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.crud.bot_crud import BotTableCrud
+from api.databases.tables.autotrade_table import AutotradeTable
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
 from api.tools.utils import submission_guard
@@ -86,7 +89,8 @@ def conditional_deal(monkeypatch):
     monkeypatch.setattr(
         "api.deals.conditional_entry.AutotradeCrud",
         lambda _session: SimpleNamespace(
-            get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=10)
+            get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=10),
+            venue_mismatch=lambda _exchange: None,
         ),
     )
     monkeypatch.setattr("api.deals.conditional_entry.timestamp", lambda: 2000)
@@ -150,7 +154,8 @@ def test_activation_without_a_free_slot_waits_and_streaming_submits_later(
         monkeypatch.setattr(
             "api.deals.conditional_entry.AutotradeCrud",
             lambda _session: SimpleNamespace(
-                get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=limit)
+                get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=limit),
+                venue_mismatch=lambda _exchange: None,
             ),
         )
 
@@ -261,7 +266,9 @@ def test_mode_changed_after_dispatch_never_submits_using_the_stale_workflow(
         lambda _bot_id: nullcontext((persisted, None)),
     )
     monkeypatch.setattr(
-        ConditionalEntry, "entry_submission", lambda self: nullcontext(persisted)
+        ConditionalEntry,
+        "entry_submission",
+        lambda self: nullcontext((persisted, None)),
     )
 
     result = execution.base_order()
@@ -494,7 +501,7 @@ def test_waiting_candidates_do_not_take_slots_but_submitted_entries_do(
             conditional_entry = ConditionalEntry(
                 Mock(active_bot=SimpleNamespace(id=bot_id))
             )
-            with conditional_entry.entry_submission() as bot:
+            with conditional_entry.entry_submission() as (bot, _):
                 with Session(engine) as session:
                     row = session.get(DealTable, candidates[ids.index(bot_id)].deal_id)
                     assert row is not None
@@ -822,6 +829,10 @@ def test_activation_returns_current_conditional_failure_logs_without_double_logg
         update_logs=Mock(),
     )
     monkeypatch.setattr("api.bots.routes.DealGateway", lambda *args, **kwargs: gateway)
+    monkeypatch.setattr(
+        "api.bots.routes.AutotradeCrud",
+        lambda _session: SimpleNamespace(venue_mismatch=lambda _exchange: None),
+    )
 
     with Session() as session:
         response = activate_bot(str(loaded_bot.id), session=session)
@@ -869,3 +880,174 @@ def test_a_hyperliquid_refusal_defers_the_entry_for_a_retry(conditional_deal):
         "Insufficient margin"
         in execution.controller.update_logs.call_args.kwargs["log_message"]
     )
+
+
+@pytest.mark.parametrize(
+    "refused, kept", [(True, False), (False, True)], ids=["refused", "unknown"]
+)
+def test_only_an_unknown_outcome_keeps_the_order_identity(
+    conditional_deal, refused, kept
+):
+    """A refusal placed nothing, so the next sweep must send a new order."""
+    execution, _ = conditional_deal
+    error = (
+        HyperliquidOrderRejected("Insufficient margin", "order", refused=True)
+        if refused
+        else HyperliquidErrors("timed out", "order")
+    )
+    execution.futures_api.place_futures_limit_order.side_effect = error
+
+    with pytest.raises(HyperliquidErrors):
+        execution.open_deal()
+
+    bot = execution.active_bot
+    assert (bot.deal.entry_client_oid is not None) is kept
+    assert bot.status == Status.pending
+
+    execution.futures_api.place_futures_limit_order.side_effect = None
+    execution.futures_api.get_order = Mock(return_value=None)
+    execution.open_deal()
+
+    sent = execution.futures_api.place_futures_limit_order.call_count
+    assert sent == (1 if kept else 2)
+
+
+def test_a_bot_of_another_exchange_is_never_submitted(conditional_deal, monkeypatch):
+    execution, _ = conditional_deal
+    monkeypatch.setattr(
+        "api.deals.conditional_entry.AutotradeCrud",
+        lambda _session: SimpleNamespace(
+            get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=10),
+            venue_mismatch=lambda _exchange: "created for KuCoin",
+        ),
+    )
+
+    with pytest.raises(BinbotErrors, match="created for KuCoin"):
+        execution.open_deal()
+
+    execution.futures_api.place_futures_limit_order.assert_not_called()
+    assert execution.active_bot.deal.entry_client_oid is None
+
+
+@pytest.mark.parametrize("runtime_only", [True, False])
+def test_a_refused_saved_entry_is_sent_again_on_the_next_sweep(
+    conditional_deal, monkeypatch, tmp_path, runtime_only
+):
+    """Streaming (runtime) and API saves must both clear the refused identity."""
+    execution, _ = conditional_deal
+    engine = create_engine(f"sqlite:///{tmp_path / 'refused.db'}")
+    SQLModel.metadata.create_all(engine)
+    row = BotTable(
+        pair="SIRENUSDTM",
+        position=Position.short,
+        entry_mode="conditional_limit",
+        entry_price=10,
+        entry_expires_at=100_000,
+        fiat_order_size=100,
+        market_type=MarketType.FUTURES,
+        status=Status.pending,
+        deal=DealTable(),
+    )
+    with Session(engine) as session:
+        session.add(row)
+        session.commit()
+        bot_id = row.id
+
+    @contextmanager
+    def database_session(session=None):
+        with session or Session(engine) as opened:
+            yield opened
+
+    monkeypatch.setattr("api.tools.utils.get_db_session", database_session)
+    monkeypatch.setattr("api.databases.crud.bot_crud.get_db_session", database_session)
+    monkeypatch.setattr(
+        "api.deals.conditional_entry.submission_guard", submission_guard
+    )
+    with Session(engine) as session:
+        execution.active_bot = BotModel.dump_from_table(session.get(BotTable, bot_id))
+    execution.controller = BotTableCrud(runtime_only=runtime_only)
+    place = execution.futures_api.place_futures_limit_order
+    acknowledged = place.return_value
+    place.side_effect = [
+        HyperliquidOrderRejected("Insufficient margin", "order", refused=True),
+        acknowledged,
+    ]
+
+    with pytest.raises(HyperliquidOrderRejected):
+        execution.open_deal()
+
+    with Session(engine) as session:
+        saved = session.get(BotTable, bot_id)
+        assert saved is not None
+        assert saved.status == Status.pending
+        assert saved.deal.entry_client_oid is None
+
+    execution.open_deal()
+
+    assert place.call_count == 2
+    first, second = (call.kwargs["client_oid"] for call in place.call_args_list)
+    assert first != second
+
+
+def test_a_refused_immediate_entry_returns_to_its_earlier_status(conditional_deal):
+    execution, _ = conditional_deal
+    execution.active_bot.entry_mode = EntryMode.immediate
+    execution.active_bot.status = Status.inactive
+    execution.futures_api.place_futures_limit_order.side_effect = (
+        HyperliquidOrderRejected("Insufficient margin", "order", refused=True)
+    )
+
+    with pytest.raises(HyperliquidOrderRejected):
+        execution.submit_entry_order(9, 10, post_only=False)
+
+    assert execution.active_bot.status == Status.inactive
+    assert execution.active_bot.deal.entry_client_oid is None
+
+
+def test_an_exchange_switch_before_arming_leaves_the_bot_inactive(
+    conditional_deal, monkeypatch, tmp_path
+):
+    """The route checked the exchange, then a switch committed before arm()."""
+    execution, _ = conditional_deal
+    engine = create_engine(f"sqlite:///{tmp_path / 'switched.db'}")
+    SQLModel.metadata.create_all(engine)
+    row = BotTable(
+        pair="SIRENUSDTM",
+        entry_mode="conditional_limit",
+        entry_price=10,
+        entry_expires_at=100_000,
+        market_type=MarketType.FUTURES,
+        status=Status.inactive,
+        exchange_id=ExchangeId.KUCOIN,
+        deal=DealTable(),
+    )
+    with Session(engine) as session:
+        session.add(row)
+        session.add(
+            AutotradeTable(id="autotrade_settings", exchange_id=ExchangeId.HYPERLIQUID)
+        )
+        session.commit()
+        bot_id = row.id
+
+    @contextmanager
+    def database_session():
+        with Session(engine) as opened:
+            yield opened
+
+    monkeypatch.setattr("api.tools.utils.get_db_session", database_session)
+    monkeypatch.setattr(
+        "api.deals.conditional_entry.submission_guard", submission_guard
+    )
+    monkeypatch.setattr("api.deals.conditional_entry.AutotradeCrud", AutotradeCrud)
+    with Session(engine) as session:
+        execution.active_bot = BotModel.dump_from_table(session.get(BotTable, bot_id))
+
+    with pytest.raises(BinbotErrors, match="created for KuCoin"):
+        ConditionalEntry(execution).arm()
+
+    execution.controller.save.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
+    with Session(engine) as session:
+        saved = session.get(BotTable, bot_id)
+        assert saved is not None
+        assert saved.status == Status.inactive

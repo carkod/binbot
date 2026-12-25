@@ -1,6 +1,7 @@
+from contextlib import contextmanager
 from fastapi.testclient import TestClient
 from typing import Generator
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from pybinbot import BinbotErrors, CloseConditions, ExchangeId, UserRoles
 from pytest import fixture, mark, raises
@@ -114,11 +115,54 @@ def test_edit_autotrade_settings_preserves_unsent_database_values() -> None:
     assert settings.fiat == "EUR"
 
 
+@mark.parametrize("saved_fiat, sent", [("USDT", {}), ("USDC", {"fiat": "USDT"})])
+def test_hyperliquid_needs_usdc(saved_fiat: str, sent: dict) -> None:
+    session = MagicMock()
+    session.get.return_value = AutotradeTable(
+        id="autotrade_settings", exchange_id=ExchangeId.KUCOIN, fiat=saved_fiat
+    )
+
+    with raises(BinbotErrors, match="trades in USDC"):
+        AutotradeCrud(session=session).edit_settings(
+            AutotradeSettingsSchema(exchange_id=ExchangeId.HYPERLIQUID, **sent)
+        )
+
+    assert session.get.return_value.exchange_id == ExchangeId.KUCOIN
+    session.commit.assert_not_called()
+
+
+def test_the_fiat_cannot_leave_usdc_while_on_hyperliquid() -> None:
+    session = MagicMock()
+    session.get.return_value = AutotradeTable(
+        id="autotrade_settings", exchange_id=ExchangeId.HYPERLIQUID, fiat="USDC"
+    )
+
+    with raises(BinbotErrors, match="trades in USDC"):
+        AutotradeCrud(session=session).edit_settings(
+            AutotradeSettingsSchema(fiat="USDT")
+        )
+
+
+def test_switching_to_hyperliquid_and_usdc_together_is_saved() -> None:
+    session = MagicMock()
+    session.get.return_value = AutotradeTable(
+        id="autotrade_settings", exchange_id=ExchangeId.KUCOIN, fiat="USDT"
+    )
+    session.exec.return_value.all.return_value = []
+
+    with patch("api.databases.crud.autotrade_crud.check_exchange_credentials"):
+        saved = AutotradeCrud(session=session).edit_settings(
+            AutotradeSettingsSchema(exchange_id=ExchangeId.HYPERLIQUID, fiat="USDC")
+        )
+
+    assert (saved.exchange_id, saved.fiat) == (ExchangeId.HYPERLIQUID, "USDC")
+    session.commit.assert_called_once()
+
+
 def test_switching_to_an_exchange_binbot_cannot_trade_is_refused(
     client: TestClient,
 ) -> None:
-    """Hyperliquid symbols are ingested, but its trading is not finished."""
-    r = client.put("/autotrade-settings/bots", json={"exchange_id": "hyperliquid"})
+    r = client.put("/autotrade-settings/bots", json={"exchange_id": "okx"})
 
     assert r.status_code == 422
     assert "not supported yet" in r.json()["message"]
@@ -143,7 +187,7 @@ def test_supported_new_values_are_accepted(update: dict) -> None:
 
 @mark.parametrize(
     "update",
-    [{"exchange_id": "hyperliquid"}, {"exchange_id": "binance"}],
+    [{"exchange_id": "okx"}, {"exchange_id": "binance"}],
 )
 def test_unsupported_new_values_are_refused(update: dict) -> None:
     with raises(BinbotErrors):
@@ -198,3 +242,54 @@ def test_saving_the_same_exchange_does_not_check_positions() -> None:
 
     session.exec.assert_not_called()
     assert session.get.return_value.base_order_size == 20
+
+
+@mark.parametrize(
+    "configured, refused", [(ExchangeId.KUCOIN, False), (ExchangeId.HYPERLIQUID, True)]
+)
+def test_a_saved_bot_trades_only_on_its_own_exchange(
+    configured: ExchangeId, refused: bool
+) -> None:
+    session = MagicMock()
+    session.exec.return_value.first.return_value = AutotradeTable(
+        id="autotrade_settings", exchange_id=configured
+    )
+
+    mismatch = AutotradeCrud(session=session).venue_mismatch(ExchangeId.KUCOIN)
+
+    assert (mismatch is not None) is refused
+
+
+def test_the_open_position_check_and_commit_hold_the_submission_lock() -> None:
+    """Otherwise an entry can open between the check and the commit."""
+    events: list[str] = []
+    session = MagicMock()
+    session.get.return_value = AutotradeTable(
+        id="autotrade_settings", exchange_id=ExchangeId.KUCOIN, fiat="USDC"
+    )
+
+    def no_open_rows() -> list:
+        events.append("check")
+        return []
+
+    session.exec.return_value.all.side_effect = no_open_rows
+    session.commit.side_effect = lambda: events.append("commit")
+
+    @contextmanager
+    def lock(_session):
+        events.append("lock")
+        yield
+        events.append("unlock")
+
+    with (
+        patch("api.databases.crud.autotrade_crud.submission_lock", lock),
+        patch(
+            "api.databases.crud.autotrade_crud.check_exchange_credentials",
+            side_effect=lambda _: events.append("credentials"),
+        ),
+    ):
+        AutotradeCrud(session=session).edit_settings(
+            AutotradeSettingsSchema(exchange_id=ExchangeId.HYPERLIQUID)
+        )
+
+    assert events == ["credentials", "lock", "check", "check", "commit", "unlock"]
