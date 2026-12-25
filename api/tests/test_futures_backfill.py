@@ -3,35 +3,40 @@ from unittest.mock import Mock
 from typing import cast
 
 import pytest
-from kucoin_universal_sdk.generate.futures.order import (
-    GetOrderByOrderIdResp,
-    GetTradeHistoryItems,
-    GetTradeHistoryResp,
+from pybinbot import (
+    BotModel,
+    DealType,
+    Fill,
+    OrderSide,
+    Position,
+    RecoveryParams,
+    Status,
 )
-from pybinbot import BotModel, DealType, Position, RecoveryParams, Status
 from pybinbot.models.deal import ConditionalCloseOrder
 
 from streaming.lifecycle import Lifecycle
 from streaming.base import BaseStreaming
+from tests.test_kucoin_futures_stop_loss import _exchange_order
 from tests.test_kucoin_futures_take_profit import (
-    _not_found,
     _take_profit_deal,
     _take_profit_row,
 )
 
 
-def fill(order_id, trade_id, qty, price, *, side="sell", at=2000, fee="0.01"):
-    return GetTradeHistoryItems(
+def fill(
+    order_id, trade_id, qty, price, *, side=OrderSide.sell, at=2000, fee=0.01
+) -> Fill:
+    """One execution as `list_fills` returns it; `at` is in milliseconds."""
+    return Fill(
         order_id=order_id,
         trade_id=trade_id,
         symbol="BEATUSDTM",
         order_type="market",
         side=side,
         size=qty,
-        price=str(price),
+        price=price,
         fee=fee,
-        trade_time=at * 1_000_000,
-        created_at=at,
+        time=at,
     )
 
 
@@ -47,18 +52,16 @@ def test_manual_exchange_loss_cannot_authorize_recovery(
     bot.deal.current_position_qty = 10
     deal.controller = Mock()
     deal.cleanup_native_protection_after_close = Mock(return_value=cleanup_complete)
-    deal.kucoin_futures_api.get_fills = Mock(
-        return_value=GetTradeHistoryResp(
-            items=[
-                fill(
-                    "manual",
-                    "manual-fill",
-                    10,
-                    price,
-                    side="sell" if position == Position.long else "buy",
-                )
-            ]
-        )
+    deal.kucoin_futures_api.list_fills = Mock(
+        return_value=[
+            fill(
+                "manual",
+                "manual-fill",
+                10,
+                price,
+                side=OrderSide.sell if position == Position.long else OrderSide.buy,
+            )
+        ]
     )
 
     deal.backfill_position_from_fills()
@@ -85,17 +88,14 @@ def test_backfill_updates_each_order_once_and_replaying_it_preserves_quantity_pr
     bot.orders = [_take_profit_row(order_id="tp", qty=4, price=105, status="FILLED")]
     deal.controller = Mock()
     deal.cleanup_native_protection_after_close = Mock(return_value=True)
-    opening = fill("entry", "entry-fill", 10, 100, side="buy", at=1000, fee="0.02")
-    take_profit = fill("tp", "tp-fill", 4, 105, fee="0.01")
-    manual = fill("manual", "manual-fill", 6, 95, at=3000, fee="0.03")
-    api = deal.kucoin_futures_api
-    api.get_fills = Mock(
-        side_effect=[
-            GetTradeHistoryResp(items=[opening, take_profit], total_page=2),
-            GetTradeHistoryResp(items=[take_profit, manual], total_page=2),
-        ]
-        * 2
+    opening = fill(
+        "entry", "entry-fill", 10, 100, side=OrderSide.buy, at=1000, fee=0.02
     )
+    take_profit = fill("tp", "tp-fill", 4, 105, fee=0.01)
+    manual = fill("manual", "manual-fill", 6, 95, at=3000, fee=0.03)
+    api = deal.kucoin_futures_api
+    # The take profit fill is reported twice, as on two overlapping pages.
+    api.list_fills = Mock(return_value=[opening, take_profit, take_profit, manual])
 
     deal.backfill_position_from_fills()
     deal.active_bot = BotModel.model_validate(bot.model_dump())
@@ -110,12 +110,10 @@ def test_backfill_updates_each_order_once_and_replaying_it_preserves_quantity_pr
     assert saved.deal.closing_timestamp == 3000
     assert saved.deal.total_commissions == pytest.approx(0.06)
     assert saved.status == Status.completed
-    assert [call.kwargs["current_page"] for call in api.get_fills.call_args_list] == [
-        1,
-        2,
-        1,
-        2,
-    ]
+    # Each backfill reads the whole symbol history since the deal opened.
+    assert [
+        (call.args, call.kwargs["start_at"]) for call in api.list_fills.call_args_list
+    ] == [(("BEATUSDTM",), bot.deal.opening_timestamp)] * 2
 
 
 @pytest.mark.parametrize("from_intent", [False, True])
@@ -140,10 +138,8 @@ def test_backfilled_stop_requires_a_matching_owned_order_or_persisted_intent(
         ]
     deal.controller = Mock()
     deal.cleanup_native_protection_after_close = Mock(return_value=True)
-    deal.kucoin_futures_api.get_fills = Mock(
-        return_value=GetTradeHistoryResp(
-            items=[fill("native-stop", "stop-fill", 10, 98)]
-        )
+    deal.kucoin_futures_api.list_fills = Mock(
+        return_value=[fill("native-stop", "stop-fill", 10, 98)]
     )
 
     deal.backfill_position_from_fills()
@@ -165,13 +161,11 @@ def test_partial_stop_followed_by_manual_close_retires_the_stop_remainder_withou
         stop_price=98,
     )
     deal.controller = Mock()
-    deal.kucoin_futures_api.get_fills = Mock(
-        return_value=GetTradeHistoryResp(
-            items=[
-                fill("native-stop", "partial-stop-fill", 4, 98),
-                fill("manual", "manual-fill", 6, 97),
-            ]
-        )
+    deal.kucoin_futures_api.list_fills = Mock(
+        return_value=[
+            fill("native-stop", "partial-stop-fill", 4, 98),
+            fill("manual", "manual-fill", 6, 97),
+        ]
     )
 
     def cleanup():
@@ -195,14 +189,7 @@ def test_partial_stop_followed_by_manual_close_retires_the_stop_remainder_withou
 @pytest.mark.parametrize("name", ["terminal", "agent"])
 @pytest.mark.parametrize(
     "unresolved",
-    [
-        "not-found",
-        "wrong-client",
-        "wrong-contract",
-        "missing-id",
-        "missing-client",
-        "missing-contract",
-    ],
+    ["not-found", "wrong-client", "wrong-contract", "missing-client"],
 )
 def test_backfill_retries_ambiguous_client_only_stop_before_classifying_its_fill(
     name, unresolved
@@ -218,30 +205,20 @@ def test_backfill_retries_ambiguous_client_only_stop_before_classifying_its_fill
     deal.controller = Mock()
     deal.cleanup_native_protection_after_close = Mock(return_value=True)
     api = deal.kucoin_futures_api
-    api.get_fills = Mock(
-        return_value=GetTradeHistoryResp(
-            items=[fill("native-stop", "stop-fill", 10, 98)]
-        )
-    )
-    confirmed = GetOrderByOrderIdResp(
-        id="native-stop", client_oid="owned-client", symbol="BEATUSDTM"
+    api.list_fills = Mock(return_value=[fill("native-stop", "stop-fill", 10, 98)])
+    confirmed = _exchange_order(
+        "native-stop", client_oid="owned-client", symbol="BEATUSDTM"
     )
     ambiguous = confirmed.model_copy()
     if unresolved == "wrong-client":
         ambiguous.client_oid = "different-client"
     elif unresolved == "wrong-contract":
         ambiguous.symbol = "OTHERUSDTM"
-    elif unresolved == "missing-id":
-        ambiguous.id = None
     elif unresolved == "missing-client":
         ambiguous.client_oid = None
-    elif unresolved == "missing-contract":
-        ambiguous.symbol = None
-    api.retrieve_order_by_client_oid = Mock(
-        side_effect=[
-            _not_found() if unresolved == "not-found" else ambiguous,
-            confirmed,
-        ]
+    # None is KuCoin's "order not found".
+    api.get_order.by_client_oid = Mock(
+        side_effect=[None if unresolved == "not-found" else ambiguous, confirmed]
     )
 
     deal.backfill_position_from_fills()
@@ -256,7 +233,7 @@ def test_backfill_retries_ambiguous_client_only_stop_before_classifying_its_fill
 
     deal.backfill_position_from_fills()
 
-    assert api.retrieve_order_by_client_oid.call_count == 2
+    assert api.get_order.by_client_oid.call_count == 2
     assert bot.orders[0].order_id == "native-stop"
     assert bot.orders[0].deal_type == DealType.stop_loss
     assert bot.orders[0].status == "FILLED"

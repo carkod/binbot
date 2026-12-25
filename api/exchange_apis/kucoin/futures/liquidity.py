@@ -1,8 +1,7 @@
 from time import time_ns
-from typing import Any
 
-from kucoin_universal_sdk.generate.futures.market import GetPartOrderBookReqBuilder
 from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
+from pybinbot import FuturesExchange
 
 from api.exchange_apis.kucoin.futures.models import (
     FuturesOrderBook,
@@ -10,72 +9,45 @@ from api.exchange_apis.kucoin.futures.models import (
     OrderBookLevel,
 )
 
-
 ORDER_BOOK_DEPTH_LEVELS = 100
 DEPTH_BANDS_BPS = (10, 25, 50)
 
 
-def _exchange_timestamp_ms(raw_timestamp: Any) -> int:
-    try:
-        timestamp_value = float(raw_timestamp)
-    except (TypeError, ValueError) as error:
-        raise ValueError("KuCoin order book timestamp is missing or invalid") from error
-
-    if timestamp_value <= 0:
-        raise ValueError("KuCoin order book timestamp must be positive")
-
-    if timestamp_value >= 1e17:
-        return int(timestamp_value / 1_000_000)
-    if timestamp_value >= 1e14:
-        return int(timestamp_value / 1_000)
-    if timestamp_value >= 1e11:
-        return int(timestamp_value)
-    return int(timestamp_value * 1_000)
-
-
-def _levels(raw_levels: Any, *, descending: bool) -> tuple[OrderBookLevel, ...]:
-    levels: list[OrderBookLevel] = []
-    for raw_level in raw_levels or []:
-        if not isinstance(raw_level, (list, tuple)) or len(raw_level) < 2:
-            continue
-        try:
-            price = float(raw_level[0])
-            contracts = float(raw_level[1])
-        except TypeError, ValueError:
-            continue
-        if price <= 0 or contracts <= 0:
-            continue
-        levels.append(OrderBookLevel(price=price, contracts=contracts))
-
+def _levels(
+    raw_levels: list[tuple[float, float]], *, descending: bool
+) -> tuple[OrderBookLevel, ...]:
+    levels = [
+        OrderBookLevel(price=price, contracts=contracts)
+        for price, contracts in raw_levels
+        if price > 0 and contracts > 0
+    ]
     return tuple(sorted(levels, key=lambda level: level.price, reverse=descending))
 
 
-def load_futures_order_book(futures_api: Any, symbol: str) -> FuturesOrderBook:
-    """Load and normalize one current KuCoin futures L2 snapshot."""
-    request = (
-        GetPartOrderBookReqBuilder()
-        .set_size(str(ORDER_BOOK_DEPTH_LEVELS))
-        .set_symbol(symbol)
-        .build()
-    )
-    response = futures_api.futures_market_api.get_full_order_book(request)
+def load_futures_order_book(
+    futures_api: FuturesExchange, symbol: str
+) -> FuturesOrderBook:
+    """Load and normalize one current futures order book snapshot."""
+    snapshot = futures_api.get_order_book(symbol, depth=ORDER_BOOK_DEPTH_LEVELS)
     received_timestamp_ms = time_ns() // 1_000_000
 
-    bids = _levels(getattr(response, "bids", None), descending=True)
-    asks = _levels(getattr(response, "asks", None), descending=False)
+    bids = _levels(snapshot.bids, descending=True)
+    asks = _levels(snapshot.asks, descending=False)
     if not bids or not asks:
-        raise ValueError(f"KuCoin order book for {symbol} has no usable bids or asks")
+        raise ValueError(f"Order book for {symbol} has no usable bids or asks")
     if bids[0].price >= asks[0].price:
         raise ValueError(
-            f"KuCoin order book for {symbol} is crossed: "
+            f"Order book for {symbol} is crossed: "
             f"bid={bids[0].price}, ask={asks[0].price}"
         )
+    if snapshot.timestamp <= 0:
+        raise ValueError(f"Order book for {symbol} has no exchange timestamp")
 
     return FuturesOrderBook(
         symbol=symbol,
         bids=bids,
         asks=asks,
-        exchange_timestamp_ms=_exchange_timestamp_ms(getattr(response, "ts", None)),
+        exchange_timestamp_ms=snapshot.timestamp,
         received_timestamp_ms=received_timestamp_ms,
     )
 

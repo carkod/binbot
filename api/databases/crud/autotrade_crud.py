@@ -13,7 +13,6 @@ from pybinbot import (
     AutotradeSettingsDocument,
     BinbotErrors,
     ExchangeId,
-    FiatCurrency,
     GridLadderStatus,
     HyperliquidErrors,
     Status,
@@ -62,20 +61,10 @@ class AutotradeCrud:
 
     @staticmethod
     def validate_new_values(update_data: dict) -> None:
-        """Refuse a fiat outside FiatCurrency and an exchange that binbot
-        cannot trade on. Only values that the request sets are checked.
-
-        pybinbot 2.6.7 makes AutotradeSettingsSchema.fiat a FiatCurrency, so
-        the request model refuses another fiat first; pybinbot 2.6.6 accepts
-        any string. Remove the fiat check once binbot requires 2.6.7.
+        """Refuse an exchange that binbot cannot trade on. Only values that
+        the request sets are checked. The fiat needs no check here:
+        AutotradeSettingsSchema only accepts a FiatCurrency.
         """
-        if "fiat" in update_data and update_data["fiat"] not in {
-            currency.value for currency in FiatCurrency
-        }:
-            raise BinbotErrors(
-                f"Fiat {update_data['fiat']!r} is not supported; use one of "
-                f"{', '.join(currency.value for currency in FiatCurrency)}"
-            )
         if (
             "exchange_id" in update_data
             and ExchangeId(update_data["exchange_id"]) not in AUTOTRADE_EXCHANGES

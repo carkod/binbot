@@ -6,17 +6,17 @@ from typing import Union
 from kucoin_universal_sdk.model.common import RestError
 from pandas import DataFrame
 from pybinbot import (
+    BinbotErrors,
     BotBase,
     BotModel,
-    BinbotErrors,
     Candles,
     DealType,
     EntryMode,
-    OrderStatus,
     KucoinApi,
     KucoinFutures,
     KucoinKlineIntervals,
     MarketType,
+    OrderStatus,
     Position,
     RecoveryParams,
     Status,
@@ -24,20 +24,20 @@ from pybinbot import (
     round_numbers,
 )
 
-from api.deals.conditional_entry import ConditionalEntryStopped
 from api.databases.crud.autotrade_crud import AutotradeCrud
+from api.deals.conditional_entry import ConditionalEntryStopped
 from api.exchange_apis.kucoin.futures.entry_pricing import EntryLiquidityError
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.exchange_apis.kucoin.futures.utils import (
+    closed_candle_atr,
+    should_refresh_trailing_stop_loss,
+    stop_loss_base_price,
+)
 from api.tools.price_grid import (
     ceil_decimal,
     floor_decimal,
     protective_stop_price,
     to_decimal,
-)
-from api.exchange_apis.kucoin.futures.utils import (
-    closed_candle_atr,
-    should_refresh_trailing_stop_loss,
-    stop_loss_base_price,
 )
 from streaming.base import BaseStreaming
 from streaming.context_evaluator import (
@@ -848,9 +848,7 @@ class Lifecycle:
             # reflected. Same single call as before; close_price stays last-price.
             position = None
             if bot.market_type == MarketType.FUTURES:
-                position = self.base_streaming.kucoin_futures_api.get_futures_position(
-                    bot.pair
-                )
+                position = self.base_streaming.kucoin_futures_api.get_position(bot.pair)
                 if close_price <= 0:
                     close_price = (
                         self.base_streaming.kucoin_futures_api.get_ticker_price(

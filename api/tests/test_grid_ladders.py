@@ -10,6 +10,7 @@ from kucoin_universal_sdk.generate.futures.order.model_get_order_by_order_id_res
 )
 from pydantic import ValidationError
 from pybinbot import (
+    OrderBookSnapshot,
     DealType,
     ExchangeId,
     GridLadderStatus,
@@ -204,14 +205,15 @@ class FakeFuturesApi:
         self.book_bids: list[list[float]] = [[99.99, 10_000]]
         self.book_asks: list[list[float]] = [[100.01, 10_000]]
 
-    def get_full_order_book(self, request):
+    def get_order_book(self, symbol: str, depth: int = 20) -> OrderBookSnapshot:
         # The book follows the simulated market (mark price, default 100);
         # book_bids/book_asks control the depth at the touch.
         mid = self.position_mark_price or 100
-        return SimpleNamespace(
-            bids=[[mid - 0.01, contracts] for _, contracts in self.book_bids],
-            asks=[[mid + 0.01, contracts] for _, contracts in self.book_asks],
-            ts=int(time() * 1_000_000_000),
+        return OrderBookSnapshot(
+            symbol=symbol,
+            bids=[(mid - 0.01, contracts) for _, contracts in self.book_bids],
+            asks=[(mid + 0.01, contracts) for _, contracts in self.book_asks],
+            timestamp=int(time() * 1000),
         )
 
     def place_futures_order(self, **kwargs):

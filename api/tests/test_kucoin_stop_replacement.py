@@ -3,13 +3,6 @@ from unittest.mock import Mock
 from typing import Any, cast
 
 import pytest
-from kucoin_universal_sdk.generate.futures.order import (
-    AddOrderReq,
-    BatchCancelOrdersData,
-    BatchCancelOrdersResp,
-    CancelOrderByIdResp,
-    GetStopOrderListItems,
-)
 from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
     BinbotErrors,
@@ -22,10 +15,18 @@ from pybinbot import (
     OrderType,
     Position,
     Status,
+    StopDirection,
 )
 from pybinbot.models.deal import ConditionalCloseOrder
 
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from tests.test_kucoin_futures_stop_loss import (
+    _exchange_order,
+    _position,
+    _stop_order,
+)
+
+SYMBOL = "APLDUSDTM"
 
 
 @pytest.fixture(params=[Position.long, Position.short])
@@ -77,39 +78,41 @@ def replacement(request):
     snapshots = []
     engine.controller = Mock()
     engine.controller.save.side_effect = lambda bot: snapshots.append(bot.model_dump())
-    live = [GetStopOrderListItems(id="old-stop", stop_price=str(old_price), size=18)]
+    live = [
+        _stop_order("old-stop", old_price, position=position, size=18, symbol=SYMBOL)
+    ]
     api = engine.kucoin_futures_api = Mock()
-    api.get_futures_position.return_value = SimpleNamespace(
-        current_qty=-18 if position == Position.short else 18
+    api.get_position.return_value = _position(
+        -18 if position == Position.short else 18, symbol=SYMBOL
     )
-    api.get_all_stop_loss_orders.side_effect = lambda symbol: live[:]
+    api.list_protective_orders.side_effect = lambda symbol: live[:]
 
-    def cancel(order_ids):
+    def cancel(symbol, order_ids):
         assert order_ids == ["old-stop"]
         assert snapshots[-1]["deal"]["trailing_stop_loss_price"] == target
         live.clear()
-        return BatchCancelOrdersResp(
-            data=[BatchCancelOrdersData(order_id="old-stop", code="200")]
-        )
+        return ["old-stop"]
 
-    api.batch_cancel_stop_loss_orders.side_effect = cancel
-    api.retrieve_order.side_effect = RestError(
-        msg="temporarily unavailable",
-        response=SimpleNamespace(code="100001", message="error.getOrder.orderNotExist"),
-    )
+    api.cancel_protective_orders.side_effect = cancel
+    # The detail endpoint temporarily loses the cancelled stop: not found.
+    api.get_order.return_value = None
     api.get_order_execution.return_value = (0, 0, 0)
 
     def place(**kwargs):
         live.append(
-            GetStopOrderListItems(
-                id="new-stop", stop_price=str(kwargs["stop_price"]), size=kwargs["size"]
+            _stop_order(
+                "new-stop",
+                kwargs["stop_price"],
+                position=position,
+                size=kwargs["size"],
+                symbol=SYMBOL,
             )
         )
         return OrderBase(
             order_id="new-stop",
             pair=kwargs["symbol"],
             order_type="market",
-            order_side=kwargs["side"].value,
+            order_side="buy" if position == Position.short else "sell",
             time_in_force="GTC",
             timestamp=1,
             qty=0,
@@ -118,7 +121,7 @@ def replacement(request):
             deal_type=DealType.trailing_profit,
         )
 
-    api.place_futures_order.side_effect = place
+    api.place_futures_stop_limit_order.side_effect = place
     return engine, api, live, snapshots, target
 
 
@@ -131,21 +134,24 @@ def test_missing_cancelled_order_preserves_tighter_native_stop_without_recreatio
     assert engine.active_bot.orders[0].status == OrderStatus.CANCELED
     assert engine.active_bot.deal.conditional_close_order.order_id == "new-stop"
     assert engine.active_bot.deal.trailing_stop_loss_price == target
-    submitted = api.place_futures_order.call_args.kwargs
+    submitted = api.place_futures_stop_limit_order.call_args.kwargs
     assert submitted["stop_price"] == target
     assert submitted["size"] == 18
-    assert submitted["reduce_only"] is True
-    assert submitted["order_type"] == OrderType.limit
+    assert submitted["stop"] == (
+        StopDirection.up
+        if engine.active_bot.position == Position.short
+        else StopDirection.down
+    )
     assert submitted["price"] > 0
-    api.get_order_execution.assert_called_once_with("old-stop")
+    api.get_order_execution.assert_called_once_with("old-stop", SYMBOL)
 
     # Restart with persisted state and repeat after the replacement cooldown.
     # A pending stop's zero executed quantity must not be mistaken for its size.
     engine.active_bot = BotModel.model_validate(snapshots[-1])
     engine.reconcile_trailing_stop_loss(position_qty=18)
     engine.place_trailing_stop_loss()
-    api.batch_cancel_stop_loss_orders.assert_called_once()
-    api.place_futures_order.assert_called_once()
+    api.cancel_protective_orders.assert_called_once()
+    api.place_futures_stop_limit_order.assert_called_once()
     assert len(live) == 1
 
 
@@ -171,18 +177,15 @@ def test_activation_replaces_stop_loss_before_submitting_fixed_take_profit(repla
             deal_type=DealType.base_order,
         )
     )
-    api.retrieve_order_by_client_oid.side_effect = api.retrieve_order.side_effect
     submissions = []
 
-    def cancel(order_ids):
+    def cancel(symbol, order_ids):
         assert order_ids == ["old-stop"]
         assert snapshots[-1]["deal"]["stop_loss_price"] == target
         live.clear()
-        return BatchCancelOrdersResp(
-            data=[BatchCancelOrdersData(order_id="old-stop", code="200")]
-        )
+        return ["old-stop"]
 
-    api.batch_cancel_stop_loss_orders.side_effect = cancel
+    api.cancel_protective_orders.side_effect = cancel
 
     def place(**kwargs):
         submissions.append(kwargs)
@@ -190,7 +193,7 @@ def test_activation_replaces_stop_loss_before_submitting_fixed_take_profit(repla
             order_id=f"replacement-{len(submissions)}",
             pair=kwargs["symbol"],
             order_type=OrderType.limit,
-            order_side=kwargs["side"].value,
+            order_side=kwargs["side"].value.lower(),
             time_in_force="GTC",
             timestamp=1,
             qty=0,
@@ -199,7 +202,7 @@ def test_activation_replaces_stop_loss_before_submitting_fixed_take_profit(repla
             deal_type=DealType.base_order,
         )
 
-    api.place_futures_order.side_effect = place
+    api.place_futures_stop_limit_order.side_effect = place
 
     engine.open_deal()
 
@@ -207,12 +210,12 @@ def test_activation_replaces_stop_loss_before_submitting_fixed_take_profit(repla
     assert [order["stop_price"] for order in submissions] == (
         [101, 95] if short else [99, 105]
     )
+    # Both are reduce-only stop-limits: the stop loss, then the take profit.
     assert [order["stop"] for order in submissions] == (
-        [AddOrderReq.StopEnum.UP, AddOrderReq.StopEnum.DOWN]
+        [StopDirection.up, StopDirection.down]
         if short
-        else [AddOrderReq.StopEnum.DOWN, AddOrderReq.StopEnum.UP]
+        else [StopDirection.down, StopDirection.up]
     )
-    assert all(order["reduce_only"] for order in submissions)
     assert bot.orders[0].status == OrderStatus.CANCELED
     assert [order.deal_type for order in bot.orders[-2:]] == [
         DealType.stop_loss,
@@ -236,24 +239,21 @@ def test_activation_replaces_stop_loss_before_submitting_fixed_take_profit(repla
 def test_ambiguous_cancellation_cannot_submit_another_stop(replacement, outcome):
     engine, api, live, snapshots, target = replacement
     if outcome == "not_acknowledged":
-        api.batch_cancel_stop_loss_orders.side_effect = None
-        api.batch_cancel_stop_loss_orders.return_value = BatchCancelOrdersResp(
-            data=[BatchCancelOrdersData(order_id="another-stop", code="200")]
-        )
+        # KuCoin acknowledged a different stop, not this one.
+        api.cancel_protective_orders.side_effect = None
+        api.cancel_protective_orders.return_value = ["another-stop"]
     elif outcome == "cancel_rejected":
-        api.batch_cancel_stop_loss_orders.side_effect = None
-        api.batch_cancel_stop_loss_orders.return_value = BatchCancelOrdersResp(
-            data=[BatchCancelOrdersData(order_id="old-stop", code="400100")]
-        )
+        # KuCoin answered with a non-200 code for the stop: not acknowledged.
+        api.cancel_protective_orders.side_effect = None
+        api.cancel_protective_orders.return_value = []
     elif outcome == "still_open":
-        api.batch_cancel_stop_loss_orders.side_effect = None
-        api.batch_cancel_stop_loss_orders.return_value = BatchCancelOrdersResp(
-            data=[BatchCancelOrdersData(order_id="old-stop", code="200")]
-        )
+        api.cancel_protective_orders.side_effect = None
+        api.cancel_protective_orders.return_value = ["old-stop"]
     elif outcome == "filled":
         api.get_order_execution.return_value = (18, target, 1000)
     elif outcome == "unrelated_error":
-        api.retrieve_order.side_effect = RestError(
+        # Not KuCoin's "order not found": get_order raises it unchanged.
+        api.get_order.side_effect = RestError(
             msg="invalid parameters",
             response=SimpleNamespace(code="100001", message="Invalid parameter"),
         )
@@ -265,7 +265,7 @@ def test_ambiguous_cancellation_cannot_submit_another_stop(replacement, outcome)
 
     with pytest.raises((RestError, BinbotErrors, TimeoutError)):
         engine.place_trailing_stop_loss()
-    api.place_futures_order.assert_not_called()
+    api.place_futures_stop_limit_order.assert_not_called()
     assert engine.active_bot.orders[0].status == OrderStatus.NEW
     assert snapshots[0]["deal"]["trailing_stop_loss_price"] == target
     if outcome == "unrelated_error":
@@ -276,7 +276,7 @@ def test_tighter_trailing_target_survives_failure_before_cancel_acknowledgement(
     replacement,
 ):
     engine, api, live, snapshots, target = replacement
-    api.batch_cancel_stop_loss_orders.side_effect = TimeoutError(
+    api.cancel_protective_orders.side_effect = TimeoutError(
         "lost cancellation response"
     )
     with pytest.raises(TimeoutError):
@@ -284,16 +284,16 @@ def test_tighter_trailing_target_survives_failure_before_cancel_acknowledgement(
     restarted = BotModel.model_validate(snapshots[-1])
     assert restarted.deal.trailing_stop_loss_price == target
     assert restarted.orders[0].status == OrderStatus.NEW
-    api.place_futures_order.assert_not_called()
+    api.place_futures_stop_limit_order.assert_not_called()
     assert len(live) == 1
 
 
 def test_stop_list_outage_never_cancels_working_native_protection(replacement):
     engine, api, live, snapshots, target = replacement
-    api.get_all_stop_loss_orders.side_effect = TimeoutError("temporary outage")
+    api.list_protective_orders.side_effect = TimeoutError("temporary outage")
     engine.place_trailing_stop_loss()
-    api.batch_cancel_stop_loss_orders.assert_not_called()
-    api.place_futures_order.assert_not_called()
+    api.cancel_protective_orders.assert_not_called()
+    api.place_futures_stop_limit_order.assert_not_called()
     assert len(live) == 1
 
 
@@ -301,17 +301,21 @@ def test_triggered_stop_limit_waiting_at_its_limit_is_not_replaced(replacement):
     """KuCoin drops a triggered stop from the stop list; it still protects."""
     engine, api, live, snapshots, target = replacement
     live.clear()
-    api.retrieve_order.side_effect = None
-    api.retrieve_order.return_value = SimpleNamespace(
-        stop_triggered=True, is_active=True, filled_size=6
+    api.get_order.return_value = _exchange_order(
+        "old-stop",
+        symbol=SYMBOL,
+        size=18,
+        filled_size=6,
+        triggered=True,
+        is_active=True,
     )
 
     engine.place_trailing_stop_loss()
     engine.reconcile_trailing_stop_loss(position_qty=12)
 
-    api.batch_cancel_stop_loss_orders.assert_not_called()
-    api.cancel_futures_order.assert_not_called()
-    api.place_futures_order.assert_not_called()
+    api.cancel_protective_orders.assert_not_called()
+    api.cancel_order.assert_not_called()
+    api.place_futures_stop_limit_order.assert_not_called()
     assert engine.active_bot.orders[0].status == OrderStatus.NEW
 
 
@@ -322,17 +326,25 @@ def test_recorded_partial_stop_fill_does_not_block_cancelling_the_rest(replaceme
     engine.active_bot.orders[0].qty = 6
     engine.active_bot.orders[0].price = target
     engine.active_bot.orders[0].status = OrderStatus.PARTIALLY_FILLED
-    api.retrieve_order.side_effect = [
-        SimpleNamespace(is_active=True, filled_size=6),
-        SimpleNamespace(is_active=False, filled_size=6),
+    api.get_order.side_effect = [
+        _exchange_order(
+            "old-stop", symbol=SYMBOL, size=18, filled_size=6, is_active=True
+        ),
+        _exchange_order(
+            "old-stop",
+            status=OrderStatus.CANCELED,
+            symbol=SYMBOL,
+            size=18,
+            filled_size=6,
+            is_active=False,
+            cancel_requested=True,
+        ),
     ]
-    api.cancel_futures_order.return_value = CancelOrderByIdResp(
-        cancelled_order_ids=["old-stop"]
-    )
+    api.cancel_order.return_value = True
 
     engine.cancel_current_sl()
 
-    api.cancel_futures_order.assert_called_once_with("old-stop")
+    api.cancel_order.assert_called_once_with(SYMBOL, "old-stop")
     stop = engine.active_bot.orders[0]
     assert stop.status == OrderStatus.CANCELED
     assert (stop.qty, stop.price) == (6, target)
@@ -344,13 +356,21 @@ def test_fill_racing_the_cancel_beyond_recorded_quantity_still_blocks(replacemen
     live.clear()
     engine.active_bot.orders[0].qty = 6
     engine.active_bot.orders[0].status = OrderStatus.PARTIALLY_FILLED
-    api.retrieve_order.side_effect = [
-        SimpleNamespace(is_active=True, filled_size=6),
-        SimpleNamespace(is_active=False, filled_size=8),
+    api.get_order.side_effect = [
+        _exchange_order(
+            "old-stop", symbol=SYMBOL, size=18, filled_size=6, is_active=True
+        ),
+        _exchange_order(
+            "old-stop",
+            status=OrderStatus.CANCELED,
+            symbol=SYMBOL,
+            size=18,
+            filled_size=8,
+            is_active=False,
+            cancel_requested=True,
+        ),
     ]
-    api.cancel_futures_order.return_value = CancelOrderByIdResp(
-        cancelled_order_ids=["old-stop"]
-    )
+    api.cancel_order.return_value = True
 
     with pytest.raises(BinbotErrors, match="filled during cancellation"):
         engine.cancel_current_sl()

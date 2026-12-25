@@ -1,13 +1,11 @@
 from time import time
 from typing import Union
 
-from kucoin_universal_sdk.generate.futures.positions.model_get_position_details_resp import (
-    GetPositionDetailsResp,
-)
 from pybinbot import (
     BotModel,
     Candles,
     ExchangeId,
+    FuturesPosition,
     HABollinguerSpread,
     Indicators,
     KucoinApi,
@@ -115,9 +113,7 @@ class PositionMarket:
 
         return self.klines, self.btc_klines
 
-    def position_updates(
-        self, position: GetPositionDetailsResp | None = None
-    ) -> BotModel:
+    def position_updates(self, position: FuturesPosition | None = None) -> BotModel:
         """
         Due to ADL, position size (number of contracts can change)
         Therefore we need to keep base_order_size up to date at all times, so that exit execution can succeed with correct qty
@@ -127,14 +123,12 @@ class PositionMarket:
             old_commissions = self.execution.active_bot.deal.total_commissions
             if position is None:
                 kucoin_symbol = convert_to_kucoin_symbol(self.execution.active_bot)
-                position = self.base_streaming.kucoin_futures_api.get_futures_position(
+                position = self.base_streaming.kucoin_futures_api.get_position(
                     kucoin_symbol
                 )
-            # position.current_qty can be positive or negative depending on the strategy
-            if position and abs(int(position.current_qty)) > 0:
-                new_size = round_numbers(
-                    abs(int(position.current_qty)), self.qty_precision
-                )
+            # None is a confirmed flat position.
+            if position is not None and int(position.quantity) > 0:
+                new_size = round_numbers(int(position.quantity), self.qty_precision)
                 self.execution.active_bot.deal.current_position_qty = new_size
                 if new_size != old_size:
                     self.execution.active_bot.deal.base_order_size = new_size
@@ -142,9 +136,12 @@ class PositionMarket:
                         f"Position size updated from system. Old size: {old_size}, new size: {new_size}."
                     )
 
-                if old_commissions != float(position.current_comm):
-                    self.execution.active_bot.deal.total_commissions = float(
-                        position.current_comm
+                if (
+                    position.commission is not None
+                    and old_commissions != position.commission
+                ):
+                    self.execution.active_bot.deal.total_commissions = (
+                        position.commission
                     )
                 self.execution.controller.save(data=self.execution.active_bot)
             else:

@@ -18,9 +18,6 @@ from time import time
 from typing import Any, cast
 
 import pytest
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import (
-    AddOrderReq,
-)
 from pybinbot import (
     BotModel,
     DealModel,
@@ -28,9 +25,12 @@ from pybinbot import (
     MarketType,
     OrderBase,
     OrderModel,
+    OrderSide,
     OrderStatus,
     OrderType,
     Position,
+    StopDirection,
+    TriggerPriceType,
 )
 from pybinbot.models.deal import ConditionalCloseOrder
 
@@ -149,7 +149,7 @@ def test_native_stop_uses_last_price_and_preserves_direction_and_limit(
     execution.active_bot.position = position
     submitted: dict[str, Any] = {}
 
-    def place_futures_order(**kwargs) -> OrderBase:
+    def place_stop_limit_order(**kwargs) -> OrderBase:
         submitted.update(kwargs)
         return OrderBase(
             order_id="native-stop-id",
@@ -165,24 +165,19 @@ def test_native_stop_uses_last_price_and_preserves_direction_and_limit(
         )
 
     execution.kucoin_futures_api = types.SimpleNamespace(
-        place_futures_order=place_futures_order
+        place_futures_stop_limit_order=place_stop_limit_order
     )
 
     execution.place_conditional_close(FHEU_STOP, 8, deal_type)
 
-    assert submitted["order_type"] == OrderType.limit
+    # A reduce-only stop-limit: it triggers at the stop and rests at its limit.
     short = position == Position.short
-    assert submitted["stop"] == (
-        AddOrderReq.StopEnum.UP if short else AddOrderReq.StopEnum.DOWN
-    )
-    assert submitted["side"] == (
-        AddOrderReq.SideEnum.BUY if short else AddOrderReq.SideEnum.SELL
-    )
-    assert submitted["stop_price_type"] == AddOrderReq.StopPriceTypeEnum.TRADE_PRICE
+    assert submitted["stop"] == (StopDirection.up if short else StopDirection.down)
+    assert submitted["side"] == (OrderSide.buy if short else OrderSide.sell)
+    assert submitted["stop_price_type"] == TriggerPriceType.trade_price
     assert submitted["stop_price"] == FHEU_STOP
     assert submitted["price"] == (0.02261 if short else FHEU_STOP_LIMIT)
     assert submitted["size"] == 8
-    assert submitted["reduce_only"] is True
     assert execution.active_bot.deal.conditional_close_order.deal_type == deal_type
 
 

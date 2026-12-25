@@ -135,7 +135,7 @@ def test_saving_a_fiat_outside_fiat_currency_is_refused(client: TestClient) -> N
 
 @mark.parametrize(
     "update",
-    [{}, {"fiat": "USDT"}, {"fiat": "USDC"}, {"exchange_id": "kucoin"}],
+    [{}, {"exchange_id": "kucoin"}],
 )
 def test_supported_new_values_are_accepted(update: dict) -> None:
     AutotradeCrud.validate_new_values(update)
@@ -143,7 +143,7 @@ def test_supported_new_values_are_accepted(update: dict) -> None:
 
 @mark.parametrize(
     "update",
-    [{"fiat": "EUR"}, {"exchange_id": "hyperliquid"}, {"exchange_id": "binance"}],
+    [{"exchange_id": "hyperliquid"}, {"exchange_id": "binance"}],
 )
 def test_unsupported_new_values_are_refused(update: dict) -> None:
     with raises(BinbotErrors):

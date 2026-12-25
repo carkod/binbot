@@ -42,11 +42,6 @@ MIN_TRUSTED_LISTING_RATIO = 0.5
 
 STATUS_REASON_PREFIX = "KuCoin futures status"
 OPEN_STATUS = "Open"
-CATALOG_EXCHANGE_NAMES = {
-    ExchangeId.BINANCE: "Binance",
-    ExchangeId.OKX: "OKX",
-    ExchangeId.HYPERLIQUID: "Hyperliquid",
-}
 
 
 def listing_reason(
@@ -310,7 +305,7 @@ class SymbolDataEtl(SymbolsCrud):
         """
         if not catalog:
             return
-        exchange_name = CATALOG_EXCHANGE_NAMES[exchange_id]
+        exchange_name = ExchangeId(exchange_id).display_name
         with get_db_session() as session:
             for item in sorted(catalog, key=lambda item: item.symbol_id):
                 # Lock the symbol while ensuring it has a single link for this venue.
@@ -419,7 +414,7 @@ class SymbolDataEtl(SymbolsCrud):
                 if delete_existing:
                     raise
                 logging.exception(
-                    "Failed to fetch %s symbols", CATALOG_EXCHANGE_NAMES[exchange_id]
+                    "Failed to fetch %s symbols", exchange_id.display_name
                 )
 
         # For a full reset, fetch the listings successfully before removing any rows.

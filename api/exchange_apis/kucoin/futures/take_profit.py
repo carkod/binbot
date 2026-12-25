@@ -1,15 +1,16 @@
-from uuid import NAMESPACE_OID, uuid5
 from time import time
+from uuid import NAMESPACE_OID, uuid5
 
-
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
 from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
     DealType,
     OrderModel,
+    OrderSide,
     OrderStatus,
     OrderType,
     Position,
+    StopDirection,
+    TriggerPriceType,
 )
 
 from api.exchange_apis.kucoin.futures.stop_loss import StopLoss
@@ -94,17 +95,15 @@ class TakeProfit(StopLoss):
         self.controller.save(bot)
         short = bot.position == Position.short
         try:
-            response = self.kucoin_futures_api.place_futures_order(
+            response = self.kucoin_futures_api.place_futures_stop_limit_order(
                 symbol=self.kucoin_symbol,
-                side=AddOrderReq.SideEnum.BUY if short else AddOrderReq.SideEnum.SELL,
-                order_type=OrderType.limit,
+                side=OrderSide.buy if short else OrderSide.sell,
                 price=order.stop_price,
                 size=order.requested_qty,
                 leverage=bot.futures_leverage,
-                stop=AddOrderReq.StopEnum.DOWN if short else AddOrderReq.StopEnum.UP,
+                stop=StopDirection.down if short else StopDirection.up,
                 stop_price=order.stop_price,
-                stop_price_type=AddOrderReq.StopPriceTypeEnum.TRADE_PRICE,
-                reduce_only=True,
+                stop_price_type=TriggerPriceType.trade_price,
                 client_oid=order.client_oid,
             )
         except Exception as error:

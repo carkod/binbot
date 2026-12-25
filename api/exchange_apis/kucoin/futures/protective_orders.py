@@ -1,40 +1,47 @@
 from time import time
+from typing import Type
 from uuid import uuid4
 
-from pybinbot.models.deal import ConditionalCloseOrder
-from typing import Type
-
-from kucoin_universal_sdk.generate.futures.order import (
-    GetStopOrderListItems,
-    GetTradeHistoryItems,
-    GetTradeHistoryReq,
-)
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
-from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
     BinanceKlineIntervals,
     BinbotErrors,
     BotModel,
     DealType,
+    ExchangeOrder,
+    Fill,
     KucoinFutures,
     OrderBase,
     OrderModel,
+    OrderSide,
     OrderStatus,
     OrderType,
     Position,
+    ProtectiveOrder,
     Status,
+    StopDirection,
+    TriggerPriceType,
     convert_to_kucoin_symbol,
     resolve_tick_size,
     stop_limit_price,
 )
+from pybinbot.models.deal import ConditionalCloseOrder
 
 from api.databases.crud.bot_crud import BotTableCrud
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.tables.bot_table import BotTable
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
-from api.exchange_apis.kucoin.futures.utils import (
-    is_order_not_found,
-)
+
+
+def finished_status(order: ExchangeOrder) -> OrderStatus:
+    """A finished order reads as FILLED, the way KuCoin reports "done".
+
+    Binbot's rules then tell a fill from a cancel by the filled size and by
+    whether a cancel was requested, so a finished order whose fill the
+    exchange has not reported yet is not mistaken for a cancel.
+    """
+    if order.status == OrderStatus.CANCELED:
+        return OrderStatus.FILLED
+    return order.status
 
 
 class ProtectiveOrders(KucoinBaseBalance):
@@ -109,7 +116,9 @@ class ProtectiveOrders(KucoinBaseBalance):
         """Return the first exchange fill time for an order, in milliseconds."""
         resolved_fallback = fallback_timestamp or order.timestamp
         try:
-            fills = self.kucoin_futures_api.get_fills(order_id=str(order.order_id))
+            fills = self.kucoin_futures_api.list_fills(
+                self.kucoin_symbol, str(order.order_id)
+            )
         except Exception as exc:
             self.active_bot.add_log(
                 f"Unable to load fill timestamp for order {order.order_id}: {exc}. "
@@ -117,26 +126,9 @@ class ProtectiveOrders(KucoinBaseBalance):
             )
             return resolved_fallback
 
-        matching_fills = [
-            fill
-            for fill in (fills.items or [])
-            if str(fill.order_id) == str(order.order_id)
-        ]
-        trade_timestamps = [
-            int(fill.trade_time) // 1_000_000
-            for fill in matching_fills
-            if fill.trade_time is not None
-        ]
-        if trade_timestamps:
-            return max(trade_timestamps) if last_fill else min(trade_timestamps)
-
-        created_timestamps = [
-            int(fill.created_at)
-            for fill in matching_fills
-            if fill.created_at is not None
-        ]
-        if created_timestamps:
-            return max(created_timestamps) if last_fill else min(created_timestamps)
+        fill_timestamps = [fill.time for fill in fills if fill.time > 0]
+        if fill_timestamps:
+            return max(fill_timestamps) if last_fill else min(fill_timestamps)
 
         self.active_bot.add_log(
             f"No matching exchange fill timestamp found for order {order.order_id}. "
@@ -171,21 +163,20 @@ class ProtectiveOrders(KucoinBaseBalance):
         safer than the historical opening quantity after partial exits or ADL.
         """
         try:
-            position = self.kucoin_futures_api.get_futures_position(self.kucoin_symbol)
+            position = self.kucoin_futures_api.get_position(self.kucoin_symbol)
         except Exception as exc:
             self.active_bot.add_log(
                 f"Could not refresh current position quantity from KuCoin: {exc}. "
                 "Using the last confirmed quantity."
             )
         else:
-            raw_position_qty = position.current_qty
-            if raw_position_qty is not None:
-                # KuCoin reports whole contracts, already on the lot grid.
-                live_qty = abs(float(raw_position_qty))
-                self.active_bot.deal.current_position_qty = live_qty
-                if live_qty > 0:
-                    self.active_bot.deal.base_order_size = live_qty
-                return live_qty
+            # None is a confirmed flat position. KuCoin reports whole
+            # contracts, already on the lot grid.
+            live_qty = position.quantity if position is not None else 0.0
+            self.active_bot.deal.current_position_qty = live_qty
+            if live_qty > 0:
+                self.active_bot.deal.base_order_size = live_qty
+            return live_qty
 
         if self.active_bot.deal.current_position_qty > 0:
             return self.active_bot.deal.current_position_qty
@@ -195,45 +186,30 @@ class ProtectiveOrders(KucoinBaseBalance):
         self.active_bot.add_log(
             "Position not found in exchange, cannot update size. ADL might have happened, or position might have been closed without bot's knowledge."
         )
-        side = (
-            GetTradeHistoryReq.SideEnum.BUY
-            if self.active_bot.position == Position.short
-            else GetTradeHistoryReq.SideEnum.SELL
-        )
+        short = self.active_bot.position == Position.short
+        closing_side = OrderSide.buy if short else OrderSide.sell
+        order_side = "buy" if short else "sell"
 
         start_at = self.active_bot.deal.opening_timestamp
         now_ms = int(time() * 1000)
 
         # Fetch both sides so fees can be replaced from authoritative history,
         # rather than added again every time a flat position is reconciled.
-        history: dict[str, GetTradeHistoryItems] = {}
-        page = 1
-        while True:
-            fills = self.kucoin_futures_api.get_fills(
-                symbol=self.kucoin_symbol,
-                start_at=start_at,
-                end_at=now_ms,
-                current_page=page,
-                page_size=100,
+        try:
+            fills = self.kucoin_futures_api.list_fills(
+                self.kucoin_symbol, start_at=start_at, end_at=now_ms
             )
-            for fill in fills.items or []:
-                if (
-                    not fill.trade_id
-                    or not fill.order_id
-                    or fill.side is None
-                    or fill.symbol != self.kucoin_symbol
-                    or float(fill.size or 0) <= 0
-                    or float(fill.price or 0) <= 0
-                ):
-                    raise BinbotErrors("Cannot backfill an incomplete exchange fill")
-                history[fill.trade_id] = fill
-            if page >= (fills.total_page or 1):
-                break
-            page += 1
-        closing_fills: dict[str, list[GetTradeHistoryItems]] = {}
+        except ValueError as exc:
+            raise BinbotErrors("Cannot backfill an incomplete exchange fill") from exc
+        history: dict[str, Fill] = {}
+        for fill in fills:
+            if fill.symbol != self.kucoin_symbol or fill.size <= 0 or fill.price <= 0:
+                raise BinbotErrors("Cannot backfill an incomplete exchange fill")
+            history[fill.trade_id] = fill
+        closing_fills: dict[str, list[Fill]] = {}
         for fill in history.values():
-            if fill.side is not None and fill.side.value == side.value:
-                closing_fills.setdefault(str(fill.order_id), []).append(fill)
+            if fill.side == closing_side:
+                closing_fills.setdefault(fill.order_id, []).append(fill)
         self.active_bot.add_log(
             f"Fetched fills history to check for position updates. Number of fills found: {len(history)}."
         )
@@ -244,11 +220,11 @@ class ProtectiveOrders(KucoinBaseBalance):
                 # Submission can succeed even when its acknowledgement is lost.
                 # Resolve ownership before an unmatched fill disables recovery.
                 try:
-                    details = self.kucoin_futures_api.retrieve_order_by_client_oid(
-                        intent.client_oid
+                    details = self.kucoin_futures_api.get_order(
+                        self.kucoin_symbol, client_oid=intent.client_oid
                     )
                     if (
-                        not details.id
+                        details is None
                         or details.client_oid != intent.client_oid
                         or details.symbol != self.kucoin_symbol
                     ):
@@ -261,23 +237,12 @@ class ProtectiveOrders(KucoinBaseBalance):
                         f"{intent.client_oid} is resolved: {exc}"
                     )
                     return bot
-                intent.order_id = str(details.id)
+                intent.order_id = details.order_id
                 self.controller.save(bot)
             for order_id, executions in closing_fills.items():
-                quantity = sum(float(fill.size or 0) for fill in executions)
-                price = (
-                    sum(
-                        float(fill.size or 0) * float(fill.price or 0)
-                        for fill in executions
-                    )
-                    / quantity
-                )
-                executed_at = max(
-                    int(fill.trade_time) // 1_000_000
-                    if fill.trade_time is not None
-                    else int(fill.created_at or 0)
-                    for fill in executions
-                )
+                quantity = sum(fill.size for fill in executions)
+                price = sum(fill.size * fill.price for fill in executions) / quantity
+                executed_at = max(fill.time for fill in executions)
                 order = next(
                     (row for row in bot.orders if str(row.order_id) == order_id), None
                 )
@@ -299,13 +264,11 @@ class ProtectiveOrders(KucoinBaseBalance):
                         stop_price=owned_intent.stop_price
                         if owned_intent is not None
                         else 0,
-                        order_type=first.order_type.value
-                        if first.order_type is not None
-                        else "market",
+                        order_type=first.order_type or "market",
                         time_in_force="GTC",
                         pair=self.kucoin_symbol,
                         timestamp=executed_at,
-                        order_side=side.value,
+                        order_side=order_side,
                         qty=quantity,
                         price=price,
                         status=(
@@ -337,12 +300,12 @@ class ProtectiveOrders(KucoinBaseBalance):
                     bot.deal.closing_timestamp, executed_at
                 )
             self.active_bot.deal.closing_qty = sum(
-                float(fill.size or 0)
+                fill.size
                 for executions in closing_fills.values()
                 for fill in executions
             )
             self.active_bot.deal.total_commissions = sum(
-                float(fill.fee or 0) for fill in history.values()
+                fill.fee for fill in history.values()
             )
             self.active_bot.deal.current_position_qty = 0
             self.active_bot.add_log(
@@ -359,7 +322,7 @@ class ProtectiveOrders(KucoinBaseBalance):
 
         return self.active_bot
 
-    def _is_take_profit_stop(self, order: GetStopOrderListItems) -> bool:
+    def _is_take_profit_stop(self, order: ProtectiveOrder) -> bool:
         """The exchange stop order triggers on the take profit side of the price.
 
         A long's stop loss triggers downward and its take profit upward; a short
@@ -367,11 +330,11 @@ class ProtectiveOrders(KucoinBaseBalance):
         take profit.
         """
         take_profit_direction = (
-            GetStopOrderListItems.StopEnum.DOWN
+            StopDirection.down
             if self.active_bot.position == Position.short
-            else GetStopOrderListItems.StopEnum.UP
+            else StopDirection.up
         )
-        return order.stop == take_profit_direction
+        return order.trigger_direction == take_profit_direction
 
     def _bot_known_stop_order(
         self,
@@ -414,7 +377,7 @@ class ProtectiveOrders(KucoinBaseBalance):
         Quantity is ``None`` when KuCoin omits it.
         """
         try:
-            stop_orders = self.kucoin_futures_api.get_all_stop_loss_orders(
+            stop_orders = self.kucoin_futures_api.list_protective_orders(
                 self.kucoin_symbol
             )
         except Exception as exc:
@@ -426,23 +389,20 @@ class ProtectiveOrders(KucoinBaseBalance):
 
         # The take profit is a stop order too, on the opposite side of the
         # price. Without an id, only the stop loss side is wanted.
-        matching_orders: list[GetStopOrderListItems] = [
+        matching_orders: list[ProtectiveOrder] = [
             order for order in stop_orders if not self._is_take_profit_stop(order)
         ]
         if order_id is not None:
             matching_orders = [
-                order for order in stop_orders if str(order.id or "") == order_id
+                order for order in stop_orders if order.order_id == order_id
             ]
 
         if not matching_orders:
             return True, None, None
 
         for order in matching_orders:
-            stop_price = float(order.stop_price or 0)
-            if stop_price > 0:
-                raw_qty = order.size
-                qty = abs(float(raw_qty)) if raw_qty is not None else None
-                return True, stop_price, qty
+            if order.trigger_price > 0:
+                return True, order.trigger_price, order.size
         return True, None, None
 
     def place_conditional_close(
@@ -450,20 +410,18 @@ class ProtectiveOrders(KucoinBaseBalance):
     ) -> OrderModel | None:
         """Persist identity; resolve lost acknowledgements before conditional retry."""
         intent = self.active_bot.deal.conditional_close_order
-        details = None
+        details: ExchangeOrder | None = None
         if intent is not None:
-            try:
-                details = (
-                    self.kucoin_futures_api.retrieve_order(intent.order_id)
-                    if intent.order_id is not None
-                    else self.kucoin_futures_api.retrieve_order_by_client_oid(
-                        intent.client_oid
-                    )
+            details = (
+                self.kucoin_futures_api.get_order(
+                    self.kucoin_symbol, order_id=intent.order_id
                 )
-            except RestError as exc:
-                missing = is_order_not_found(exc)
-                if not missing:
-                    raise
+                if intent.order_id is not None
+                else self.kucoin_futures_api.get_order(
+                    self.kucoin_symbol, client_oid=intent.client_oid
+                )
+            )
+            if details is None:
                 now_ms = int(time() * 1000)
                 if intent.not_found_count == 0:
                     intent.not_found_since_ms = now_ms
@@ -489,7 +447,7 @@ class ProtectiveOrders(KucoinBaseBalance):
             self.controller.save(self.active_bot)
         if details is not None:
             response = OrderBase(
-                order_id=str(details.id),
+                order_id=details.order_id,
                 client_oid=intent.client_oid,
                 requested_qty=intent.requested_qty,
                 stop_price=intent.stop_price,
@@ -499,10 +457,10 @@ class ProtectiveOrders(KucoinBaseBalance):
                 order_side="buy"
                 if self.active_bot.position == Position.short
                 else "sell",
-                price=float(details.avg_deal_price or 0),
-                qty=float(details.filled_size or 0),
-                timestamp=int(details.created_at or 0),
-                status=OrderStatus.map_from_kucoin_status(details.status.value),
+                price=details.avg_price,
+                qty=details.filled_size,
+                timestamp=details.created_at,
+                status=finished_status(details),
                 deal_type=intent.deal_type,
             )
         else:
@@ -510,10 +468,9 @@ class ProtectiveOrders(KucoinBaseBalance):
             intent.not_found_since_ms = 0
             self.controller.save(self.active_bot)
             short = self.active_bot.position == Position.short
-            response = self.kucoin_futures_api.place_futures_order(
+            response = self.kucoin_futures_api.place_futures_stop_limit_order(
                 symbol=self.kucoin_symbol,
-                side=AddOrderReq.SideEnum.BUY if short else AddOrderReq.SideEnum.SELL,
-                order_type=OrderType.limit,
+                side=OrderSide.buy if short else OrderSide.sell,
                 price=stop_limit_price(
                     intent.stop_price,
                     self.active_bot.position,
@@ -521,10 +478,9 @@ class ProtectiveOrders(KucoinBaseBalance):
                 ),
                 size=intent.requested_qty,
                 leverage=self.active_bot.futures_leverage,
-                stop=AddOrderReq.StopEnum.UP if short else AddOrderReq.StopEnum.DOWN,
+                stop=StopDirection.up if short else StopDirection.down,
                 stop_price=intent.stop_price,
-                stop_price_type=AddOrderReq.StopPriceTypeEnum.TRADE_PRICE,
-                reduce_only=True,
+                stop_price_type=TriggerPriceType.trade_price,
                 client_oid=intent.client_oid,
             )
         intent.order_id = str(response.order_id)
@@ -572,10 +528,15 @@ class ProtectiveOrders(KucoinBaseBalance):
             self.active_bot.deal.conditional_close_order if owns_stop_intent else None
         )
         if intent is not None and intent.order_id is None:
-            details = self.kucoin_futures_api.retrieve_order_by_client_oid(
-                intent.client_oid
+            known = self.kucoin_futures_api.get_order(
+                self.kucoin_symbol, client_oid=intent.client_oid
             )
-            intent.order_id = str(details.id)
+            if known is None:
+                raise BinbotErrors(
+                    f"Conditional close {intent.client_oid} is not known to the "
+                    "exchange yet; deferring its cancellation"
+                )
+            intent.order_id = known.order_id
         owned: dict[str, OrderModel | None] = {
             str(order.order_id): order
             for order in self.active_bot.orders
@@ -602,8 +563,8 @@ class ProtectiveOrders(KucoinBaseBalance):
                 self.active_bot.deal.conditional_close_order = None
             return
         untriggered = {
-            str(order.id)
-            for order in self.kucoin_futures_api.get_all_stop_loss_orders(
+            order.order_id
+            for order in self.kucoin_futures_api.list_protective_orders(
                 self.kucoin_symbol
             )
         }
@@ -619,60 +580,58 @@ class ProtectiveOrders(KucoinBaseBalance):
                 # Older NEW rows used qty for the requested stop size.
                 recorded_filled_quantity = local_order.qty
             known_filled_quantity = recorded_filled_quantity
-            stop_cancellation = None
-            standard_cancellation = None
+            acknowledged = False
             if order_id in untriggered:
-                stop_cancellation = (
-                    self.kucoin_futures_api.batch_cancel_stop_loss_orders([order_id])
+                acknowledged = (
+                    order_id
+                    in self.kucoin_futures_api.cancel_protective_orders(
+                        self.kucoin_symbol, [order_id]
+                    )
                 )
             else:
-                details = self.kucoin_futures_api.retrieve_order(order_id)
-                known_filled_quantity = max(
-                    known_filled_quantity, float(details.filled_size or 0)
+                details = self.kucoin_futures_api.get_order(
+                    self.kucoin_symbol, order_id=order_id
                 )
+                if details is None:
+                    raise BinbotErrors(
+                        f"Conditional close {order_id} is not known to the exchange; "
+                        "deferring replacement/exit"
+                    )
+                known_filled_quantity = max(known_filled_quantity, details.filled_size)
                 if details.is_active:
-                    standard_cancellation = (
-                        self.kucoin_futures_api.cancel_futures_order(order_id)
+                    acknowledged = self.kucoin_futures_api.cancel_order(
+                        self.kucoin_symbol, order_id
                     )
-            try:
-                details = self.kucoin_futures_api.retrieve_order(order_id)
-            except RestError as exc:
-                missing = is_order_not_found(exc)
-                # Batch cancellation uses "200" per order; "200000" belongs
-                # to the outer response envelope.
-                acknowledged = (
-                    stop_cancellation is not None
-                    and any(
-                        str(result.order_id) == order_id and str(result.code) == "200"
-                        for result in stop_cancellation.data or []
+            details = self.kucoin_futures_api.get_order(
+                self.kucoin_symbol, order_id=order_id
+            )
+            if details is None:
+                if not acknowledged:
+                    raise BinbotErrors(
+                        f"Conditional close {order_id} is not known to the exchange "
+                        "and its cancellation was not acknowledged"
                     )
-                ) or (
-                    standard_cancellation is not None
-                    and order_id in (standard_cancellation.cancelled_order_ids or [])
-                )
-                if not missing or not acknowledged:
-                    raise
                 # The detail endpoint can temporarily lose an untriggered stop
                 # after cancellation. An acknowledgement alone is insufficient:
                 # verify removal and check history for a fill racing the cancel.
                 if any(
-                    str(order.id) == order_id
-                    for order in self.kucoin_futures_api.get_all_stop_loss_orders(
+                    order.order_id == order_id
+                    for order in self.kucoin_futures_api.list_protective_orders(
                         self.kucoin_symbol
                     )
                 ):
                     raise BinbotErrors(
                         "Conditional close cancellation is not confirmed; deferring replacement/exit"
-                    ) from exc
+                    )
                 filled_quantity, _, _ = self.kucoin_futures_api.get_order_execution(
-                    order_id
+                    order_id, self.kucoin_symbol
                 )
             else:
                 if details.is_active:
                     raise BinbotErrors(
                         "Conditional close cancellation is not confirmed; deferring replacement/exit"
                     )
-                filled_quantity = float(details.filled_size or 0)
+                filled_quantity = details.filled_size
             if max(known_filled_quantity, filled_quantity) > recorded_filled_quantity:
                 raise BinbotErrors(
                     "Conditional close filled during cancellation; reconcile its fills before another exit"

@@ -1,9 +1,6 @@
-from decimal import Decimal, ROUND_DOWN
+from decimal import ROUND_DOWN, Decimal
 from uuid import uuid4
 
-
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
-from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
     BinbotErrors,
     BotModel,
@@ -11,31 +8,33 @@ from pybinbot import (
     EntryMode,
     OrderBase,
     OrderModel,
+    OrderSide,
     OrderStatus,
-    OrderType,
     Position,
     Status,
+    TimeInForce,
     floor_price_to_tick,
     round_numbers,
 )
 
 from api.deals.conditional_entry import ConditionalEntry
-from api.tools.utils import submission_guard
 from api.exchange_apis.kucoin.futures.balance import KucoinFuturesBalance
 from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
 from api.exchange_apis.kucoin.futures.order_execution import OrderExecution
+from api.exchange_apis.kucoin.futures.protective_orders import finished_status
 from api.exchange_apis.kucoin.futures.utils import (
     planned_invalidation_price,
     position_direction,
     stop_loss_base_price,
 )
-from api.tools.price_grid import protective_stop_price, take_profit_price, to_decimal
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
     TOP_GAINER_EARLY_MOMENTUM_PENDING_ENTRY_CANDLES,
     TOP_GAINER_FAILURE_REVERSAL_ALGO,
     TOP_GAINER_FAILURE_REVERSAL_PENDING_ENTRY_TTL_MS,
 )
+from api.tools.price_grid import protective_stop_price, take_profit_price, to_decimal
+from api.tools.utils import submission_guard
 
 
 class KucoinPositionDeal(OrderExecution):
@@ -265,33 +264,30 @@ class KucoinPositionDeal(OrderExecution):
         self, client_oid: str
     ) -> tuple[OrderBase, float, float] | None:
         """Adopt the original exchange identity after an ambiguous acknowledgement."""
-        try:
-            details = self.kucoin_futures_api.retrieve_order_by_client_oid(client_oid)
-        except RestError as exc:
-            if str(exc.response.code) == "100001" or "getOrder.orderNotExist" in str(
-                exc.response.message
-            ):
-                self.active_bot.add_log(
-                    "Entry acknowledgement unresolved; retaining clientOid without resubmitting."
-                )
-                self.active_bot.status = Status.pending
-                self.controller.save(self.active_bot)
-                return None
-            raise
-        contracts = float(details.size or 0)
-        entry_limit_price = float(details.price or 0)
+        details = self.kucoin_futures_api.get_order(
+            self.kucoin_symbol, client_oid=client_oid
+        )
+        if details is None:
+            self.active_bot.add_log(
+                "Entry acknowledgement unresolved; retaining clientOid without resubmitting."
+            )
+            self.active_bot.status = Status.pending
+            self.controller.save(self.active_bot)
+            return None
+        contracts = details.size
+        entry_limit_price = details.price
         order = OrderBase(
-            order_id=str(details.id),
+            order_id=details.order_id,
             client_oid=client_oid,
             requested_qty=contracts,
             pair=self.kucoin_symbol,
             order_type="limit",
             time_in_force="GTC",
             order_side="sell" if self.active_bot.position == Position.short else "buy",
-            price=float(details.avg_deal_price or 0),
-            qty=float(details.filled_size or 0),
-            timestamp=int(details.created_at or 0),
-            status=OrderStatus.map_from_kucoin_status(details.status.value),
+            price=details.avg_price,
+            qty=details.filled_size,
+            timestamp=details.created_at,
+            status=finished_status(details),
             deal_type=DealType.base_order,
         )
         return order, contracts, entry_limit_price
@@ -403,16 +399,15 @@ class KucoinPositionDeal(OrderExecution):
         self.active_bot.status = Status.pending
         self.active_bot.deal.entry_client_oid = client_oid
         self.controller.save(self.active_bot)
-        return self.kucoin_futures_api.place_futures_order(
+        return self.kucoin_futures_api.place_futures_limit_order(
             symbol=self.kucoin_symbol,
-            side=AddOrderReq.SideEnum.SELL
+            side=OrderSide.sell
             if self.active_bot.position == Position.short
-            else AddOrderReq.SideEnum.BUY,
+            else OrderSide.buy,
             size=contracts,
             leverage=self.active_bot.futures_leverage,
-            order_type=OrderType.limit,
             price=price,
-            time_in_force=AddOrderReq.TimeInForceEnum.GOOD_TILL_CANCELED,
+            time_in_force=TimeInForce.gtc,
             post_only=post_only,
             reduce_only=False,
             client_oid=client_oid,
