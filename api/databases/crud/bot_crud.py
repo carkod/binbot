@@ -278,12 +278,14 @@ class BotTableCrud:
             )
 
         with get_db_session(self._external_session) as s:
+            # The settings, never the request, say where a bot trades.
+            new_bot.exchange_id = AutotradeCrud(s).get_settings().exchange_id
             if data.market_type == MarketType.FUTURES:
                 symbol = s.get(SymbolTable, data.pair)
                 if symbol is not None:
                     if "futures_leverage" not in data.model_fields_set:
                         new_bot.futures_leverage = symbol.futures_leverage
-                    self.cap_leverage_to_exchange(s, new_bot, symbol)
+                    self.cap_leverage_to_exchange(new_bot, symbol)
             s.add(new_bot)
             s.flush()
             if self._commit:
@@ -294,19 +296,17 @@ class BotTableCrud:
         return new_bot
 
     @staticmethod
-    def cap_leverage_to_exchange(
-        session: Session, bot: BotTable, symbol: SymbolTable
-    ) -> None:
+    def cap_leverage_to_exchange(bot: BotTable, symbol: SymbolTable) -> None:
         """Lower the bot's leverage to the most its market allows.
 
-        The market's limit comes from the symbol link of the configured
-        exchange (Hyperliquid lists it per market, for example 3x on GALA).
+        The market's limit comes from the symbol link of the bot's exchange
+        (Hyperliquid lists it per market, for example 3x on GALA).
         A higher leverage would be refused when the leverage is set before
         the entry. Lowering it keeps margin per contract higher, so notional
         and the stop's risk budget only shrink. KuCoin links report no
         limit, so KuCoin bots keep their leverage.
         """
-        exchange_id = AutotradeCrud(session).get_settings().exchange_id
+        exchange_id = bot.exchange_id
         max_leverage = next(
             (
                 link.max_leverage
