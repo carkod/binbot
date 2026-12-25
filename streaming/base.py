@@ -1,8 +1,8 @@
 from pybinbot import (
     BotModel,
     ExchangeId,
+    FuturesExchange,
     KucoinApi,
-    KucoinFutures,
     KucoinKlineIntervals,
     MarketType,
     Position,
@@ -15,9 +15,14 @@ from api.databases.crud.bot_crud import BotTableCrud
 from api.databases.crud.grid_ladder_crud import GridLadderCrud
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.utils import get_db_session
+from api.exchange_apis.futures_exchange import futures_exchange
 from api.tools.config import Config
 from streaming.kucoin_rate_limiter import KucoinRateLimiter
 from streaming.swing_protection import SwingProtectionFeed
+
+
+# Exchanges whose futures bots streaming can run.
+STREAMING_EXCHANGES = frozenset({ExchangeId.KUCOIN, ExchangeId.HYPERLIQUID})
 
 
 class BaseStreaming:
@@ -29,9 +34,9 @@ class BaseStreaming:
         self.autotrade_crud = AutotradeCrud()
         self.autotrade_settings = self.autotrade_crud.get_settings()
         self.exchange = ExchangeId(self.autotrade_settings.exchange_id)
-        if self.exchange != ExchangeId.KUCOIN:
+        if self.exchange not in STREAMING_EXCHANGES:
             raise NotImplementedError(
-                "Binance streaming is not supported; configure KuCoin"
+                f"Streaming is not implemented for {self.exchange.value}"
             )
         self.config = Config()
         self.telegram_delivery = TelegramDelivery()
@@ -40,14 +45,10 @@ class BaseStreaming:
             secret=self.config.kucoin_secret,
             passphrase=self.config.kucoin_passphrase,
         )
-        self.kucoin_futures_api = KucoinFutures(
-            key=self.config.kucoin_key,
-            secret=self.config.kucoin_secret,
-            passphrase=self.config.kucoin_passphrase,
-        )
+        self.futures_api: FuturesExchange = futures_exchange(self.exchange, self.config)
         self.kucoin_rate_limiter = KucoinRateLimiter()
-        self.swing_protection_feed = SwingProtectionFeed(self.kucoin_futures_api)
-        for api in (self.kucoin_api, self.kucoin_futures_api):
+        self.swing_protection_feed = SwingProtectionFeed(self.futures_api)
+        for api in (self.kucoin_api, self.futures_api):
             transport_option = getattr(api, "http_transport_option", None)
             if transport_option is not None:
                 transport_option.interceptors.append(self.kucoin_rate_limiter)
@@ -55,11 +56,19 @@ class BaseStreaming:
         self.symbols_crud = SymbolsCrud()
         with get_db_session() as session:
             self.active_grid_ladder_pairs = GridLadderCrud(session).get_active_symbols()
-        self.benchmark_symbol = (
-            "BTC-USDT"
-            if self.autotrade_settings.fiat == "BTC"
-            else f"BTC-{self.autotrade_settings.fiat}"
-        )
+        # BTC candles that indicators compare each symbol against: KuCoin
+        # reads its spot pair, other exchanges their own BTC contract.
+        self.benchmark_api: KucoinApi | FuturesExchange
+        if self.exchange == ExchangeId.KUCOIN:
+            self.benchmark_api = self.kucoin_api
+            self.benchmark_symbol = (
+                "BTC-USDT"
+                if self.autotrade_settings.fiat == "BTC"
+                else f"BTC-{self.autotrade_settings.fiat}"
+            )
+        else:
+            self.benchmark_api = self.futures_api
+            self.benchmark_symbol = "BTC"
 
         self.interval = KucoinKlineIntervals.FIFTEEN_MINUTES
 

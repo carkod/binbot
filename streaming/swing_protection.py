@@ -2,7 +2,7 @@
 
 from concurrent.futures import Future, ThreadPoolExecutor
 
-from pybinbot import KucoinFutures, Position
+from pybinbot import FuturesExchange, Position
 from pybinbot.strategy.swing_protection import (
     PROTECTION_LOOKBACK_MS,
     SwingProtection,
@@ -18,7 +18,7 @@ class SwingProtectionFeed:
     or missing history leaves protection with the caller's existing orders.
     """
 
-    def __init__(self, api: KucoinFutures) -> None:
+    def __init__(self, api: FuturesExchange) -> None:
         self.api = api
         self.executor = ThreadPoolExecutor(
             max_workers=2, thread_name_prefix="protection-candles"
@@ -62,7 +62,7 @@ class SwingProtectionFeed:
                 if sum(not future.done() for future in self.requests.values()) >= 2:
                     return None
                 self.requests[key] = self.executor.submit(
-                    self.api.get_klines,
+                    self.api.get_ui_klines,
                     symbol=symbol,
                     interval=f"{interval}min",
                     limit=PROTECTION_LOOKBACK_MS // interval_ms + 1,

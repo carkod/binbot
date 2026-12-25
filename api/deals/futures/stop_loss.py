@@ -12,8 +12,8 @@ from pybinbot import (
     stop_limit_price,
 )
 
-from api.exchange_apis.kucoin.futures.protective_orders import ProtectiveOrders
-from api.exchange_apis.kucoin.futures.utils import (
+from api.deals.futures.protective_orders import ProtectiveOrders
+from api.deals.futures.utils import (
     TRAILING_STOP_REPLACE_COOLDOWN_MS,
     stop_loss_base_price,
     trailing_stop_replace_on_cooldown,
@@ -246,8 +246,8 @@ class StopLoss(ProtectiveOrders):
         # persist their clientOid before placing an order, so a lost response
         # can be recovered without creating another identity.
         try:
-            exchange_stop_orders = self.kucoin_futures_api.list_protective_orders(
-                self.kucoin_symbol
+            exchange_stop_orders = self.futures_api.list_protective_orders(
+                self.exchange_symbol
             )
         except Exception:
             exchange_stop_orders = []
@@ -280,7 +280,7 @@ class StopLoss(ProtectiveOrders):
                         timestamp=exchange_order.created_at or int(time() * 1000),
                         order_id=exchange_order_id,
                         deal_type=DealType.stop_loss,
-                        pair=self.kucoin_symbol,
+                        pair=self.exchange_symbol,
                         order_side=order_side,
                         order_type=OrderType.limit,
                         price=0,
@@ -336,8 +336,8 @@ class StopLoss(ProtectiveOrders):
         intent = self.active_bot.deal.conditional_close_order
         if intent is None or intent.order_id is None:
             return False
-        details = self.kucoin_futures_api.get_order(
-            self.kucoin_symbol, order_id=intent.order_id
+        details = self.futures_api.get_order(
+            self.exchange_symbol, order_id=intent.order_id
         )
         if details is None:
             return False
@@ -399,7 +399,7 @@ class StopLoss(ProtectiveOrders):
             return self.active_bot
 
         if position_qty is None:
-            position = self.kucoin_futures_api.get_position(self.kucoin_symbol)
+            position = self.futures_api.get_position(self.exchange_symbol)
             if position is None:
                 self.active_bot = self.backfill_position_from_fills()
                 return self.active_bot

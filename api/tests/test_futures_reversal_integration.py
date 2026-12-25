@@ -18,7 +18,7 @@ from tests.fixtures.contract_spec import kucoin_contract
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
 from api.databases.tables.recovery_bot_table import RecoveryBotTable
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from streaming.base import BaseStreaming
 from streaming.lifecycle import Lifecycle
 from tests.fixtures.mock_bot_table import make_mock_bot_active_model
@@ -114,11 +114,11 @@ class DummyResponse:
 
 def make_position_deal(bot, futures_api):
     controller = DummyController()
-    execution = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
+    execution = cast(Any, FuturesPositionDeal.__new__(FuturesPositionDeal))
     execution.active_bot = bot
     execution.controller = controller
-    execution.kucoin_futures_api = futures_api
-    execution.kucoin_symbol = "BTCUSDTM"
+    execution.futures_api = futures_api
+    execution.exchange_symbol = "BTCUSDTM"
     execution.symbol_info = type(
         "SymbolInfo",
         (),

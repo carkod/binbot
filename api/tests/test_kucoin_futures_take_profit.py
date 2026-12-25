@@ -52,7 +52,7 @@ def _take_profit_deal(position: Position = Position.long, **kwargs) -> Any:
     bot.deal.take_profit_price = TARGETS[position]
     deal.current_position_quantity = lambda: 10
     # KuCoin does not know the take profit's client ID yet.
-    deal.kucoin_futures_api.get_order = OrderLookups(deal.kucoin_symbol)
+    deal.futures_api.get_order = OrderLookups(deal.exchange_symbol)
     return deal
 
 
@@ -110,7 +110,7 @@ def test_native_take_profit_is_a_reduce_only_conditional_limit_at_the_target(
         return _placed_response()
 
     # The stop-limit method is reduce-only on every exchange.
-    deal.kucoin_futures_api.place_futures_stop_limit_order = place_stop_limit_order
+    deal.futures_api.place_futures_stop_limit_order = place_stop_limit_order
 
     deal.place_take_profit(10)
 
@@ -132,21 +132,21 @@ def test_native_take_profit_is_not_placed_while_trailing() -> None:
     the fixed percentage when trailing is switched on."""
     deal = _take_profit_deal()
     deal.active_bot.trailing = True
-    deal.kucoin_futures_api.place_futures_stop_limit_order = Mock()
+    deal.futures_api.place_futures_stop_limit_order = Mock()
 
     deal.reconcile_take_profit()
 
-    deal.kucoin_futures_api.place_futures_stop_limit_order.assert_not_called()
+    deal.futures_api.place_futures_stop_limit_order.assert_not_called()
 
 
 def test_accepted_take_profit_stays_new_until_order_updates_confirms_execution() -> (
     None
 ):
     deal = _take_profit_deal()
-    deal.kucoin_futures_api.place_futures_stop_limit_order = Mock(
+    deal.futures_api.place_futures_stop_limit_order = Mock(
         return_value=_placed_response(order_id="tp-ack")
     )
-    deal.kucoin_futures_api.get_order = Mock(
+    deal.futures_api.get_order = Mock(
         side_effect=AssertionError("Lookups belong to order_updates")
     )
 
@@ -168,7 +168,7 @@ def test_a_replacement_take_profit_never_reuses_a_cancelled_order_identity() -> 
         oids.append(kwargs["client_oid"])
         return _placed_response()
 
-    deal.kucoin_futures_api.place_futures_stop_limit_order = place_stop_limit_order
+    deal.futures_api.place_futures_stop_limit_order = place_stop_limit_order
     deal.place_take_profit(10)
     deal.active_bot.orders[0].status = OrderStatus.CANCELED
     deal.place_take_profit(10)
@@ -191,7 +191,7 @@ def test_reconcile_cancels_the_take_profit_once_trailing_is_on() -> None:
 def test_reconcile_replaces_a_take_profit_whose_size_drifted() -> None:
     deal = _take_profit_deal()
     deal.active_bot.orders = [_take_profit_row(requested_qty=8)]
-    deal.kucoin_futures_api.list_protective_orders = lambda symbol: [
+    deal.futures_api.list_protective_orders = lambda symbol: [
         _stop_order("tp-1", 102.4, take_profit=True, size=8)
     ]
     cancelled: list[Any] = []
@@ -209,8 +209,8 @@ def test_reconcile_keeps_a_triggered_take_profit_that_is_resting_as_a_limit() ->
     """A triggered stop leaves the stop list while its limit order rests."""
     deal = _take_profit_deal()
     deal.active_bot.orders = [_take_profit_row()]
-    deal.kucoin_futures_api.list_protective_orders = lambda symbol: []
-    deal.kucoin_futures_api.get_order = lambda symbol, order_id=None: _exchange_order(
+    deal.futures_api.list_protective_orders = lambda symbol: []
+    deal.futures_api.get_order = lambda symbol, order_id=None: _exchange_order(
         "tp-1", is_active=True, triggered=True, price=102.4, size=10
     )
     deal.place_take_profit = Mock()
@@ -227,8 +227,8 @@ def test_a_triggered_take_profit_is_replaced_when_the_target_changed() -> None:
     deal = _take_profit_deal()
     deal.active_bot.deal.take_profit_price = 105.0
     deal.active_bot.orders = [_take_profit_row()]
-    deal.kucoin_futures_api.list_protective_orders = lambda symbol: []
-    deal.kucoin_futures_api.get_order = lambda symbol, order_id=None: _exchange_order(
+    deal.futures_api.list_protective_orders = lambda symbol: []
+    deal.futures_api.get_order = lambda symbol, order_id=None: _exchange_order(
         "tp-1", is_active=True, triggered=True, price=102.4, size=10
     )
     cancelled: list[Any] = []
@@ -263,7 +263,7 @@ def test_a_filled_entry_gets_its_take_profit_while_the_bot_is_still_pending() ->
         return _placed_response()
 
     # The stop-limit method is reduce-only on every exchange.
-    deal.kucoin_futures_api.place_futures_stop_limit_order = place_stop_limit_order
+    deal.futures_api.place_futures_stop_limit_order = place_stop_limit_order
 
     bot = deal.open_deal()
 
@@ -278,7 +278,7 @@ def test_activation_places_take_profit_after_order_updates_records_cancellation(
     deal = _take_profit_deal()
     row = _take_profit_row(status=OrderStatus.CANCELED)
     deal.active_bot.orders = [row]
-    deal.kucoin_futures_api.get_order = Mock(
+    deal.futures_api.get_order = Mock(
         side_effect=AssertionError("Lookups belong to order_updates")
     )
     deal.place_take_profit = Mock()
@@ -321,14 +321,14 @@ def test_filled_entry_stays_active_when_native_protection_submission_fails(
 
 def test_stop_loss_reconciliation_ignores_the_take_profit_stop_order() -> None:
     deal = _take_profit_deal()
-    deal.kucoin_futures_api.list_protective_orders = lambda symbol: [
+    deal.futures_api.list_protective_orders = lambda symbol: [
         _stop_order("tp-1", 102.4, take_profit=True, size=10),
         _stop_order("sl-1", 98, size=10),
     ]
 
     assert deal._exchange_stop_loss_details() == (True, 98.0, 10.0)
 
-    deal.kucoin_futures_api.list_protective_orders = lambda symbol: [
+    deal.futures_api.list_protective_orders = lambda symbol: [
         _stop_order("tp-1", 102.4, take_profit=True, size=10),
     ]
 
@@ -350,7 +350,7 @@ def test_cancelling_the_take_profit_leaves_the_stop_loss_identity_alone() -> Non
     )
     deal.active_bot.orders = [stop_loss_row, _take_profit_row()]
     cancelled: list[list[str]] = []
-    deal.kucoin_futures_api.list_protective_orders = lambda symbol: [
+    deal.futures_api.list_protective_orders = lambda symbol: [
         _stop_order("tp-1", 102.4, take_profit=True, size=10),
         _stop_order("sl-1", 98, size=10),
     ]
@@ -359,8 +359,8 @@ def test_cancelling_the_take_profit_leaves_the_stop_loss_identity_alone() -> Non
         cancelled.append(list(ids))
         return list(ids)
 
-    deal.kucoin_futures_api.cancel_protective_orders = cancel_protective_orders
-    deal.kucoin_futures_api.get_order = lambda symbol, order_id=None: _exchange_order(
+    deal.futures_api.cancel_protective_orders = cancel_protective_orders
+    deal.futures_api.get_order = lambda symbol, order_id=None: _exchange_order(
         order_id,
         status=OrderStatus.CANCELED,
         is_active=False,
@@ -389,7 +389,7 @@ def test_a_partial_take_profit_fill_is_blended_into_a_panic_close() -> None:
                 row.status = OrderStatus.CANCELED
 
     deal.cancel_current_sl = cancel_current_sl
-    deal.kucoin_futures_api.get_position = lambda symbol: _position(6)
+    deal.futures_api.get_position = lambda symbol: _position(6)
     deal._close_with_market_fallback = lambda side, qty, market_only=False: [
         (_placed_response(order_id="close-1", qty=6, price=99.0), 6.0, 99.0)
     ]

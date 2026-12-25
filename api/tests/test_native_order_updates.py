@@ -53,14 +53,14 @@ def native_order():
     crud.save(bot)
     deal.controller = BotTableCrud(runtime_only=True)
     deal.matching_exchange_fill_timestamp = Mock(return_value=2000)
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order = Mock(return_value=_placed_response())
     api.get_position = Mock(return_value=_position(6))
     position = cast(Any, FuturesPosition.__new__(FuturesPosition))
     position.execution = deal
     position.base_streaming = SimpleNamespace(
         exchange=ExchangeId.KUCOIN,
-        kucoin_futures_api=api,
+        futures_api=api,
         interval=SimpleNamespace(get_ms=lambda: 900_000),
     )
     position.price_precision = 2
@@ -73,7 +73,7 @@ def test_order_updates_recovers_lost_ack_and_includes_partial_fill_in_panic_clos
     native_order,
 ):
     position, deal, crud = native_order
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
 
     def submit(**kwargs):
         # The existing row is saved before the HTTP request can lose its response.
@@ -131,7 +131,7 @@ def test_order_updates_recovers_lost_ack_and_includes_partial_fill_in_panic_clos
 
 def test_rejected_take_profit_is_logged_and_does_not_block_panic_close(native_order):
     position, deal, crud = native_order
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = KucoinOrderRejected(
         RestResponse(code="300003", message="Balance not enough"), "Balance not enough"
     )
@@ -173,7 +173,7 @@ def test_native_close_stays_active_until_remaining_protection_cancellation_is_co
     )
     live = [True]
     cancel_attempts = []
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
 
     def details(order_id):
         if order_id == filled_id:
@@ -237,7 +237,7 @@ def test_recovery_handoff_waits_for_the_source_take_profit_to_be_resolved(native
     bot.orders.append(
         _take_profit_row(order_id=stop_id, deal_type=DealType.stop_loss, stop_price=98)
     )
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = TimeoutError(
         "Submission response lost"
     )
@@ -271,7 +271,7 @@ def test_activation_after_rejection_uses_a_new_identity_and_keeps_rejection_hist
     native_order,
 ):
     position, deal, crud = native_order
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = KucoinOrderRejected(
         RestResponse(code="300003", message="Balance not enough"), "Balance not enough"
     )
@@ -292,7 +292,7 @@ def test_pending_entry_is_selected_after_the_previous_trade_completed(
 ):
     position, deal, crud = native_order
     bot = deal.active_bot
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = TimeoutError("response lost")
     deal.place_take_profit(10)
     bot.status = Status.completed
@@ -327,7 +327,7 @@ def test_pending_take_profit_edits_are_logged_after_stop_updates_and_reported_as
     bot = deal.active_bot
     bot.take_profit = 5
     deal.recompute_derived_prices()
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = TimeoutError("response lost")
     deal.place_take_profit(10)
     original = bot.orders[-1].model_copy(deep=True)
@@ -366,7 +366,7 @@ def test_pending_take_profit_is_logged_after_stop_cancellation_and_does_not_bloc
         order_id=f"stop-{bot.id}", deal_type=DealType.stop_loss, stop_price=98
     )
     bot.orders.append(stop)
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = TimeoutError("response lost")
     deal.place_take_profit(10)
     pending = bot.orders[-1]
@@ -399,7 +399,7 @@ def test_panic_close_proceeds_before_ack_and_later_reconciles_the_earlier_partia
 ):
     position, deal, crud = native_order
     bot = deal.active_bot
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = TimeoutError("response lost")
     deal.place_take_profit(10)
     api.get_position.return_value = _position(6)
@@ -443,7 +443,7 @@ def test_stop_fill_cleans_up_a_lost_ack_take_profit_even_when_lookup_is_delayed(
     bot.orders.append(
         _take_profit_row(order_id=stop_id, deal_type=DealType.stop_loss, stop_price=98)
     )
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = TimeoutError("response lost")
     deal.place_take_profit(10)
     client_id = bot.orders[-1].client_oid
@@ -504,7 +504,7 @@ def test_stop_fill_cleans_up_a_lost_ack_take_profit_even_when_lookup_is_delayed(
 
     assert not live[0]
     assert deal.active_bot.status == Status.completed
-    api.cancel_order.assert_called_once_with(deal.kucoin_symbol, tp_id)
+    api.cancel_order.assert_called_once_with(deal.exchange_symbol, tp_id)
     assert api.get_order.by_client_oid.call_args.args[0] == client_id
     assert crud.get_active_for_symbol(bot.pair) is None
 
@@ -513,7 +513,7 @@ def test_absent_take_profit_submission_expires_without_losing_its_client_identit
     native_order, monkeypatch
 ):
     position, deal, crud = native_order
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = TimeoutError("response lost")
     deal.place_take_profit(10)
     bot = deal.active_bot
@@ -554,7 +554,7 @@ def test_a_lost_take_profit_found_after_it_triggered_is_adopted_with_its_partial
     native_order,
 ):
     position, deal, crud = native_order
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = TimeoutError("response lost")
     deal.place_take_profit(10)
     pending = deal.active_bot.orders[-1]
@@ -587,7 +587,7 @@ def test_a_lost_take_profit_found_resting_is_adopted_without_a_resubmission(
     native_order,
 ):
     position, deal, crud = native_order
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = TimeoutError("response lost")
     deal.place_take_profit(10)
     pending = deal.active_bot.orders[-1]
@@ -620,7 +620,7 @@ def test_a_failed_take_profit_lookup_keeps_its_pending_identity_and_reconciles_t
 ):
     position, deal, crud = native_order
     bot = deal.active_bot
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     stop_id = f"stop-{bot.id}"
     bot.orders.append(
         _take_profit_row(order_id=stop_id, deal_type=DealType.stop_loss, stop_price=98)
@@ -661,7 +661,7 @@ def test_a_failed_take_profit_lookup_keeps_its_pending_identity_and_reconciles_t
 
 def test_delayed_client_id_lookup_keeps_the_original_new_order(native_order):
     position, deal, crud = native_order
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.place_futures_stop_limit_order.side_effect = TimeoutError("response lost")
     deal.place_take_profit(10)
     pending = deal.active_bot.orders[-1].model_copy(deep=True)
@@ -688,7 +688,7 @@ def test_order_updates_confirms_native_new_order_fill_and_completes_the_bot(
         _take_profit_row(order_id=f"native-{bot.id}", deal_type=deal_type)
     )
     crud.save(bot)
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.get_position.return_value = None
     api.get_order.by_id = Mock(
         return_value=_exchange_order(

@@ -36,8 +36,10 @@ def discover_contracts(contracts: list[dict], registered: set[str]) -> dict[str,
 def load_contracts() -> dict[str, float]:
     settings = AutotradeCrud().get_settings()
     if settings.exchange_id != ExchangeId.KUCOIN:
+        # CVD is collected from KuCoin's trade feed only.
         raise NotImplementedError(
-            "Binance streaming is not supported; configure KuCoin"
+            f"CVD collection is not implemented for "
+            f"{ExchangeId(settings.exchange_id).value}"
         )
     with engine.connect() as connection:
         registered = set(

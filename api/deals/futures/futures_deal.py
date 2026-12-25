@@ -19,10 +19,10 @@ from pybinbot import (
 )
 
 from api.deals.conditional_entry import ConditionalEntry
-from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
-from api.exchange_apis.kucoin.futures.order_execution import OrderExecution
-from api.exchange_apis.kucoin.futures.protective_orders import finished_status
-from api.exchange_apis.kucoin.futures.utils import (
+from api.deals.futures.entry_pricing import EntryPricing
+from api.deals.futures.order_execution import OrderExecution
+from api.deals.futures.protective_orders import finished_status
+from api.deals.futures.utils import (
     planned_invalidation_price,
     position_direction,
     stop_loss_base_price,
@@ -37,7 +37,7 @@ from api.tools.price_grid import protective_stop_price, take_profit_price, to_de
 from api.tools.utils import submission_guard
 
 
-class KucoinPositionDeal(OrderExecution):
+class FuturesPositionDeal(OrderExecution):
     """
     Futures-only deal entry implementation (USDT-M).
 
@@ -94,12 +94,12 @@ class KucoinPositionDeal(OrderExecution):
 
         Returns zero when no account has an available fiat balance.
         """
-        futures_available = self.kucoin_futures_api.get_balance(self.fiat).available
+        futures_available = self.futures_api.get_balance(self.fiat).available
         available_balance = 0.0
 
         if futures_available > 0:
             available_balance = futures_available
-        elif self.kucoin_futures_api.exchange_id == ExchangeId.KUCOIN:
+        elif self.futures_api.exchange_id == ExchangeId.KUCOIN:
             # KuCoin keeps idle funds in its spot main and trade accounts.
             # 2) Fall back to MAIN, then TRADE accounts from spot API snapshot
             result_balances, _, _ = self.compute_balance()
@@ -198,8 +198,8 @@ class KucoinPositionDeal(OrderExecution):
                 available_balance = self.compute_available_balance()
                 pricing = EntryPricing(
                     bot,
-                    self.kucoin_futures_api,
-                    self.kucoin_symbol,
+                    self.futures_api,
+                    self.exchange_symbol,
                     self.contract_spec,
                     self.tick_size,
                     self.controller,
@@ -253,8 +253,8 @@ class KucoinPositionDeal(OrderExecution):
         self, client_oid: str
     ) -> tuple[OrderBase, float, float] | None:
         """Adopt the original exchange identity after an ambiguous acknowledgement."""
-        details = self.kucoin_futures_api.get_order(
-            self.kucoin_symbol, client_oid=client_oid
+        details = self.futures_api.get_order(
+            self.exchange_symbol, client_oid=client_oid
         )
         if details is None:
             self.active_bot.add_log(
@@ -269,7 +269,7 @@ class KucoinPositionDeal(OrderExecution):
             order_id=details.order_id,
             client_oid=client_oid,
             requested_qty=contracts,
-            pair=self.kucoin_symbol,
+            pair=self.exchange_symbol,
             order_type="limit",
             time_in_force="GTC",
             order_side="sell" if self.active_bot.position == Position.short else "buy",
@@ -389,8 +389,8 @@ class KucoinPositionDeal(OrderExecution):
         self.active_bot.status = Status.pending
         self.active_bot.deal.entry_client_oid = client_oid
         self.controller.save(self.active_bot)
-        return self.kucoin_futures_api.place_futures_limit_order(
-            symbol=self.kucoin_symbol,
+        return self.futures_api.place_futures_limit_order(
+            symbol=self.exchange_symbol,
             side=OrderSide.sell
             if self.active_bot.position == Position.short
             else OrderSide.buy,
@@ -520,7 +520,7 @@ class KucoinPositionDeal(OrderExecution):
                 # Activation arms a new candidate; a pending one is already armed.
                 ConditionalEntry(self).arm()
             self.active_bot.add_log(
-                f"Opening new future deal for {self.kucoin_symbol}..."
+                f"Opening new future deal for {self.exchange_symbol}..."
             )
             self.base_order()
             if self.active_bot.status in {Status.error, Status.completed} or (

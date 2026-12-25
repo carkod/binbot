@@ -20,7 +20,7 @@ from pybinbot import (
 from pybinbot.models.deal import ConditionalCloseOrder
 
 from tests.fixtures.contract_spec import kucoin_contract
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from tests.test_kucoin_futures_stop_loss import (
     _exchange_order,
     _position,
@@ -33,7 +33,7 @@ SYMBOL = "APLDUSDTM"
 @pytest.fixture(params=[Position.long, Position.short])
 def replacement(request):
     position = request.param
-    engine = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
+    engine = cast(Any, FuturesPositionDeal.__new__(FuturesPositionDeal))
     engine.active_bot = BotModel(
         pair="APLDUSDTM",
         market_type=MarketType.FUTURES,
@@ -41,7 +41,7 @@ def replacement(request):
         position=position,
         stop_loss=4,
     )
-    engine.kucoin_symbol = "APLDUSDTM"
+    engine.exchange_symbol = "APLDUSDTM"
     engine.price_precision = 2
     engine.contract_spec = kucoin_contract(0.01)
     engine.tick_size = 0.01
@@ -82,7 +82,7 @@ def replacement(request):
     live = [
         _stop_order("old-stop", old_price, position=position, size=18, symbol=SYMBOL)
     ]
-    api = engine.kucoin_futures_api = Mock()
+    api = engine.futures_api = Mock()
     api.get_position.return_value = _position(
         -18 if position == Position.short else 18, symbol=SYMBOL
     )

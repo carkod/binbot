@@ -25,7 +25,7 @@ from pybinbot import (
 )
 
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from streaming.futures_position import FuturesPosition
 from tests.kucoin_sdk_harness import NOW_MS, SYMBOL, FakeKucoinSdk, kucoin_client
 
@@ -57,7 +57,7 @@ class RecordingController:
 def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("pybinbot.apis.kucoin.futures.sleep", lambda seconds: None)
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.order_execution.sleep",
+        "api.deals.futures.order_execution.sleep",
         lambda seconds: None,
     )
 
@@ -110,9 +110,9 @@ def filled_deal(sdk: FakeKucoinSdk, position: Position = Position.long) -> Any:
             symbol=SYMBOL, price_precision=2, qty_precision=0, futures_leverage=2
         )
     )
-    return KucoinPositionDeal(
+    return FuturesPositionDeal(
         bot=bot,
-        kucoin_futures_api=kucoin_client(sdk),
+        futures_api=kucoin_client(sdk),
         controller=cast(Any, RecordingController()),
         symbols_crud=cast(Any, symbols),
         interval_ms=900_000,
@@ -432,7 +432,7 @@ def test_a_trailing_stop_replaces_the_stop_and_then_ratchets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.stop_loss.TRAILING_STOP_REPLACE_COOLDOWN_MS",
+        "api.deals.futures.stop_loss.TRAILING_STOP_REPLACE_COOLDOWN_MS",
         0,
     )
     sdk = FakeKucoinSdk()
@@ -481,7 +481,7 @@ def test_streaming_completes_the_bot_when_its_native_stop_fills() -> None:
     position.execution = deal
     position.base_streaming = SimpleNamespace(
         exchange=ExchangeId.KUCOIN,
-        kucoin_futures_api=deal.kucoin_futures_api,
+        futures_api=deal.futures_api,
         interval=SimpleNamespace(get_ms=lambda: 900_000),
     )
     position.price_precision = 2

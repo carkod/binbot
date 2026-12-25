@@ -14,7 +14,7 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from pybinbot import GridLadderStatus
+from pybinbot import ExchangeId, GridLadderStatus
 from sqlalchemy import Engine
 from sqlmodel import Session, delete
 
@@ -58,7 +58,7 @@ def frozen_exchange(monkeypatch: pytest.MonkeyPatch) -> None:
     balance and contract rules the ladder is sized from."""
     monkeypatch.setattr("pybinbot.apis.kucoin.futures.sleep", lambda seconds: None)
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.liquidity.time_ns",
+        "api.deals.futures.liquidity.time_ns",
         lambda: NOW_MS * 1_000_000,
     )
     balance = SimpleNamespace(fiat_available=10_000)
@@ -96,7 +96,11 @@ def sdk() -> FakeKucoinSdk:
 @pytest.fixture()
 def grid(sdk: FakeKucoinSdk, session: Session) -> GridLadderLifecycle:
     return GridLadderLifecycle(
-        cast(Any, SimpleNamespace(kucoin_futures_api=kucoin_client(sdk))), session
+        cast(
+            Any,
+            SimpleNamespace(futures_api=kucoin_client(sdk), exchange=ExchangeId.KUCOIN),
+        ),
+        session,
     )
 
 

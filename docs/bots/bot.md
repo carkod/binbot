@@ -302,7 +302,7 @@ apply the replay-safe entry migration before starting the updated services.
 
 `ConditionalEntry` in `api/deals/conditional_entry.py` owns conditional arming, capacity
 checks, explicit-price triggers and submission deadlines. Immediate entry stays
-in `KucoinPositionDeal.base_order()`. Both paths import `submission_guard` from
+in `FuturesPositionDeal.base_order()`. Both paths import `submission_guard` from
 `api/tools/utils.py` and share margin sizing, affordability validation and
 client-order-ID recovery operations.
 This keeps the conditional decision flow separate while preserving account-wide

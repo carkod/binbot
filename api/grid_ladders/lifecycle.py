@@ -23,17 +23,17 @@ from api.grid_ladders.base_lifecycle import (
     TERMINAL_GRID_ORDER_STATUSES,
     BaseLifecycle,
 )
-from api.exchange_apis.kucoin.futures.liquidity import (
+from api.deals.futures.liquidity import (
     calculate_liquidity_snapshot,
     load_futures_order_book,
 )
-from api.exchange_apis.kucoin.futures.protective_orders import finished_status
+from api.deals.futures.protective_orders import finished_status
 
 
 GRID_LIQUIDITY_PRICE_BAND_BPS = 50.0
 # Spread/slippage ceilings scale with the ladder's own initial BB-width
 # volatility read and remain grid-specific. Standalone futures entries use
-# separate fixed participation ceilings in KucoinPositionDeal.
+# separate fixed participation ceilings in FuturesPositionDeal.
 GRID_LIQUIDITY_MIN_SPREAD_BPS = 15.0
 GRID_LIQUIDITY_MAX_SPREAD_BPS = 40.0
 GRID_LIQUIDITY_SPREAD_BB_WIDTH_MULTIPLIER = 0.05
@@ -44,7 +44,7 @@ GRID_LIQUIDITY_SLIPPAGE_BB_WIDTH_MULTIPLIER = 0.0625
 # created ladder) — a mid-range volatility assumption, not the tightest or
 # loosest end of the clamp.
 GRID_LIQUIDITY_FALLBACK_BB_WIDTH = 0.03
-# See ENTRY_LIQUIDITY_MAX_DATA_AGE_MS in KucoinPositionDeal — thin books can
+# See ENTRY_LIQUIDITY_MAX_DATA_AGE_MS in FuturesPositionDeal — thin books can
 # go many seconds between quote updates without being genuinely stale.
 GRID_LIQUIDITY_MAX_DATA_AGE_MS = 20_000
 
@@ -56,6 +56,13 @@ class GridLadderLifecycle(BaseLifecycle):
         ladder = self.crud.get_active_for_symbol(symbol)
         if ladder is None:
             return
+        # Ladders are created for KuCoin only, and the exchange cannot change
+        # while one is open, so this never meets another exchange's client.
+        if (
+            ExchangeId(ladder.exchange) != ExchangeId.KUCOIN
+            or self.base_streaming.exchange != ExchangeId.KUCOIN
+        ):
+            raise NotImplementedError("Grid ladders run on KuCoin futures only")
 
         status = self._status_value(ladder.status)
         if status == GridLadderStatus.error.value:
@@ -252,7 +259,7 @@ class GridLadderLifecycle(BaseLifecycle):
                 for side in ("buy", "sell")
             }
             order_book = load_futures_order_book(
-                self.base_streaming.kucoin_futures_api,
+                self.base_streaming.futures_api,
                 symbol_row.get_futures_symbol(),
             )
             liquidity_snapshots = {
@@ -644,10 +651,8 @@ class GridLadderLifecycle(BaseLifecycle):
 
         symbol_row = self._symbol_row(ladder.symbol)
         try:
-            exchange_stops = (
-                self.base_streaming.kucoin_futures_api.list_protective_orders(
-                    symbol_row.get_futures_symbol()
-                )
+            exchange_stops = self.base_streaming.futures_api.list_protective_orders(
+                symbol_row.get_futures_symbol()
             )
         except Exception as error:
             self._record_reconciliation_failure(ladder, local_stops[0], error)

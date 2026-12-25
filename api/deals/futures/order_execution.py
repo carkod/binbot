@@ -17,18 +17,19 @@ from pybinbot import (
     floor_price_to_tick,
 )
 
-from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
-from api.exchange_apis.kucoin.futures.take_profit import TakeProfit
+from api.deals.futures.liquidity import load_futures_order_book
+from api.deals.futures.take_profit import TakeProfit
 from api.tools.utils import submission_guard
 
 
 class OrderExecution(TakeProfit):
     """
-    KuCoin futures order execution for one bot: closing the position.
+    Futures order execution for one bot on any FuturesExchange: closing
+    the position.
 
     Protection lives in the classes it extends: ProtectiveOrders (shared
     plumbing), StopLoss (stop loss and trailing stop) and TakeProfit.
-    KucoinPositionDeal extends this class with deal and position logic.
+    FuturesPositionDeal extends this class with deal and position logic.
     """
 
     def _actual_fill(self, order: OrderBase | None) -> tuple[float, float]:
@@ -42,8 +43,8 @@ class OrderExecution(TakeProfit):
         if not order or not order.order_id:
             return 0.0, 0.0
         try:
-            details = self.kucoin_futures_api.get_order(
-                self.kucoin_symbol, order_id=str(order.order_id)
+            details = self.futures_api.get_order(
+                self.exchange_symbol, order_id=str(order.order_id)
             )
             if (
                 details is not None
@@ -57,8 +58,8 @@ class OrderExecution(TakeProfit):
         try:
             matching_fills = [
                 fill
-                for fill in self.kucoin_futures_api.list_fills(
-                    self.kucoin_symbol, str(order.order_id)
+                for fill in self.futures_api.list_fills(
+                    self.exchange_symbol, str(order.order_id)
                 )
                 if fill.size > 0 and fill.price > 0
             ]
@@ -95,9 +96,7 @@ class OrderExecution(TakeProfit):
         limit_filled_qty = 0.0
         if not market_only:
             try:
-                book = load_futures_order_book(
-                    self.kucoin_futures_api, self.kucoin_symbol
-                )
+                book = load_futures_order_book(self.futures_api, self.exchange_symbol)
                 tick_size = self.tick_size
                 # Cross the spread by one tick from the best opposite level.
                 limit_price = (
@@ -105,8 +104,8 @@ class OrderExecution(TakeProfit):
                     if side == OrderSide.buy
                     else floor_price_to_tick(book.bids[0].price - tick_size, tick_size)
                 )
-                limit_order = self.kucoin_futures_api.place_futures_limit_order(
-                    symbol=self.kucoin_symbol,
+                limit_order = self.futures_api.place_futures_limit_order(
+                    symbol=self.exchange_symbol,
                     side=side,
                     size=qty,
                     price=limit_price,
@@ -129,8 +128,8 @@ class OrderExecution(TakeProfit):
         if remaining_qty <= 0:
             return fills
 
-        market_order = self.kucoin_futures_api.place_futures_market_order(
-            symbol=self.kucoin_symbol,
+        market_order = self.futures_api.place_futures_market_order(
+            symbol=self.exchange_symbol,
             side=side,
             size=self.to_lot_grid(remaining_qty, ROUND_HALF_UP),
             leverage=self.active_bot.futures_leverage,
@@ -226,7 +225,7 @@ class OrderExecution(TakeProfit):
                         f"Take profit cancellation unconfirmed ({error}); continuing the emergency exit. "
                         "order_updates will finish native protection cleanup."
                     )
-        position = self.kucoin_futures_api.get_position(self.kucoin_symbol)
+        position = self.futures_api.get_position(self.exchange_symbol)
 
         if position is not None:
             qty = self.to_lot_grid(position.quantity, ROUND_HALF_UP)

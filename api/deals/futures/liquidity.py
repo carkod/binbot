@@ -2,7 +2,7 @@ from time import time_ns
 
 from pybinbot import FuturesExchange, OrderSide
 
-from api.exchange_apis.kucoin.futures.models import (
+from api.deals.futures.models import (
     FuturesOrderBook,
     LiquiditySnapshot,
     OrderBookLevel,

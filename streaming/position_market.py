@@ -4,18 +4,17 @@ from typing import Union
 from pybinbot import (
     BotModel,
     Candles,
-    ExchangeId,
     FuturesPosition,
     HABollinguerSpread,
     Indicators,
     KucoinApi,
-    KucoinFutures,
+    FuturesExchange,
     KucoinKlineIntervals,
     Status,
     round_numbers,
 )
 
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from api.tools.utils import clamp
 from streaming.base import BaseStreaming
 
@@ -27,14 +26,17 @@ class PositionMarket:
 
     def __init__(
         self,
-        execution: KucoinPositionDeal,
-        api: Union[KucoinApi, KucoinFutures],
+        execution: FuturesPositionDeal,
+        api: Union[KucoinApi, FuturesExchange],
         symbol: str,
         base_streaming: BaseStreaming,
+        market_symbol: str,
     ) -> None:
         self.execution = execution
         self.api = api
         self.symbol = symbol
+        # The name the exchange gives the market (BTC on Hyperliquid).
+        self.market_symbol = market_symbol
         self.base_streaming = base_streaming
         self.symbol_data = base_streaming.symbols_crud.get_symbol(symbol)
         self.qty_precision = self.symbol_data.qty_precision
@@ -84,10 +86,10 @@ class PositionMarket:
         market_interval = interval or self.base_streaming.interval
         # Get klines from the appropriate exchange
         self.klines = self.api.get_ui_klines(
-            symbol=self.symbol,
+            symbol=self.market_symbol,
             interval=str(market_interval.value),
         )
-        self.btc_klines = self.base_streaming.kucoin_api.get_ui_klines(
+        self.btc_klines = self.base_streaming.benchmark_api.get_ui_klines(
             symbol=self.base_streaming.benchmark_symbol,
             interval=market_interval.value,
         )
@@ -99,7 +101,7 @@ class PositionMarket:
         self.df = raw_candles.pre_process()
 
         raw_btc_candles = Candles(
-            exchange=ExchangeId.KUCOIN,
+            exchange=self.base_streaming.exchange,
             candles=[row[:7] for row in self.btc_klines],
         )
         self.btc_df = raw_btc_candles.pre_process()
@@ -121,10 +123,8 @@ class PositionMarket:
             old_size = self.execution.active_bot.deal.base_order_size
             old_commissions = self.execution.active_bot.deal.total_commissions
             if position is None:
-                kucoin_symbol = self.execution.kucoin_symbol
-                position = self.base_streaming.kucoin_futures_api.get_position(
-                    kucoin_symbol
-                )
+                exchange_symbol = self.execution.exchange_symbol
+                position = self.base_streaming.futures_api.get_position(exchange_symbol)
             # None is a confirmed flat position.
             if position is not None:
                 new_size = round_numbers(position.quantity, self.qty_precision)

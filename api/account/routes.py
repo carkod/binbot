@@ -32,7 +32,7 @@ def get_balance(
     _: UserTokenData = Depends(get_current_user),
 ):
     accounts = ConsolidatedAccounts(session=session)
-    data = accounts.get_balance()
+    data = accounts.get_balance_across_exchanges()
     return {
         "data": data,
         "message": f"Successfully retrieved {accounts.autotrade_settings.exchange_id.name} balance.",

@@ -21,7 +21,7 @@ from api.databases.tables.deal_table import DealTable
 from api.databases.utils import get_session
 from api.main import app
 from api.deals.conditional_entry import ConditionalEntry, ConditionalEntryClosed
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from streaming.futures_position import FuturesPosition
 
 
@@ -106,7 +106,7 @@ def test_closure_persists_identity_deal_and_reason(closed_bot):
         bot.status = Status.pending
         deal_id = closed_bot.deal_id
         with pytest.raises(ConditionalEntryClosed, match="insufficient futures funds"):
-            ConditionalEntry(Mock(spec=KucoinPositionDeal, controller=crud)).close(
+            ConditionalEntry(Mock(spec=FuturesPositionDeal, controller=crud)).close(
                 bot, "insufficient futures funds"
             )
         saved = crud.get_one(bot_id=str(bot.id), status=Status.closed)
@@ -149,7 +149,7 @@ def test_submitted_expiry_retains_deal_client_id_and_order_history(
         crud.save(bot)
         position = FuturesPosition.__new__(FuturesPosition)
         position.execution = Mock(
-            spec=KucoinPositionDeal, active_bot=bot, controller=crud
+            spec=FuturesPositionDeal, active_bot=bot, controller=crud
         )
         monkeypatch.setattr(
             position,

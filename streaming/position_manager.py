@@ -1,14 +1,13 @@
 from pandas import DataFrame
 from pybinbot import (
     BotModel,
-    ExchangeId,
     MarketType,
 )
 
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.bot_table import BotTable
 from api.deals.gateway import DealGateway
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from streaming.apex_flow_closing import ApexFlowClose
 from streaming.base import BaseStreaming
 from streaming.lifecycle import Lifecycle
@@ -16,10 +15,6 @@ from streaming.lifecycle import Lifecycle
 
 class PositionManager:
     def __init__(self, base: BaseStreaming, symbol: str) -> None:
-        if base.exchange != ExchangeId.KUCOIN:
-            raise NotImplementedError(
-                "Binance streaming is not supported; configure KuCoin"
-            )
         super().__init__()
         # Gets any signal to restart streaming
         self.autotrade_controller = AutotradeCrud()
@@ -57,15 +52,12 @@ class PositionManager:
         if bot is None:
             return
 
-        if self.base_streaming.exchange != ExchangeId.KUCOIN:
-            raise NotImplementedError("Order updates only implemented for Kucoin")
-
         if bot.market_type == MarketType.FUTURES:
             controller = self.base_streaming.bot_controller
-            execution = KucoinPositionDeal(
+            execution = FuturesPositionDeal(
                 bot=bot,
                 db_table=db_table,
-                kucoin_futures_api=self.base_streaming.kucoin_futures_api,
+                futures_api=self.base_streaming.futures_api,
                 controller=controller,
                 symbols_crud=self.base_streaming.symbols_crud,
                 interval_ms=self.base_streaming.interval.get_ms(),

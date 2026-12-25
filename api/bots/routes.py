@@ -34,7 +34,7 @@ from api.deals.gateway import DealGateway
 from api.deals.conditional_entry import ConditionalEntryStopped
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.symbol_table import SymbolTable
-from api.exchange_apis.kucoin.futures.entry_pricing import EntryLiquidityError
+from api.deals.futures.entry_pricing import EntryLiquidityError
 from kucoin_universal_sdk.model.common import RestError
 from api.user.services.auth import get_current_user
 from uuid import UUID

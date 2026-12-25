@@ -6,6 +6,7 @@ from typing import Union
 from kucoin_universal_sdk.model.common import RestError
 from pandas import DataFrame
 from pybinbot import (
+    HyperliquidErrors,
     BinbotErrors,
     BotBase,
     BotModel,
@@ -13,7 +14,7 @@ from pybinbot import (
     DealType,
     EntryMode,
     KucoinApi,
-    KucoinFutures,
+    FuturesExchange,
     KucoinKlineIntervals,
     MarketType,
     OrderStatus,
@@ -26,9 +27,9 @@ from pybinbot import (
 
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.deals.conditional_entry import ConditionalEntryStopped
-from api.exchange_apis.kucoin.futures.entry_pricing import EntryLiquidityError
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
-from api.exchange_apis.kucoin.futures.utils import (
+from api.deals.futures.entry_pricing import EntryLiquidityError
+from api.deals.futures.futures_deal import FuturesPositionDeal
+from api.deals.futures.utils import (
     closed_candle_atr,
     should_refresh_trailing_stop_loss,
     stop_loss_base_price,
@@ -94,12 +95,12 @@ class Lifecycle:
 
     def __init__(
         self,
-        execution: KucoinPositionDeal,
+        execution: FuturesPositionDeal,
         base_streaming: BaseStreaming,
     ) -> None:
         self.execution = execution
         self.base_streaming = base_streaming
-        self.api: KucoinApi | KucoinFutures
+        self.api: KucoinApi | FuturesExchange
         self.klines: list | None
         self.btc_klines: list | None
         self.df = DataFrame()
@@ -133,7 +134,7 @@ class Lifecycle:
         ):
             protection = feed.resolve(
                 candles=completed_candles,
-                symbol=bot.pair,
+                symbol=self.execution.exchange_symbol,
                 position=bot.position,
                 reference_price=current_price,
                 now_ms=now_ms,
@@ -811,7 +812,7 @@ class Lifecycle:
                 base_streaming=self.base_streaming,
                 execution=self.execution,
             )
-            self.api = self.base_streaming.kucoin_futures_api
+            self.api = self.base_streaming.futures_api
         else:
             cls = SpotPosition(
                 base_streaming=self.base_streaming,
@@ -845,14 +846,12 @@ class Lifecycle:
             # reflected. Same single call as before; close_price stays last-price.
             position = None
             if bot.market_type == MarketType.FUTURES:
-                position = self.base_streaming.kucoin_futures_api.get_position(
-                    self.execution.kucoin_symbol
+                position = self.base_streaming.futures_api.get_position(
+                    self.execution.exchange_symbol
                 )
                 if close_price <= 0:
-                    close_price = (
-                        self.base_streaming.kucoin_futures_api.get_ticker_price(
-                            self.execution.kucoin_symbol
-                        )
+                    close_price = self.base_streaming.futures_api.get_ticker_price(
+                        self.execution.exchange_symbol
                     )
 
             if self.execution.awaiting_close_confirmation():
@@ -870,8 +869,12 @@ class Lifecycle:
         try:
             self.execution.active_bot = self.exit(close_price)
             return self.execution.active_bot
-        except RestError as kucoin_error:
-            msg = kucoin_error.response.message
+        except (RestError, HyperliquidErrors) as exchange_error:
+            msg = (
+                exchange_error.response.message
+                if isinstance(exchange_error, RestError)
+                else exchange_error.message
+            )
             self.execution.controller.update_logs(
                 f"Error during deal exit orchestration. Message: {msg}",
                 self.execution.active_bot,

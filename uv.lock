@@ -271,7 +271,7 @@ requires-dist = [
     { name = "psycopg2-binary", specifier = ">=2.9.12" },
     { name = "py3cw", specifier = ">=0.0.39" },
     { name = "py4j", specifier = ">=0.10.9" },
-    { name = "pybinbot", specifier = ">=2.6.14" },
+    { name = "pybinbot", specifier = ">=2.6.15" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.2" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=1.3.0" },
     { name = "pytest-vcr", marker = "extra == 'dev'", specifier = ">=1.0.2" },
@@ -1653,7 +1653,7 @@ wheels = [
 
 [[package]]
 name = "pybinbot"
-version = "2.6.14"
+version = "2.6.15"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -1670,9 +1670,9 @@ dependencies = [
     { name = "requests" },
     { name = "websocket-client" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b7/a0/ee690470f3dc892ce84dd7ee19b159d6b892c2c5191a1cecf8dd77359250/pybinbot-2.6.14.tar.gz", hash = "sha256:02d51f23bc17a0224ac40e2d5484ef19b4072aa0ce602bc7eb3b93eae62f2769", size = 184081, upload-time = "2026-12-25T13:23:16.341Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/48/ce/1e64674cc042d90288a92b00b9c7e3fd275bcf7427caa1b923cd75642e4b/pybinbot-2.6.15.tar.gz", hash = "sha256:8b253971e022777c483a66153173c3697146effb7039a69a519ea3c5e9127b70", size = 184133, upload-time = "2026-12-25T14:26:37.74Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d8/1f/ada485926dcbaee76cbf83861d5e4c6be991f0e4f0e1e35b9578ee9fca52/pybinbot-2.6.14-py3-none-any.whl", hash = "sha256:e03a20d937c09575ae83b57878c8e3c8c7bed8184c397d33438ff97449c9f685", size = 137984, upload-time = "2026-12-25T13:23:15.079Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/0a/fa906e2c615a8d9b1846152d351a114586f46cd4d0fcacb11c7a7df4fbd9/pybinbot-2.6.15-py3-none-any.whl", hash = "sha256:fc545518419822220f53fe91d38a72c50438f71fd7be11f1c8070b7762983e82", size = 138005, upload-time = "2026-12-25T14:26:36.354Z" },
 ]
 
 [[package]]
@@ -2182,16 +2182,16 @@ wheels = [
 
 [[package]]
 name = "sqlmodel"
-version = "0.0.51"
+version = "0.0.52"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "sqlalchemy" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c5/70/93d96b3436e7f24fe8b3dc68f7fb2fcc714d59e5923793ab0a7ca1795fbe/sqlmodel-0.0.51.tar.gz", hash = "sha256:b47f47170c3fc0e7f44a2a10931cc400c8c26adde8eebdc54601affd14cbcd4e", size = 100279, upload-time = "2026-12-16T19:28:37.101Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/24/4d/723bd7df4ca812c6e1f9fad367e7b017662ba7b73fdc0567c471ff87e0d7/sqlmodel-0.0.52.tar.gz", hash = "sha256:8830ca2d7c1b92f009abebb5188beb9b29dce5738779df0f73fdc2de080122c9", size = 100472, upload-time = "2026-12-25T13:52:29.359Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/1b/955a9b70ba56fb1160ec192681db4a5d126c462b566a9d35fa9f9f71d2cc/sqlmodel-0.0.51-py3-none-any.whl", hash = "sha256:7e30062167be6147d00c6ed8001e5017933ffcc382f4e63d13fe40704521c051", size = 32789, upload-time = "2026-12-16T19:28:36.226Z" },
+    { url = "https://files.pythonhosted.org/packages/61/9c/cee665acf7e1232bde3161d87db42f50354ca6453df506c2854b60e50338/sqlmodel-0.0.52-py3-none-any.whl", hash = "sha256:e8b6f579df14dd3dc4c9621b195c81c0e086503a76b4b766bcc045c3304cfcdc", size = 32799, upload-time = "2026-12-25T13:52:28.401Z" },
 ]
 
 [[package]]
