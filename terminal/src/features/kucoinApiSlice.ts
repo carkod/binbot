@@ -4,17 +4,17 @@ import { kucoinFetch, kucoinPath } from "../utils/kucoinTransport";
 import { BinanceKlineIntervals, KucoinKlineIntervals } from "../utils/enums";
 import { floatSafe } from "../utils/math";
 import {
-  analyzeKucoinOrderBook,
-  type KucoinOrderBook,
+  analyzeOrderBook,
+  type OrderBook,
   type ObiSnapshot,
-} from "./kucoinLiquidity";
+} from "../utils/liquidity";
 import {
   hyperliquidLiquidity,
   hyperliquidRankings,
   mergeHyperliquidTrades,
   streamHyperliquidTrades,
 } from "./hyperliquidMarket";
-import type { KucoinMarketTrade } from "./kucoinTrades";
+import type { MarketTrade } from "../utils/trades";
 
 export interface KucoinFuturesTicker24 {
   sequence: number;
@@ -134,10 +134,7 @@ async function queryHyperliquid<T>(read: () => Promise<T>) {
     return {
       error: {
         status: "CUSTOM_ERROR" as const,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Invalid Hyperliquid market data",
+        error: getApiErrorMessage(error, "Invalid Hyperliquid market data"),
       },
     };
   }
@@ -174,7 +171,7 @@ export const kucoinApiSlice = createApi({
 
         const book = bookResult.data as {
           code: string;
-          data?: KucoinOrderBook;
+          data?: OrderBook;
         };
 
         const contract = contractResult.data as {
@@ -221,10 +218,7 @@ export const kucoinApiSlice = createApi({
           }
           return {
             data: {
-              ...analyzeKucoinOrderBook(
-                book.data,
-                Number(contract.data.multiplier),
-              ),
+              ...analyzeOrderBook(book.data, Number(contract.data.multiplier)),
               timestamp,
               multiplier: Number(contract.data.multiplier),
             },
@@ -316,7 +310,7 @@ export const kucoinApiSlice = createApi({
         return allPercentageChanges;
       },
     }),
-    futuresTrades: build.query<KucoinMarketTrade[], string>({
+    futuresTrades: build.query<MarketTrade[], string>({
       // KuCoin returns only the latest ~100 public trades, newest data first.
       query: (symbol) => ({ url: "/trade/history", params: { symbol } }),
       transformResponse: (response: {
@@ -352,7 +346,7 @@ export const kucoinApiSlice = createApi({
     >({
       queryFn: () => queryHyperliquid(hyperliquidRankings),
     }),
-    hyperliquidTrades: build.query<KucoinMarketTrade[], string>({
+    hyperliquidTrades: build.query<MarketTrade[], string>({
       // The stream fills this list; its first message has the latest trades.
       queryFn: () => ({ data: [] }),
       keepUnusedDataFor: 0,

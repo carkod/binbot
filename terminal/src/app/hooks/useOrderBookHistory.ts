@@ -3,7 +3,7 @@ import {
   OBI_POLL_INTERVAL_MS,
   updateObiHistory,
   type ObiSnapshot,
-} from "../../features/kucoinLiquidity";
+} from "../../utils/liquidity";
 
 interface OrderBookHistoryPoint {
   timestamp: number;

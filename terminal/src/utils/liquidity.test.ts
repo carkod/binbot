@@ -1,12 +1,12 @@
 import {
-  analyzeKucoinOrderBook,
+  analyzeOrderBook,
   updateObiHistory,
   OBI_WINDOW_MS,
   type ObiSnapshot,
-  type KucoinOrderBook,
-} from "./kucoinLiquidity";
+  type OrderBook,
+} from "./liquidity";
 
-const deepBook: KucoinOrderBook = {
+const deepBook: OrderBook = {
   symbol: "KGENUSDTM",
   ts: 1_790_000_000_000_000_000,
   bids: [[99.96, 200]],
@@ -15,7 +15,7 @@ const deepBook: KucoinOrderBook = {
 
 describe("KuCoin futures liquidity", () => {
   it("reports midpoint-relative spread and nearby notional depth using the multiplier", () => {
-    const result = analyzeKucoinOrderBook(
+    const result = analyzeOrderBook(
       {
         ...deepBook,
         bids: [
@@ -39,7 +39,7 @@ describe("KuCoin futures liquidity", () => {
 
   it("calculates balanced depth as zero OBI", () => {
     expect(
-      analyzeKucoinOrderBook(
+      analyzeOrderBook(
         { ...deepBook, bids: [[100, 100.08]], asks: [[100.08, 100]] },
         1,
       ).obi,
@@ -48,13 +48,13 @@ describe("KuCoin futures liquidity", () => {
 
   it("calculates bid dominance and ask dominance symmetrically", () => {
     expect(
-      analyzeKucoinOrderBook(
+      analyzeOrderBook(
         { ...deepBook, bids: [[100, 300.24]], asks: [[100.08, 100]] },
         1,
       ).obi,
     ).toBeCloseTo(0.5);
     expect(
-      analyzeKucoinOrderBook(
+      analyzeOrderBook(
         { ...deepBook, bids: [[100, 100.08]], asks: [[100.08, 300]] },
         1,
       ).obi,
@@ -63,13 +63,13 @@ describe("KuCoin futures liquidity", () => {
 
   it("uses only nearby depth for OBI and returns null when the band is empty", () => {
     expect(
-      analyzeKucoinOrderBook(
+      analyzeOrderBook(
         { ...deepBook, bids: [[90, 100_000]], asks: [[110, 100_000]] },
         1,
       ).obi,
     ).toBeNull();
     expect(
-      analyzeKucoinOrderBook(
+      analyzeOrderBook(
         {
           ...deepBook,
           bids: [
@@ -80,39 +80,32 @@ describe("KuCoin futures liquidity", () => {
         },
         1,
       ).obi,
-    ).toBe(analyzeKucoinOrderBook({ ...deepBook, bids: [[99.96, 1]] }, 1).obi);
+    ).toBe(analyzeOrderBook({ ...deepBook, bids: [[99.96, 1]] }, 1).obi);
   });
   it("labels a tight spread with depth on both sides as high liquidity", () => {
-    expect(analyzeKucoinOrderBook(deepBook, 1).liquidity).toBe(
-      "High liquidity",
-    );
+    expect(analyzeOrderBook(deepBook, 1).liquidity).toBe("High liquidity");
   });
 
   it("uses contract multiplier to value depth rather than contract count", () => {
-    expect(analyzeKucoinOrderBook(deepBook, 0.001).liquidity).toBe(
-      "Low liquidity",
-    );
-    expect(analyzeKucoinOrderBook(deepBook, 10).liquidity).toBe(
-      "High liquidity",
-    );
+    expect(analyzeOrderBook(deepBook, 0.001).liquidity).toBe("Low liquidity");
+    expect(analyzeOrderBook(deepBook, 10).liquidity).toBe("High liquidity");
   });
 
   it("requires depth on each side even when the opposite side is deep", () => {
     expect(
-      analyzeKucoinOrderBook({ ...deepBook, asks: [[100.04, 1]] }, 1).liquidity,
+      analyzeOrderBook({ ...deepBook, asks: [[100.04, 1]] }, 1).liquidity,
     ).toBe("Low liquidity");
   });
 
   it("labels a wide spread as low liquidity even with deep orders", () => {
     expect(
-      analyzeKucoinOrderBook({ ...deepBook, asks: [[100.2, 200]] }, 1)
-        .liquidity,
+      analyzeOrderBook({ ...deepBook, asks: [[100.2, 200]] }, 1).liquidity,
     ).toBe("Low liquidity");
   });
 
   it("ignores large orders outside the near-price band", () => {
     expect(
-      analyzeKucoinOrderBook(
+      analyzeOrderBook(
         {
           ...deepBook,
           bids: [
@@ -131,7 +124,7 @@ describe("KuCoin futures liquidity", () => {
 
   it("sums nearby levels and handles string values and unordered levels", () => {
     expect(
-      analyzeKucoinOrderBook(
+      analyzeOrderBook(
         {
           ...deepBook,
           bids: [
@@ -151,7 +144,7 @@ describe("KuCoin futures liquidity", () => {
   it.each([0, -1, NaN, Infinity])(
     "rejects an invalid multiplier %s",
     (multiplier) => {
-      expect(() => analyzeKucoinOrderBook(deepBook, multiplier)).toThrow();
+      expect(() => analyzeOrderBook(deepBook, multiplier)).toThrow();
     },
   );
 
@@ -164,9 +157,7 @@ describe("KuCoin futures liquidity", () => {
   ])(
     "rejects missing, invalid, or crossed books instead of labeling them",
     (book) => {
-      expect(() =>
-        analyzeKucoinOrderBook(book as KucoinOrderBook, 1),
-      ).toThrow();
+      expect(() => analyzeOrderBook(book as OrderBook, 1)).toThrow();
     },
   );
 });

@@ -1,11 +1,12 @@
+import { fetchJson } from "../utils/api";
 import { type CandleClose } from "../utils/riskBeta";
 import {
-  analyzeKucoinOrderBook,
+  analyzeOrderBook,
   DEPTH_BAND_RATIO,
   liquidityLabel,
   type ObiSnapshot,
-} from "./kucoinLiquidity";
-import { TRADES_WINDOW_MS, type KucoinMarketTrade } from "./kucoinTrades";
+} from "../utils/liquidity";
+import { TRADES_WINDOW_MS, type MarketTrade } from "../utils/trades";
 
 /**
  * Hyperliquid public market data. Hyperliquid allows browser requests from any
@@ -41,20 +42,16 @@ export interface HyperliquidTrade {
   tid: number;
 }
 
-async function info<T>(
+function info<T>(
   body: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(REST_URL, {
+  return fetchJson<T>(REST_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal,
   });
-
-  if (!response.ok)
-    throw new Error(`Hyperliquid request failed: ${response.status}`);
-  return response.json() as Promise<T>;
 }
 
 /** All levels of a side, or levels that reach past the depth band. */
@@ -88,7 +85,7 @@ export async function hyperliquidLiquidity(coin: string): Promise<ObiSnapshot> {
       side.map(({ px, sz }): [string, string] => [px, sz]),
     );
 
-    return analyzeKucoinOrderBook({ symbol: coin, ts: time, bids, asks }, 1);
+    return analyzeOrderBook({ symbol: coin, ts: time, bids, asks }, 1);
   });
 
   return {
@@ -154,10 +151,10 @@ export async function hyperliquidRankings() {
 
 /** Add new trades and drop those older than the tape window. */
 export function mergeHyperliquidTrades(
-  current: KucoinMarketTrade[],
+  current: MarketTrade[],
   received: HyperliquidTrade[],
   now: number,
-): KucoinMarketTrade[] {
+): MarketTrade[] {
   const trades = new Map(current.map((trade) => [trade.tradeId, trade]));
 
   received.forEach(({ tid, side, px, sz, time }) =>

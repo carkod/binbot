@@ -142,7 +142,7 @@ class ConditionalEntry:
         execution slot is free yet. Streaming itself never calls this: a stale
         worker must not revive a candidate that was deactivated meanwhile.
         """
-        with self.entry_submission(check_capacity=False) as (bot, _):
+        with self.entry_submission(check_capacity=False) as (bot, session):
             self.execution.active_bot = bot
             if (
                 bot.entry_mode != EntryMode.conditional_limit
@@ -150,6 +150,11 @@ class ConditionalEntry:
             ):
                 return bot
             if bot.deal.entry_client_oid is None and not bot.orders:
+                # A pending bot blocks an exchange change and cannot be
+                # deactivated on another exchange, so check before arming.
+                mismatch = AutotradeCrud(session).venue_mismatch(bot.exchange_id)
+                if mismatch:
+                    raise BinbotErrors(mismatch)
                 if timestamp() >= bot.entry_expires_at:
                     self.expire(bot, "expired before activation")
                 bot.status = Status.pending

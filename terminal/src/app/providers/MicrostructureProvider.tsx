@@ -3,7 +3,7 @@ import {
   useFuturesLiquidityQuery,
   useHyperliquidLiquidityQuery,
 } from "../../features/kucoinApiSlice";
-import { OBI_POLL_INTERVAL_MS } from "../../features/kucoinLiquidity";
+import { OBI_POLL_INTERVAL_MS } from "../../utils/liquidity";
 import { MicrostructureContext } from "../hooks/useMicrostructureData";
 import { useOrderBookHistory } from "../hooks/useOrderBookHistory";
 

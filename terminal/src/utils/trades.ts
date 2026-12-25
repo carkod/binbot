@@ -2,7 +2,7 @@ export const TRADES_WINDOW_MS = 5 * 60_000;
 
 export const TRADES_POLL_INTERVAL_MS = 5_000;
 
-export interface KucoinMarketTrade {
+export interface MarketTrade {
   tradeId: string;
   side: "buy" | "sell";
   price: number;
@@ -12,8 +12,8 @@ export interface KucoinMarketTrade {
   timestamp: number;
 }
 
-export interface KucoinTradesSummary {
-  trades: (KucoinMarketTrade & { notional: number })[];
+export interface TradesSummary {
+  trades: (MarketTrade & { notional: number })[];
   buy: number;
   sell: number;
   delta: number;
@@ -24,11 +24,11 @@ export interface KucoinTradesSummary {
  * Notional is price x contracts x multiplier, the same formula the stored CVD uses.
  */
 export const summarizeRecentTrades = (
-  trades: KucoinMarketTrade[],
+  trades: MarketTrade[],
   multiplier: number,
   now: number,
   windowMs = TRADES_WINDOW_MS,
-): KucoinTradesSummary => {
+): TradesSummary => {
   const recent = trades
     .filter(({ timestamp }) => timestamp >= now - windowMs && timestamp <= now)
     .sort((left, right) => left.timestamp - right.timestamp)

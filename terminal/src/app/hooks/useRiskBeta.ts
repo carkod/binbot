@@ -7,6 +7,7 @@ import {
   KucoinKlineIntervals,
   MarketType,
 } from "../../utils/enums";
+import { fetchJson } from "../../utils/api";
 import { kucoinFetch, kucoinPath } from "../../utils/kucoinTransport";
 import { floorToMultiple } from "../../utils/math";
 import {
@@ -59,12 +60,8 @@ export async function loadCandles(
   // Binance is not behind the KuCoin transport.
   const send = futures || exchange === ExchangeId.KUCOIN ? kucoinFetch : fetch;
 
-  const response = await send(url, { signal });
-
-  if (!response.ok)
-    throw new Error(`Risk beta data request failed: ${response.status}`);
-
-  const payload = await response.json();
+  // Binance answers with the rows; KuCoin wraps them in `data`.
+  const payload = await fetchJson<any>(url, { signal }, send);
 
   const rows =
     exchange === ExchangeId.BINANCE && !futures ? payload : payload.data;

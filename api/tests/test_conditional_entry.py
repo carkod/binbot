@@ -24,7 +24,9 @@ from pybinbot import (
 from sqlmodel import Session, SQLModel, create_engine
 
 from api.bots.routes import activate_bot
+from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.crud.bot_crud import BotTableCrud
+from api.databases.tables.autotrade_table import AutotradeTable
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
 from api.tools.utils import submission_guard
@@ -1000,3 +1002,52 @@ def test_a_refused_immediate_entry_returns_to_its_earlier_status(conditional_dea
 
     assert execution.active_bot.status == Status.inactive
     assert execution.active_bot.deal.entry_client_oid is None
+
+
+def test_an_exchange_switch_before_arming_leaves_the_bot_inactive(
+    conditional_deal, monkeypatch, tmp_path
+):
+    """The route checked the exchange, then a switch committed before arm()."""
+    execution, _ = conditional_deal
+    engine = create_engine(f"sqlite:///{tmp_path / 'switched.db'}")
+    SQLModel.metadata.create_all(engine)
+    row = BotTable(
+        pair="SIRENUSDTM",
+        entry_mode="conditional_limit",
+        entry_price=10,
+        entry_expires_at=100_000,
+        market_type=MarketType.FUTURES,
+        status=Status.inactive,
+        exchange_id=ExchangeId.KUCOIN,
+        deal=DealTable(),
+    )
+    with Session(engine) as session:
+        session.add(row)
+        session.add(
+            AutotradeTable(id="autotrade_settings", exchange_id=ExchangeId.HYPERLIQUID)
+        )
+        session.commit()
+        bot_id = row.id
+
+    @contextmanager
+    def database_session():
+        with Session(engine) as opened:
+            yield opened
+
+    monkeypatch.setattr("api.tools.utils.get_db_session", database_session)
+    monkeypatch.setattr(
+        "api.deals.conditional_entry.submission_guard", submission_guard
+    )
+    monkeypatch.setattr("api.deals.conditional_entry.AutotradeCrud", AutotradeCrud)
+    with Session(engine) as session:
+        execution.active_bot = BotModel.dump_from_table(session.get(BotTable, bot_id))
+
+    with pytest.raises(BinbotErrors, match="created for KuCoin"):
+        ConditionalEntry(execution).arm()
+
+    execution.controller.save.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
+    with Session(engine) as session:
+        saved = session.get(BotTable, bot_id)
+        assert saved is not None
+        assert saved.status == Status.inactive

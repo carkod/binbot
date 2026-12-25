@@ -9,7 +9,7 @@ import {
   summarizeRecentTrades,
   TRADES_POLL_INTERVAL_MS,
   TRADES_WINDOW_MS,
-} from "../../features/kucoinTrades";
+} from "../../utils/trades";
 import LivePlotlyChart from "./LivePlotlyChart";
 
 type SymbolRecentTapeCardProps = {
