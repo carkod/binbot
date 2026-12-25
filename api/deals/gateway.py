@@ -30,7 +30,10 @@ def deal_class(exchange_id: ExchangeId | str, bot: BotModel) -> Type[Deal]:
         case ExchangeId.OKX:
             raise NotImplementedError("OKX deals are not implemented yet")
         case ExchangeId.HYPERLIQUID:
-            raise NotImplementedError("Hyperliquid deals are not implemented yet")
+            # The futures deal runs on any FuturesExchange client.
+            if bot.market_type == MarketType.FUTURES:
+                return KucoinPositionDeal
+            raise NotImplementedError("Hyperliquid supports futures only")
         case ExchangeId.BINANCE:
             raise NotImplementedError("Binance deals are not supported")
         case _:

@@ -1,4 +1,4 @@
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
+from pybinbot import OrderSide
 from pydantic import BaseModel, ConfigDict
 
 
@@ -27,7 +27,7 @@ class LiquiditySnapshot(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     symbol: str
-    side: AddOrderReq.SideEnum
+    side: OrderSide
     requested_contracts: float
     permitted_price_band_bps: float
     best_bid: float

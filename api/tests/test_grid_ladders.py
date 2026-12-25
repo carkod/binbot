@@ -4,21 +4,25 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
-from kucoin_universal_sdk.generate.futures.order.model_get_order_by_order_id_resp import (
-    GetOrderByOrderIdResp,
-)
 from pydantic import ValidationError
 from pybinbot import (
+    OrderBookSnapshot,
     DealType,
     ExchangeId,
+    ExchangeOrder,
+    FuturesPosition,
     GridLadderStatus,
     KucoinErrors,
     MarketType,
     OrderBase,
+    OrderSide,
     OrderStatus,
     OrderType,
+    Position,
+    ProtectiveOrder,
     Status,
+    StopDirection,
+    TriggerPriceType,
 )
 from sqlmodel import Session, delete
 
@@ -42,17 +46,24 @@ from api.grid_ladders.sizing import KucoinGridMarginRules
 
 def _order_details(
     *,
-    status: GetOrderByOrderIdResp.StatusEnum
-    | None = GetOrderByOrderIdResp.StatusEnum.OPEN,
+    status: OrderStatus = OrderStatus.NEW,
     filled_size: int = 0,
-    avg_deal_price: float = 0,
+    avg_price: float = 0,
     price: float = 0,
-) -> GetOrderByOrderIdResp:
-    return GetOrderByOrderIdResp(
+) -> ExchangeOrder:
+    """An order as the exchange protocol reports it. KuCoin's finished
+    ("done") orders arrive as FILLED when fully filled and CANCELED
+    otherwise; resting ones as NEW."""
+    return ExchangeOrder(
+        order_id="grid-order",
+        symbol="ADAUSDCM",
+        side=OrderSide.buy,
+        order_type="limit",
         status=status,
+        size=filled_size,
         filled_size=filled_size,
-        avg_deal_price=str(avg_deal_price),
-        price=str(price),
+        avg_price=avg_price,
+        price=price,
     )
 
 
@@ -182,6 +193,8 @@ def test_grid_liquidity_thresholds_scale_and_clamp_with_initial_bb_width(
 
 
 class FakeFuturesApi:
+    """The exchange-neutral futures protocol for one netted symbol."""
+
     def __init__(self):
         self.orders: list[dict] = []
         self.cancelled_symbols: list[str] = []
@@ -193,28 +206,28 @@ class FakeFuturesApi:
         self.fail_on_call: int | None = None
         self.fail_once_on_call: int | None = None
         self._counter = 0
-        self.order_details: dict[str, GetOrderByOrderIdResp] = {}
-        self.retrieve_errors: dict[str, Exception] = {}
-        self.retrieved_order_ids: list[str] = []
+        self.order_details: dict[str, ExchangeOrder] = {}
+        self.order_errors: dict[str, Exception] = {}
+        self.looked_up_order_ids: list[str] = []
         self.active_stop_order_ids: set[str] = set()
         self.cancelled_stop_order_ids: list[str] = []
         self.maker_fee_rate = 0.0
         self.taker_fee_rate = 0.0
-        self.futures_market_api = self
         self.book_bids: list[list[float]] = [[99.99, 10_000]]
         self.book_asks: list[list[float]] = [[100.01, 10_000]]
 
-    def get_full_order_book(self, request):
+    def get_order_book(self, symbol: str, depth: int = 20) -> OrderBookSnapshot:
         # The book follows the simulated market (mark price, default 100);
         # book_bids/book_asks control the depth at the touch.
         mid = self.position_mark_price or 100
-        return SimpleNamespace(
-            bids=[[mid - 0.01, contracts] for _, contracts in self.book_bids],
-            asks=[[mid + 0.01, contracts] for _, contracts in self.book_asks],
-            ts=int(time() * 1_000_000_000),
+        return OrderBookSnapshot(
+            symbol=symbol,
+            bids=[(mid - 0.01, contracts) for _, contracts in self.book_bids],
+            asks=[(mid + 0.01, contracts) for _, contracts in self.book_asks],
+            timestamp=int(time() * 1000),
         )
 
-    def place_futures_order(self, **kwargs):
+    def _place(self, order_type: OrderType, reduce_only: bool, **kwargs) -> OrderBase:
         if self.raise_on_order or self.fail_on_call == self._counter + 1:
             raise RuntimeError("exchange rejected order")
         if self.fail_once_on_call == self._counter + 1:
@@ -222,11 +235,18 @@ class FakeFuturesApi:
             raise RuntimeError("exchange rejected order")
         self._counter += 1
         order_id = f"grid-order-{self._counter}"
-        self.orders.append({"order_id": order_id, **kwargs})
+        self.orders.append(
+            {
+                "order_id": order_id,
+                "order_type": order_type,
+                "reduce_only": reduce_only,
+                **kwargs,
+            }
+        )
         if kwargs.get("stop") is not None:
             self.active_stop_order_ids.add(order_id)
         return OrderBase(
-            order_type=kwargs["order_type"].value,
+            order_type=order_type.value,
             time_in_force="GTC",
             timestamp=123,
             order_id=order_id,
@@ -238,39 +258,73 @@ class FakeFuturesApi:
             deal_type=DealType.base_order,
         )
 
-    def retrieve_order(self, order_id: str):
-        self.retrieved_order_ids.append(order_id)
-        if order_id in self.retrieve_errors:
-            raise self.retrieve_errors[order_id]
-        return self.order_details.get(
-            order_id,
-            _order_details(),
-        )
+    def place_futures_limit_order(self, *, reduce_only: bool = False, **kwargs):
+        return self._place(OrderType.limit, reduce_only, **kwargs)
 
-    def cancel_all_futures_orders(self, symbol: str):
+    def place_futures_market_order(self, **kwargs):
+        return self._place(OrderType.market, True, **kwargs)
+
+    def place_futures_stop_market_order(self, **kwargs):
+        return self._place(OrderType.market, True, **kwargs)
+
+    def get_order(
+        self,
+        symbol: str,
+        order_id: str | None = None,
+        client_oid: str | None = None,
+    ) -> ExchangeOrder | None:
+        assert order_id is not None
+        self.looked_up_order_ids.append(order_id)
+        if order_id in self.order_errors:
+            raise self.order_errors[order_id]
+        return self.order_details.get(order_id, _order_details())
+
+    def cancel_all_futures_orders(self, symbol: str) -> list[str]:
         self.cancelled_symbols.append(symbol)
         return ["cancelled"]
 
-    def cancel_futures_order(self, order_id: str):
+    def cancel_order(self, symbol: str, order_id: str) -> bool:
         self.cancelled_order_ids.append(order_id)
-        return SimpleNamespace(order_id=order_id)
+        return True
 
-    def get_all_stop_loss_orders(self, symbol: str):
-        return [SimpleNamespace(id=order_id) for order_id in self.active_stop_order_ids]
+    def list_protective_orders(self, symbol: str) -> list[ProtectiveOrder]:
+        return [
+            ProtectiveOrder(
+                order_id=order["order_id"],
+                symbol=symbol,
+                side=order["side"],
+                size=order["size"],
+                trigger_price=order["stop_price"],
+                trigger_direction=order["stop"],
+                reduce_only=True,
+            )
+            for order in self.orders
+            if order["order_id"] in self.active_stop_order_ids
+        ]
 
-    def batch_cancel_stop_loss_orders(self, order_ids: list[str]):
+    def cancel_protective_orders(self, symbol: str, order_ids: list[str]) -> list[str]:
         self.cancelled_stop_order_ids.extend(order_ids)
         self.active_stop_order_ids.difference_update(order_ids)
-        return SimpleNamespace(cancelled_order_ids=order_ids)
+        return order_ids
 
-    def get_futures_position(self, symbol: str):
-        return SimpleNamespace(
-            current_qty=self.position_qty,
-            unrealized_pnl=self.position_unrealized_pnl,
+    def get_position(self, symbol: str) -> FuturesPosition | None:
+        if self.position_qty == 0:
+            return None
+        return FuturesPosition(
+            symbol=symbol,
+            side=Position.long if self.position_qty > 0 else Position.short,
+            quantity=abs(self.position_qty),
+            entry_price=100,
             mark_price=self.position_mark_price,
+            unrealised_pnl=self.position_unrealized_pnl,
         )
 
+    def get_mark_price(self, symbol: str) -> float:
+        return self.position_mark_price or 100
+
     def get_symbol_info(self, symbol: str):
+        # KuCoin's own contract payload: grid PnL still reads its maker fee
+        # rate, which the exchange-neutral ContractSpec does not carry.
         return SimpleNamespace(
             multiplier=1,
             maker_fee_rate=self.maker_fee_rate,
@@ -948,9 +1002,9 @@ def test_grid_lifecycle_places_take_profit_after_entry_fill(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         entry_order_id = entry_order.exchange_order_id
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -972,13 +1026,11 @@ def test_grid_lifecycle_places_take_profit_after_entry_fill(
     assert filled_level["take_profit_order_id"] == tp_order["order_id"]
     assert protective_stop["reduce_only"] is True
     assert protective_stop["order_type"] == OrderType.market
-    assert protective_stop["stop"] == AddOrderReq.StopEnum.DOWN
+    assert protective_stop["stop"] == StopDirection.down
     assert protective_stop["stop_price"] == detail["breakout_low"]
-    assert protective_stop["stop_price_type"] == (
-        AddOrderReq.StopPriceTypeEnum.TRADE_PRICE
-    )
+    assert protective_stop["stop_price_type"] == TriggerPriceType.trade_price
     assert protective_stop["size"] == entry_order.contracts
-    assert tp_order["side"].value == "sell"
+    assert tp_order["side"] == OrderSide.sell
     assert any("filled" in log for log in detail["logs"])
     assert any("Placed take-profit order" in log for log in detail["logs"])
 
@@ -1001,9 +1053,9 @@ def test_grid_lifecycle_recovers_when_protective_stop_disappears_with_exposure(
         fake_api.position_qty = entry_order.contracts
         fake_api.position_mark_price = entry_order.price
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1038,9 +1090,9 @@ def test_grid_lifecycle_closes_when_exchange_protective_stop_fills(
         assert ladder is not None
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1080,9 +1132,9 @@ def test_grid_lifecycle_rearms_level_after_take_profit_fill(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         entry_level_id = str(entry_order.level_id)
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1097,9 +1149,9 @@ def test_grid_lifecycle_rearms_level_after_take_profit_fill(
             if order.order_role == "stop_loss"
         )
         fake_api.order_details[tp_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=tp_order.contracts,
-            avg_deal_price=tp_order.price,
+            avg_price=tp_order.price,
             price=tp_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1134,9 +1186,9 @@ def test_grid_lifecycle_skips_rearm_when_latest_market_regime_not_grid_allowed(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         entry_level_id = str(entry_order.level_id)
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1157,9 +1209,9 @@ def test_grid_lifecycle_skips_rearm_when_latest_market_regime_not_grid_allowed(
         )
         session.commit()
         fake_api.order_details[tp_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=tp_order.contracts,
-            avg_deal_price=tp_order.price,
+            avg_price=tp_order.price,
             price=tp_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1313,9 +1365,9 @@ def test_grid_lifecycle_retries_rearm_after_insufficient_balance(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         entry_level_id = str(entry_order.level_id)
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1325,9 +1377,9 @@ def test_grid_lifecycle_retries_rearm_after_insufficient_balance(
             order for order in ladder.orders if order.order_role == "take_profit"
         )
         fake_api.order_details[tp_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=tp_order.contracts,
-            avg_deal_price=tp_order.price,
+            avg_price=tp_order.price,
             price=tp_order.price,
         )
         balance_state["fiat_available"] = 0
@@ -1382,9 +1434,9 @@ def test_grid_lifecycle_guard_cancels_opposite_side_entry_on_fill(
         sell_level_id = str(sell_entry.level_id)
         buy_level_id = str(buy_entry.level_id)
         fake_api.order_details[buy_entry.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=buy_entry.contracts,
-            avg_deal_price=buy_entry.price,
+            avg_price=buy_entry.price,
             price=buy_entry.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1425,9 +1477,9 @@ def test_grid_lifecycle_rearms_opposite_side_after_flat(
         sell_level_id = str(sell_entry.level_id)
         sell_price = sell_entry.price
         fake_api.order_details[buy_entry.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=buy_entry.contracts,
-            avg_deal_price=buy_entry.price,
+            avg_price=buy_entry.price,
             price=buy_entry.price,
         )
         lifecycle.process_symbol("ADAUSDC")  # guard: cancels the sell entry
@@ -1437,9 +1489,9 @@ def test_grid_lifecycle_rearms_opposite_side_after_flat(
             order for order in ladder.orders if order.order_role == "take_profit"
         )
         fake_api.order_details[tp_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=tp_order.contracts,
-            avg_deal_price=tp_order.price,
+            avg_price=tp_order.price,
             price=tp_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")  # flat again: re-arm both sides
@@ -1458,7 +1510,7 @@ def test_grid_lifecycle_rearms_opposite_side_after_flat(
         if order["order_id"] == sell_level["entry_order_id"]
     )
     assert new_sell_order["price"] == sell_price
-    assert new_sell_order["side"].value == "sell"
+    assert new_sell_order["side"] == OrderSide.sell
 
 
 def test_grid_lifecycle_closes_after_two_completed_round_trips(
@@ -1484,9 +1536,9 @@ def test_grid_lifecycle_closes_after_two_completed_round_trips(
             and order.status == "NEW"
         )
         fake_api.order_details[buy_entry.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=buy_entry.contracts,
-            avg_deal_price=buy_entry.price,
+            avg_price=buy_entry.price,
             price=buy_entry.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1498,9 +1550,9 @@ def test_grid_lifecycle_closes_after_two_completed_round_trips(
             if order.order_role == "take_profit" and order.status == "NEW"
         )
         fake_api.order_details[tp_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=tp_order.contracts,
-            avg_deal_price=tp_order.price,
+            avg_price=tp_order.price,
             price=tp_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1551,15 +1603,15 @@ def test_grid_lifecycle_recovers_conflicting_exposure_to_closed(
         buy_level_id = str(buy_entry.level_id)
         sell_level_id = str(sell_entry.level_id)
         fake_api.order_details[buy_entry.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=buy_entry.contracts,
-            avg_deal_price=buy_entry.price,
+            avg_price=buy_entry.price,
             price=buy_entry.price,
         )
         fake_api.order_details[sell_entry.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=sell_entry.contracts,
-            avg_deal_price=sell_entry.price,
+            avg_price=sell_entry.price,
             price=sell_entry.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1594,9 +1646,9 @@ def test_grid_lifecycle_scales_used_margin_for_partial_entry_fill(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         partial_fill = max(entry_order.contracts // 2, 1)
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.OPEN,
+            status=OrderStatus.NEW,
             filled_size=partial_fill,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1648,9 +1700,9 @@ def test_grid_lifecycle_recovers_partial_entry_when_protection_placement_errors(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         partial_fill = max(entry_order.contracts // 2, 1)
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.OPEN,
+            status=OrderStatus.NEW,
             filled_size=partial_fill,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         fake_api.position_qty = partial_fill
@@ -1700,9 +1752,9 @@ def test_partial_entry_fill_cancels_resting_opposite_side_entries(
         ]
 
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.OPEN,
+            status=OrderStatus.NEW,
             filled_size=max(entry_order.contracts // 2, 1),
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1740,18 +1792,18 @@ def test_grid_lifecycle_finalizes_entry_after_partial_then_full_fill(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
 
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.OPEN,
+            status=OrderStatus.NEW,
             filled_size=max(entry_order.contracts // 2, 1),
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
         partial_stop_id = next(iter(fake_api.active_stop_order_ids))
 
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1794,7 +1846,8 @@ def test_grid_lifecycle_tracks_fill_even_with_unparseable_terminal_status(
     """Regression: a terminal order with an unreadable/unexpected status must
     still have its fill tracked (and a take-profit placed) rather than being
     silently discarded as a no-fill cancellation — an untracked fill is
-    exactly the unhedged-position bug this reconciliation logic prevents."""
+    exactly the unhedged-position bug this reconciliation logic prevents.
+    The protocol reports a KuCoin status word it does not know as REJECTED."""
     _patch_balance(monkeypatch, 10_000)
     _patch_contract_meta(monkeypatch)
     created = client.post("/grid-ladders", json=_payload())
@@ -1807,9 +1860,9 @@ def test_grid_lifecycle_tracks_fill_even_with_unparseable_terminal_status(
         assert ladder is not None
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=None,
+            status=OrderStatus.REJECTED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1850,9 +1903,9 @@ def test_grid_lifecycle_recovers_filled_entry_when_protection_placement_errors(
         assert ladder is not None
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1895,7 +1948,7 @@ def test_grid_lifecycle_retries_reconciliation_then_recovers_exchange_state(
         ladder = GridLadderCrud(session).get_active_for_symbol("ADAUSDC")
         assert ladder is not None
         entry_order = next(order for order in ladder.orders if order.side == "buy")
-        fake_api.retrieve_errors[entry_order.exchange_order_id] = RuntimeError(
+        fake_api.order_errors[entry_order.exchange_order_id] = RuntimeError(
             "temporary timestamp error"
         )
 
@@ -1922,9 +1975,9 @@ def test_grid_lifecycle_ignores_zero_avg_deal_price_for_filled_order(
     with Session(create_test_tables) as session:
         lifecycle = GridLadderLifecycle(_grid_base(FakeFuturesApi()), session)
     details = _order_details(
-        status=GetOrderByOrderIdResp.StatusEnum.DONE,
+        status=OrderStatus.FILLED,
         filled_size=13,
-        avg_deal_price=0,
+        avg_price=0,
         price=77.37,
     )
 
@@ -1947,9 +2000,9 @@ def test_grid_lifecycle_uses_order_defaults_for_zero_filled_take_profit_payload(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         entry_level_id = str(entry_order.level_id)
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1958,10 +2011,12 @@ def test_grid_lifecycle_uses_order_defaults_for_zero_filled_take_profit_payload(
         tp_order = next(
             order for order in ladder.orders if order.order_role == "take_profit"
         )
+        # KuCoin reports the take profit "done" with a blank fill payload:
+        # the protocol reads a done order without a full fill as CANCELED.
         fake_api.order_details[tp_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.CANCELED,
             filled_size=0,
-            avg_deal_price=0,
+            avg_price=0,
             price=0,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -1988,6 +2043,8 @@ def test_grid_lifecycle_updates_unrealized_pnl_on_active_ladder(
     _patch_contract_meta(monkeypatch)
     created = client.post("/grid-ladders", json=_payload())
     fake_api = FakeFuturesApi()
+    # Only an open position carries unrealised PnL.
+    fake_api.position_qty = 2
     fake_api.position_unrealized_pnl = 12.3456789
 
     with Session(create_test_tables) as session:
@@ -2156,9 +2213,9 @@ def test_grid_lifecycle_closes_ladder_when_price_breaks_below_range(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         fake_api.position_qty = entry_order.contracts
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -2295,9 +2352,9 @@ def test_grid_lifecycle_reconciles_fill_then_immediately_range_breaks(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         fake_api.position_qty = entry_order.contracts
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -2361,9 +2418,9 @@ def test_grid_lifecycle_closes_filled_ladder_on_first_breach_observation(
         assert ladder is not None
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         fake_api.position_qty = entry_order.contracts
@@ -2396,9 +2453,9 @@ def test_grid_lifecycle_closes_ladder_when_price_breaks_above_range(
         entry_order = next(order for order in ladder.orders if order.side == "sell")
         fake_api.position_qty = -entry_order.contracts
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -2436,9 +2493,9 @@ def test_grid_lifecycle_continues_reconciliation_inside_breakout_bounds(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         entry_order_id = entry_order.exchange_order_id
         fake_api.order_details[entry_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")
@@ -2451,7 +2508,7 @@ def test_grid_lifecycle_continues_reconciliation_inside_breakout_bounds(
     )
     assert detail["status"] == "active"
     assert fake_api.cancelled_symbols == []
-    assert entry_order_id in fake_api.retrieved_order_ids
+    assert entry_order_id in fake_api.looked_up_order_ids
     assert filled_level["status"] == "take_profit_open"
 
 
@@ -2632,9 +2689,9 @@ def test_grid_lifecycle_closes_ladder_and_position(
         entry_order = next(order for order in ladder.orders if order.side == "buy")
         fake_api.position_qty = entry_order.contracts
         fake_api.order_details[entry_order.exchange_order_id] = _order_details(
-            status=GetOrderByOrderIdResp.StatusEnum.DONE,
+            status=OrderStatus.FILLED,
             filled_size=entry_order.contracts,
-            avg_deal_price=entry_order.price,
+            avg_price=entry_order.price,
             price=entry_order.price,
         )
         lifecycle.process_symbol("ADAUSDC")

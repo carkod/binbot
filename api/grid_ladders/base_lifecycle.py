@@ -1,5 +1,4 @@
 from abc import ABC, abstractmethod
-from enum import Enum
 from time import time
 
 from api.account.controller import ConsolidatedAccounts
@@ -12,21 +11,21 @@ from api.databases.tables.grid_ladder_table import (
 )
 from api.databases.tables.signals_table import SignalsTable
 from api.databases.tables.symbol_table import SymbolTable
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
 from pybinbot import (
     ExchangeId,
+    ExchangeOrder,
     GridLadderStatus,
     GridLevelStatus,
     GridOrderRole,
+    OrderSide,
     OrderStatus,
-    OrderType,
+    Position,
+    StopDirection,
+    TriggerPriceType,
     round_numbers,
 )
 from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
 from api.grid_ladders.sizing import round_price_to_precision
-from kucoin_universal_sdk.generate.futures.order.model_get_order_by_order_id_resp import (
-    GetOrderByOrderIdResp,
-)
 from sqlmodel import Session, col, select
 from streaming.base import BaseStreaming
 from api.tools.utils import coerce_millisecond_timestamp
@@ -103,12 +102,10 @@ class BaseLifecycle(ABC):
 
     def _has_exchange_position(self, symbol: str) -> bool:
         symbol_row = self._symbol_row(symbol)
-        position = self.base_streaming.kucoin_futures_api.get_futures_position(
+        position = self.base_streaming.kucoin_futures_api.get_position(
             symbol_row.get_futures_symbol()
         )
-        if position is None:
-            return False
-        return abs(float(position.current_qty or 0)) > 0
+        return position is not None
 
     def _has_open_exposure(
         self,
@@ -150,41 +147,35 @@ class BaseLifecycle(ABC):
             raise ValueError(f"Symbol not found: {symbol}")
         return symbol_row
 
-    def _order_status(self, value: Enum | str | None) -> str:
-        if value is None:
-            return OrderStatus.REJECTED.value
+    def _exchange_order(self, futures_symbol: str, order_id: str) -> ExchangeOrder:
+        """The order as the exchange reports it. An order the exchange no
+        longer knows is an error here: every grid order was placed by the
+        ladder, so reconciliation retries it and then recovers the ladder."""
+        details = self.base_streaming.kucoin_futures_api.get_order(
+            futures_symbol, order_id=order_id
+        )
+        if details is None:
+            raise LookupError(f"Order {order_id} not found on the exchange")
+        return details
 
-        raw_status = str(value.value if isinstance(value, Enum) else value)
-        try:
-            return OrderStatus(raw_status).value
-        except ValueError:
-            return OrderStatus.map_from_kucoin_status(raw_status.lower()).value
-
-    def _filled_size(self, details: GetOrderByOrderIdResp) -> float:
-        return float(details.filled_size or 0)
-
-    def _filled_price(self, details: GetOrderByOrderIdResp, fallback: float) -> float:
-        for raw_price in (details.avg_deal_price, details.price, fallback):
-            try:
-                price = float(raw_price)
-            except TypeError, ValueError:
-                continue
+    def _filled_price(self, details: ExchangeOrder, fallback: float) -> float:
+        for price in (details.avg_price, details.price, fallback):
             if price > 0:
                 return price
         return 0.0
 
-    def _side_enum(self, side: str) -> AddOrderReq.SideEnum:
+    def _side_enum(self, side: str) -> OrderSide:
         if side == "buy":
-            return AddOrderReq.SideEnum.BUY
+            return OrderSide.buy
         if side == "sell":
-            return AddOrderReq.SideEnum.SELL
+            return OrderSide.sell
         raise ValueError(f"Unsupported grid side: {side}")
 
-    def _opposite_side_enum(self, side: str) -> AddOrderReq.SideEnum:
+    def _opposite_side_enum(self, side: str) -> OrderSide:
         if side == "buy":
-            return AddOrderReq.SideEnum.SELL
+            return OrderSide.sell
         if side == "sell":
-            return AddOrderReq.SideEnum.BUY
+            return OrderSide.buy
         raise ValueError(f"Unsupported grid side: {side}")
 
     def _opposite_side(self, side: str) -> str:
@@ -290,13 +281,12 @@ class BaseLifecycle(ABC):
         self.crud.reset_level_for_rearm(level.id)
 
         price = round_price_to_precision(level.price, price_precision)
-        order = self.base_streaming.kucoin_futures_api.place_futures_order(
+        order = self.base_streaming.kucoin_futures_api.place_futures_limit_order(
             symbol=symbol_row.get_futures_symbol(),
             side=self._side_enum(level.side),
             size=level.contracts,
             price=price,
             leverage=symbol_row.futures_leverage,
-            order_type=OrderType.limit,
             reduce_only=False,
         )
         self.crud.create_order(
@@ -335,6 +325,7 @@ class BaseLifecycle(ABC):
         moment that's found, so the caller can escalate instead of treating
         this side as the only one with exposure.
         """
+        futures_symbol = self._symbol_row(ladder.symbol).get_futures_symbol()
         for order in ladder.orders:
             if order.order_role != GridOrderRole.entry.value:
                 continue
@@ -343,14 +334,12 @@ class BaseLifecycle(ABC):
             if order.status in TERMINAL_GRID_ORDER_STATUSES:
                 continue
 
-            details = self.base_streaming.kucoin_futures_api.retrieve_order(
-                order.exchange_order_id
-            )
-            if self._filled_size(details) > 0:
+            details = self._exchange_order(futures_symbol, order.exchange_order_id)
+            if details.filled_size > 0:
                 return False
 
-            self.base_streaming.kucoin_futures_api.cancel_futures_order(
-                order.exchange_order_id
+            self.base_streaming.kucoin_futures_api.cancel_order(
+                futures_symbol, order.exchange_order_id
             )
             self.crud.update_order(order.id, status=GRID_ORDER_CANCELLED_STATUS)
             if order.level_id:
@@ -643,21 +632,15 @@ class BaseLifecycle(ABC):
             self._protective_stop_price(ladder, level),
             SymbolsCrud.get_price_precision(symbol_row, ExchangeId.KUCOIN),
         )
-        stop_direction = (
-            AddOrderReq.StopEnum.DOWN
-            if level.side == "buy"
-            else AddOrderReq.StopEnum.UP
-        )
-        order = self.base_streaming.kucoin_futures_api.place_futures_order(
+        stop_direction = StopDirection.down if level.side == "buy" else StopDirection.up
+        order = self.base_streaming.kucoin_futures_api.place_futures_stop_market_order(
             symbol=symbol_row.get_futures_symbol(),
             side=self._opposite_side_enum(level.side),
             size=stop_contracts,
             leverage=symbol_row.futures_leverage,
-            order_type=OrderType.market,
             stop=stop_direction,
             stop_price=stop_price,
-            stop_price_type=AddOrderReq.StopPriceTypeEnum.TRADE_PRICE,
-            reduce_only=True,
+            stop_price_type=TriggerPriceType.trade_price,
         )
         self.crud.create_order(
             ladder_id=ladder.id,
@@ -686,19 +669,17 @@ class BaseLifecycle(ABC):
         order_ids = [order.exchange_order_id for order in orders]
         if not order_ids:
             return
-        symbol_row = self._symbol_row(ladder.symbol)
-        exchange_stops = (
-            self.base_streaming.kucoin_futures_api.get_all_stop_loss_orders(
-                symbol_row.get_futures_symbol()
-            )
+        futures_symbol = self._symbol_row(ladder.symbol).get_futures_symbol()
+        exchange_stops = self.base_streaming.kucoin_futures_api.list_protective_orders(
+            futures_symbol
         )
-        exchange_stop_ids = {str(stop.id) for stop in exchange_stops}
+        exchange_stop_ids = {stop.order_id for stop in exchange_stops}
         cancellable_order_ids = [
             order_id for order_id in order_ids if order_id in exchange_stop_ids
         ]
         if cancellable_order_ids:
-            self.base_streaming.kucoin_futures_api.batch_cancel_stop_loss_orders(
-                cancellable_order_ids
+            self.base_streaming.kucoin_futures_api.cancel_protective_orders(
+                futures_symbol, cancellable_order_ids
             )
         for order in orders:
             self.crud.update_order(order.id, status=GRID_ORDER_CANCELLED_STATUS)
@@ -731,13 +712,12 @@ class BaseLifecycle(ABC):
             SymbolsCrud.get_price_precision(symbol_row, ExchangeId.KUCOIN),
         )
         opposite_side = self._opposite_side(level.side)
-        order = self.base_streaming.kucoin_futures_api.place_futures_order(
+        order = self.base_streaming.kucoin_futures_api.place_futures_limit_order(
             symbol=symbol_row.get_futures_symbol(),
             side=self._opposite_side_enum(level.side),
             size=level.filled_entry_qty or level.contracts,
             price=price,
             leverage=symbol_row.futures_leverage,
-            order_type=OrderType.limit,
             reduce_only=True,
         )
         self.crud.create_order(
@@ -774,6 +754,9 @@ class BaseLifecycle(ABC):
         market_exit: bool = False,
     ) -> float:
         symbol_row = self._symbol_row(ladder.symbol)
+        # Still KuCoin's own contract call: the exchange-neutral ContractSpec
+        # has no maker fee rate, and grid entries and take profits are maker
+        # orders.
         contract = self.base_streaming.kucoin_futures_api.get_symbol_info(
             symbol_row.get_futures_symbol()
         )
@@ -890,21 +873,11 @@ class BaseLifecycle(ABC):
 
     def _refresh_unrealized_pnl(self, ladder: GridLadderTable) -> None:
         symbol_row = self._symbol_row(ladder.symbol)
-        position = self.base_streaming.kucoin_futures_api.get_futures_position(
+        position = self.base_streaming.kucoin_futures_api.get_position(
             symbol_row.get_futures_symbol()
         )
-        raw_pnl = None
-        for field_name in (
-            "unrealized_pnl",
-            "unrealised_pnl",
-            "unrealizedPnl",
-            "unrealisedPnl",
-        ):
-            raw_pnl = getattr(position, field_name, None)
-            if raw_pnl is not None:
-                break
-
-        unrealized_pnl = round_numbers(float(raw_pnl or 0), 8)
+        raw_pnl = position.unrealised_pnl if position is not None else None
+        unrealized_pnl = round_numbers(raw_pnl or 0, 8)
         self.crud.update_unrealized_pnl(ladder.id, unrealized_pnl)
 
     def _forced_close_pnl(
@@ -949,36 +922,23 @@ class BaseLifecycle(ABC):
     def _close_symbol_position(self, symbol: str) -> float | None:
         symbol_row = self._symbol_row(symbol)
         futures_symbol = symbol_row.get_futures_symbol()
-        position = self.base_streaming.kucoin_futures_api.get_futures_position(
-            futures_symbol
-        )
-        current_qty = abs(float(position.current_qty or 0))
+        futures_api = self.base_streaming.kucoin_futures_api
+        position = futures_api.get_position(futures_symbol)
+        if position is None:
+            # Flat: levels the ladder still records as filled are valued at
+            # the mark price.
+            return futures_api.get_mark_price(futures_symbol)
 
         # Capture mark price now as a fallback before any orders are placed
-        mark_price: float | None = None
-        for field_name in ("mark_price", "current_price", "price"):
-            raw = getattr(position, field_name, None)
-            if raw is not None:
-                mark_price = float(raw)
-                break
-
-        if current_qty <= 0:
-            return mark_price
-
-        side = (
-            AddOrderReq.SideEnum.SELL
-            if float(position.current_qty) > 0
-            else AddOrderReq.SideEnum.BUY
-        )
-        closed_order = self.base_streaming.kucoin_futures_api.place_futures_order(
+        mark_price = position.mark_price
+        side = OrderSide.sell if position.side == Position.long else OrderSide.buy
+        closed_order = futures_api.place_futures_market_order(
             symbol=futures_symbol,
             side=side,
-            size=current_qty,
+            size=position.quantity,
             leverage=symbol_row.futures_leverage,
-            order_type=OrderType.market,
-            reduce_only=True,
         )
-        # place_futures_order internally calls retrieve_order (5 s delay) and
-        # sets .price = avg_deal_price. Fall back to mark price if unavailable.
+        # The market order reads its fill back (5 s delay) and sets
+        # .price = avg_deal_price. Fall back to mark price if unavailable.
         fill_price = float(closed_order.price) if closed_order.price else mark_price
         return fill_price

@@ -1,55 +1,50 @@
 import logging
 from datetime import datetime
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
-from kucoin_universal_sdk.generate.futures.order.model_get_order_by_order_id_resp import (
-    GetOrderByOrderIdResp,
-)
-from kucoin_universal_sdk.generate.futures.order.model_get_order_list_req import (
-    GetOrderListReq,
-    GetOrderListReqBuilder,
-)
-from kucoin_universal_sdk.generate.futures.order.model_get_order_list_items import (
-    GetOrderListItems,
-)
-from kucoin_universal_sdk.generate.futures.order.model_get_stop_order_list_resp import (
-    GetStopOrderListItems,
-)
-from kucoin_universal_sdk.model.common import RestError
+
+from kucoin_universal_sdk.model.common import RestError, RestResponse
 from pybinbot import (
-    ema,
     BotModel,
     Candles,
     DealType,
     EntryMode,
     ExchangeId,
+    ExchangeOrder,
     OrderModel,
+    OrderSide,
     OrderStatus,
-    OrderType,
     Position,
     Status,
-    convert_to_kucoin_symbol,
+    TimeInForce,
+    ema,
     floor_price_to_tick,
     round_numbers,
 )
 
-from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
 from api.databases.tables.signals_table import SignalsTable
 from api.databases.utils import get_db_session
-from api.exchange_apis.kucoin.futures.utils import (
-    is_order_not_found,
-    normalize_entry_klines,
-)
+from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
 from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
+from api.exchange_apis.kucoin.futures.protective_orders import finished_status
+from api.exchange_apis.kucoin.futures.utils import normalize_entry_klines
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
-    TOP_GAINER_SHORT_ALGO,
     TOP_GAINER_EARLY_MOMENTUM_PENDING_ENTRY_CANDLES,
     TOP_GAINER_FAILURE_REVERSAL_ALGO,
     TOP_GAINER_FAILURE_REVERSAL_PENDING_ENTRY_TTL_MS,
+    TOP_GAINER_SHORT_ALGO,
 )
 from streaming.base import BaseStreaming
 from streaming.position_market import PositionMarket
+
+
+def order_not_found(identifier: str) -> RestError:
+    """KuCoin's not-found error. order_updates handles every missing order
+    in one place, the RestError branch with code 100001."""
+    return RestError(
+        RestResponse(code="100001", message=f"order not found: {identifier}"),
+        f"Order {identifier} not found",
+    )
 
 
 class FuturesPosition(PositionMarket):
@@ -125,53 +120,20 @@ class FuturesPosition(PositionMarket):
             DealType.margin_short,
         }
 
-    def confirm_close_from_position(self, filled_size: float) -> bool:
-        kucoin_symbol = convert_to_kucoin_symbol(self.execution.active_bot)
-        position = self.base_streaming.kucoin_futures_api.get_futures_position(
-            kucoin_symbol
-        )
-
-        if position:
-            current_qty = abs(float(position.current_qty))
-            if current_qty > 0:
-                self.execution.active_bot.deal.current_position_qty = current_qty
-                return False
-            self.execution.active_bot.deal.current_position_qty = 0
-
-        elif filled_size > 0:
-            self.execution.active_bot = self.execution.backfill_position_from_fills()
-            self.execution.controller.save(data=self.execution.active_bot)
-            return True
-
-        return True
-
-    def _retrieve_order_or_none(self, order_id: str) -> GetOrderByOrderIdResp | None:
-        try:
-            return self.base_streaming.kucoin_futures_api.retrieve_order(order_id)
-        except RestError as error:
-            if float(error.response.code) == 100001:
-                return None
-            raise error
-
     def _absolute_position_qty(self, kucoin_symbol: str) -> float:
-        position = self.base_streaming.kucoin_futures_api.get_futures_position(
-            kucoin_symbol
-        )
-        if position is None:
-            return 0
-        return abs(float(position.current_qty))
+        position = self.base_streaming.kucoin_futures_api.get_position(kucoin_symbol)
+        return position.quantity if position is not None else 0
 
     def _apply_system_order_update(
         self,
         order: OrderModel,
-        system_order: GetOrderByOrderIdResp,
+        system_order: ExchangeOrder,
         status: OrderStatus,
         filled_size: float,
         price_used: float,
     ) -> None:
-        system_price = float(system_order.price or 0)
-        if system_price > 0:
-            order.price = round_numbers(system_price, self.price_precision)
+        if system_order.price > 0:
+            order.price = round_numbers(system_order.price, self.price_precision)
 
         if status == OrderStatus.FILLED or filled_size > 0:
             order.qty = round_numbers(filled_size, self.qty_precision)
@@ -205,9 +167,13 @@ class FuturesPosition(PositionMarket):
         kucoin_symbol: str,
         fill_log_message: str,
     ) -> bool:
-        self.base_streaming.kucoin_futures_api.cancel_futures_order(str(order.order_id))
+        self.base_streaming.kucoin_futures_api.cancel_order(
+            kucoin_symbol, str(order.order_id)
+        )
 
-        refreshed_order = self._retrieve_order_or_none(str(order.order_id))
+        refreshed_order = self.base_streaming.kucoin_futures_api.get_order(
+            kucoin_symbol, order_id=str(order.order_id)
+        )
         if refreshed_order is None:
             logging.warning(
                 "Pending entry %s remained unavailable after cancellation; "
@@ -218,11 +184,9 @@ class FuturesPosition(PositionMarket):
             )
             return False
 
-        refreshed_status = OrderStatus.map_from_kucoin_status(
-            refreshed_order.status.value
-        )
-        refreshed_filled_size = float(refreshed_order.filled_size)
-        refreshed_price_used = float(refreshed_order.avg_deal_price)
+        refreshed_status = finished_status(refreshed_order)
+        refreshed_filled_size = refreshed_order.filled_size
+        refreshed_price_used = refreshed_order.avg_price
         if refreshed_status == OrderStatus.FILLED and refreshed_filled_size <= 0:
             refreshed_status = OrderStatus.CANCELED
 
@@ -358,7 +322,7 @@ class FuturesPosition(PositionMarket):
             return False
 
         try:
-            raw_tick_size = self.execution.kucoin_symbol_data.tick_size
+            raw_tick_size = self.execution.contract_spec.tick_size
             if raw_tick_size is None:
                 raise ValueError("tick size is missing")
             tick_size = float(raw_tick_size)
@@ -413,15 +377,16 @@ class FuturesPosition(PositionMarket):
                 self.execution.controller.save(data=bot)
                 return True
 
-            replacement = self.base_streaming.kucoin_futures_api.place_futures_order(
-                symbol=kucoin_symbol,
-                side=AddOrderReq.SideEnum.BUY,
-                size=bot.deal.base_order_size,
-                price=target_price,
-                leverage=bot.futures_leverage,
-                order_type=OrderType.limit,
-                time_in_force=AddOrderReq.TimeInForceEnum.GOOD_TILL_CANCELED,
-                post_only=True,
+            replacement = (
+                self.base_streaming.kucoin_futures_api.place_futures_limit_order(
+                    symbol=kucoin_symbol,
+                    side=OrderSide.buy,
+                    size=bot.deal.base_order_size,
+                    price=target_price,
+                    leverage=bot.futures_leverage,
+                    time_in_force=TimeInForce.gtc,
+                    post_only=True,
+                )
             )
         except Exception as exc:
             bot.status = Status.error
@@ -629,24 +594,12 @@ class FuturesPosition(PositionMarket):
         fallback_timestamp: int,
     ) -> None:
         """Reconcile remaining exposure and closing accounting independently."""
-        position = self.base_streaming.kucoin_futures_api.get_futures_position(
-            convert_to_kucoin_symbol(self.execution.active_bot)
+        position = self.base_streaming.kucoin_futures_api.get_position(
+            self.execution.kucoin_symbol
         )
-        if position is not None:
-            live_quantity = abs(float(position.current_qty))
-            self.execution.active_bot.deal.current_position_qty = live_quantity
-        else:
-            # Absence alone can reflect endpoint lag. A closing
-            # fill covering the tracked remainder confirms flat.
-            tracked = self.execution.active_bot.deal.current_position_qty
-            if order.qty >= order.requested_qty >= tracked and order.requested_qty > 0:
-                # The order row may have committed before the deal update.
-                # A full cumulative fill still confirms closure after restart,
-                # even when the since-last-order-update delta is zero.
-                live_quantity = 0
-            else:
-                live_quantity = max(0, tracked - max(0, filled_delta))
-            self.execution.active_bot.deal.current_position_qty = live_quantity
+        # None is a confirmed flat position.
+        live_quantity = position.quantity if position is not None else 0
+        self.execution.active_bot.deal.current_position_qty = live_quantity
         if live_quantity == 0:
             closing_orders = [
                 row
@@ -680,7 +633,7 @@ class FuturesPosition(PositionMarket):
         """
         # Resolve identities before any stop fill can complete the bot and run
         # cleanup. This pass only reads exchange state; it never submits orders.
-        resolved: dict[str, GetOrderByOrderIdResp] = {}
+        resolved: dict[str, ExchangeOrder] = {}
         bot = self.execution.active_bot
         for order in bot.orders:
             if not (
@@ -690,100 +643,33 @@ class FuturesPosition(PositionMarket):
                 and str(order.order_id) == f"pending:{order.client_oid}"
             ):
                 continue
+            kucoin_symbol = self.execution.kucoin_symbol
             try:
-                details = (
-                    self.base_streaming.kucoin_futures_api.retrieve_order_by_client_oid(
-                        order.client_oid
-                    )
+                # The client searches resting stops, open orders and finished
+                # orders before it answers None.
+                details = self.base_streaming.kucoin_futures_api.get_order(
+                    kucoin_symbol, client_oid=order.client_oid
                 )
             except Exception as error:
-                if (
-                    isinstance(error, RestError)
-                    and is_order_not_found(error)
-                    and (
-                        int(datetime.now().timestamp() * 1000) - order.timestamp
-                        >= self.PENDING_TAKE_PROFIT_ACK_TIMEOUT_MS
-                    )
-                ):
-                    try:
-                        resting: GetStopOrderListItems | GetOrderListItems | None = (
-                            next(
-                                (
-                                    row
-                                    for row in self.base_streaming.kucoin_futures_api.get_all_stop_loss_orders(
-                                        convert_to_kucoin_symbol(bot)
-                                    )
-                                    if row.client_oid == order.client_oid
-                                ),
-                                None,
-                            )
-                        )
-                        # A triggered TP leaves the stop list. Check active
-                        # limits and finished orders before declaring absence,
-                        # so an intervening partial fill remains owned.
-                        if resting is None:
-                            for status in (
-                                GetOrderListReq.StatusEnum.ACTIVE,
-                                GetOrderListReq.StatusEnum.DONE,
-                            ):
-                                page = 1
-                                while True:
-                                    request = (
-                                        GetOrderListReqBuilder()
-                                        .set_symbol(convert_to_kucoin_symbol(bot))
-                                        .set_status(status)
-                                        .set_start_at(order.timestamp)
-                                        .set_current_page(page)
-                                        .build()
-                                    )
-                                    history = self.base_streaming.kucoin_futures_api.futures_order_api.get_order_list(
-                                        request
-                                    )
-                                    resting = next(
-                                        (
-                                            row
-                                            for row in history.items or []
-                                            if row.client_oid == order.client_oid
-                                        ),
-                                        None,
-                                    )
-                                    if resting is not None or page >= (
-                                        history.total_page or 1
-                                    ):
-                                        break
-                                    page += 1
-                                if resting is not None:
-                                    break
-                        if resting is not None:
-                            # List and detail models use distinct enum classes;
-                            # normalize to wire values before changing models.
-                            details = GetOrderByOrderIdResp.model_validate(
-                                resting.model_dump(mode="json")
-                            )
-                    except Exception as lookup_error:
-                        bot.add_log(
-                            f"Take profit acknowledgement still unresolved: {lookup_error}"
-                        )
-                        self.execution.controller.save(bot)
-                        continue
-                    if resting is None:
-                        order.status = OrderStatus.EXPIRED
-                        bot.add_log(
-                            "Take profit submission expired after five minutes: client ID not found in native stops, active limits or finished orders."
-                        )
-                        self.execution.controller.save(bot)
-                        continue
-                else:
-                    bot.add_log(f"Take profit acknowledgement pending: {error}")
-                    self.execution.controller.save(bot)
-                    continue
-            if not details.id:
-                bot.add_log(
-                    "Take profit lookup has no exchange order ID yet; retaining the pending identity."
-                )
+                bot.add_log(f"Take profit acknowledgement pending: {error}")
                 self.execution.controller.save(bot)
                 continue
-            order.order_id = str(details.id)
+            if details is None:
+                if (
+                    int(datetime.now().timestamp() * 1000) - order.timestamp
+                    >= self.PENDING_TAKE_PROFIT_ACK_TIMEOUT_MS
+                ):
+                    order.status = OrderStatus.EXPIRED
+                    bot.add_log(
+                        "Take profit submission expired after five minutes: client ID not found in native stops, active limits or finished orders."
+                    )
+                else:
+                    bot.add_log(
+                        f"Take profit acknowledgement pending: order {order.client_oid} not found yet"
+                    )
+                self.execution.controller.save(bot)
+                continue
+            order.order_id = details.order_id
             resolved[str(order.order_id)] = details
             self.execution.controller.save(bot)
 
@@ -812,7 +698,7 @@ class FuturesPosition(PositionMarket):
                 continue
 
             if self.base_streaming.exchange == ExchangeId.KUCOIN:
-                kucoin_symbol = convert_to_kucoin_symbol(self.execution.active_bot)
+                kucoin_symbol = self.execution.kucoin_symbol
 
                 # Check if order is expired based on 15m interval
                 # this should be a good measure, because candles have closed
@@ -827,10 +713,12 @@ class FuturesPosition(PositionMarket):
                 try:
                     # Fetch order details as source of truth for status/fills
                     system_order = pending_details or (
-                        self.base_streaming.kucoin_futures_api.retrieve_order(
-                            str(order.order_id)
+                        self.base_streaming.kucoin_futures_api.get_order(
+                            kucoin_symbol, order_id=str(order.order_id)
                         )
                     )
+                    if system_order is None:
+                        raise order_not_found(str(order.order_id))
                     if is_expired and self.should_expire_order_by_age(order):
                         self.execution.bot_crud.delete_order(
                             order_id=str(order.order_id),
@@ -844,11 +732,9 @@ class FuturesPosition(PositionMarket):
                                 {"code": 100001, "message": "Order expired"},
                             )(),
                         )
-                    status = OrderStatus.map_from_kucoin_status(
-                        system_order.status.value
-                    )
-                    filled_size = float(system_order.filled_size or 0)
-                    price_used = float(system_order.avg_deal_price or 0)
+                    status = finished_status(system_order)
+                    filled_size = system_order.filled_size
+                    price_used = system_order.avg_price
                     if self.execution.active_bot.status == Status.pending:
                         logging.info(
                             "order_updates pending bot=%s order=%s type=%s "
@@ -874,7 +760,7 @@ class FuturesPosition(PositionMarket):
                         if filled_size <= 0 or price_used <= 0:
                             confirmed_qty, confirmed_price, execution_timestamp = (
                                 self.base_streaming.kucoin_futures_api.get_order_execution(
-                                    str(order.order_id)
+                                    str(order.order_id), kucoin_symbol
                                 )
                             )
                             filled_size = max(filled_size, confirmed_qty)
@@ -883,7 +769,7 @@ class FuturesPosition(PositionMarket):
                         if (
                             status == OrderStatus.FILLED
                             and filled_size <= 0
-                            and not system_order.cancel_exist
+                            and not system_order.cancel_requested
                         ):
                             status = OrderStatus.NEW
                     if protective and filled_size < order.qty:
@@ -973,8 +859,8 @@ class FuturesPosition(PositionMarket):
                         and filled_size > 0
                     ):
                         if status != OrderStatus.FILLED:
-                            self.base_streaming.kucoin_futures_api.cancel_futures_order(
-                                str(order.order_id)
+                            self.base_streaming.kucoin_futures_api.cancel_order(
+                                kucoin_symbol, str(order.order_id)
                             )
                             order.status = OrderStatus.CANCELED
                         self.execution.controller.update_order(order)
@@ -1046,7 +932,9 @@ class FuturesPosition(PositionMarket):
                             max(0, filled_size - previous_qty),
                             execution_timestamp,
                             int(
-                                system_order.end_at or system_order.updated_at or now_ms
+                                system_order.closed_at
+                                or system_order.updated_at
+                                or now_ms
                             ),
                         )
 
@@ -1098,7 +986,7 @@ class FuturesPosition(PositionMarket):
                             }:
                                 quantity, price, executed_at = (
                                     self.base_streaming.kucoin_futures_api.get_order_execution(
-                                        str(order.order_id)
+                                        str(order.order_id), kucoin_symbol
                                     )
                                 )
                                 if quantity > 0 and quantity >= order.qty:

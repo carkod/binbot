@@ -79,7 +79,7 @@ def test_initial_futures_stop_is_never_tighter_than_configured(position, expecte
     deal.execution.active_bot.trailing = False
     deal.execution.active_bot.deal.opening_price = 1.23457
     deal.execution.price_precision = 5
-    deal.execution.kucoin_symbol_data.tick_size = 0.00001
+    deal.execution.contract_spec.tick_size = 0.00001
     deal.execution.tick_size = 0.00001
     deal.klines = None
 
@@ -183,7 +183,7 @@ def test_initial_stop_from_entry_and_percentage_is_exact(position, expected):
     deal.execution.active_bot.trailing = False
     deal.execution.active_bot.deal.opening_price = 0.14
     deal.execution.price_precision = 4
-    deal.execution.kucoin_symbol_data.tick_size = 0.0001
+    deal.execution.contract_spec.tick_size = 0.0001
     deal.execution.tick_size = 0.0001
     deal.klines = None
 
@@ -201,7 +201,7 @@ def test_recomputed_stop_from_entry_and_percentage_is_exact(position, expected):
     execution.active_bot.trailing = False
     execution.active_bot.deal.opening_price = 0.14
     execution.price_precision = 4
-    execution.kucoin_symbol_data.tick_size = 0.0001
+    execution.contract_spec.tick_size = 0.0001
     execution.tick_size = 0.0001
 
     execution.recompute_derived_prices()

@@ -1,41 +1,40 @@
-from decimal import Decimal, ROUND_DOWN
+from decimal import ROUND_DOWN, Decimal
 from uuid import uuid4
 
-
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
-from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
+    ExchangeId,
     BinbotErrors,
     BotModel,
     DealType,
     EntryMode,
     OrderBase,
     OrderModel,
+    OrderSide,
     OrderStatus,
-    OrderType,
     Position,
     Status,
+    TimeInForce,
     floor_price_to_tick,
     round_numbers,
 )
 
 from api.deals.conditional_entry import ConditionalEntry
-from api.tools.utils import submission_guard
-from api.exchange_apis.kucoin.futures.balance import KucoinFuturesBalance
 from api.exchange_apis.kucoin.futures.entry_pricing import EntryPricing
 from api.exchange_apis.kucoin.futures.order_execution import OrderExecution
+from api.exchange_apis.kucoin.futures.protective_orders import finished_status
 from api.exchange_apis.kucoin.futures.utils import (
     planned_invalidation_price,
     position_direction,
     stop_loss_base_price,
 )
-from api.tools.price_grid import protective_stop_price, take_profit_price, to_decimal
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
     TOP_GAINER_EARLY_MOMENTUM_PENDING_ENTRY_CANDLES,
     TOP_GAINER_FAILURE_REVERSAL_ALGO,
     TOP_GAINER_FAILURE_REVERSAL_PENDING_ENTRY_TTL_MS,
 )
+from api.tools.price_grid import protective_stop_price, take_profit_price, to_decimal
+from api.tools.utils import submission_guard
 
 
 class KucoinPositionDeal(OrderExecution):
@@ -54,7 +53,7 @@ class KucoinPositionDeal(OrderExecution):
             recovery_params is not None and recovery_params.reversal_path == "recovery"
         )
 
-    def calculate_contracts(self, balance: float, price: float) -> int:
+    def calculate_contracts(self, balance: float, price: float) -> float:
         """
         Size futures positions from initial margin (margin-spend interpretation).
 
@@ -66,28 +65,18 @@ class KucoinPositionDeal(OrderExecution):
         if balance <= 0 or price <= 0:
             return 0
 
-        symbol_data = self.kucoin_symbol_data
-        multiplier = (
-            symbol_data.multiplier or self.kucoin_futures_api.DEFAULT_MULTIPLIER or 1
-        )
-
-        lot_size = Decimal(str(symbol_data.lot_size or 1))
-        lots = (
+        return self.to_lot_grid(
             Decimal(str(balance))
             * self.active_bot.futures_leverage
-            / (Decimal(str(price)) * Decimal(str(multiplier)) * lot_size)
-        ).to_integral_value(rounding=ROUND_DOWN)
-        return int(lots * lot_size)
+            / (Decimal(str(price)) * Decimal(str(self.contract_spec.multiplier)))
+        )
 
     def contracts_to_fiat_order_size(self, contracts: float, price: float) -> float:
         """Convert contracts back to their initial-margin equivalent."""
         if contracts <= 0 or price <= 0:
             return 0.0
 
-        multiplier = float(
-            self.kucoin_symbol_data.multiplier
-            or self.kucoin_futures_api.DEFAULT_MULTIPLIER
-        )
+        multiplier = self.contract_spec.multiplier
 
         return round_numbers(
             contracts * price * multiplier / self.active_bot.futures_leverage,
@@ -105,12 +94,13 @@ class KucoinPositionDeal(OrderExecution):
 
         Returns zero when no account has an available fiat balance.
         """
-        _, _, futures_available = KucoinFuturesBalance().compute_futures_balance()
+        futures_available = self.kucoin_futures_api.get_balance(self.fiat).available
         available_balance = 0.0
 
         if futures_available > 0:
             available_balance = futures_available
-        else:
+        elif self.kucoin_futures_api.exchange_id == ExchangeId.KUCOIN:
+            # KuCoin keeps idle funds in its spot main and trade accounts.
             # 2) Fall back to MAIN, then TRADE accounts from spot API snapshot
             result_balances, _, _ = self.compute_balance()
 
@@ -130,11 +120,7 @@ class KucoinPositionDeal(OrderExecution):
         return available_balance
 
     def notional_for_contracts(self, contracts: float, price: float) -> float:
-        multiplier = (
-            self.kucoin_symbol_data.multiplier
-            or self.kucoin_futures_api.DEFAULT_MULTIPLIER
-        )
-        return contracts * price * multiplier
+        return contracts * price * self.contract_spec.multiplier
 
     def required_margin_for_contracts(self, contracts: float, price: float) -> float:
         """
@@ -150,32 +136,34 @@ class KucoinPositionDeal(OrderExecution):
 
         notional = self.notional_for_contracts(contracts, price)
         initial_margin = notional / self.active_bot.futures_leverage
-        fees = 2 * notional * (self.kucoin_symbol_data.taker_fee_rate or 0)
+        fees = 2 * notional * (self.contract_spec.taker_fee_rate or 0)
         return round_numbers(initial_margin + fees, 8)
 
-    def max_contracts_for_margin(self, available_balance: float, price: float) -> int:
+    def max_contracts_for_margin(self, available_balance: float, price: float) -> float:
         if available_balance <= 0 or price <= 0:
             return 0
 
-        min_contract_step = self.kucoin_symbol_data.lot_size or 1
+        min_contract_step = self.contract_spec.lot_size
         per_contract_margin = self.required_margin_for_contracts(
             min_contract_step, price
         )
         if per_contract_margin <= 0:
             return 0
 
+        step = Decimal(str(min_contract_step))
         lots = (
             Decimal(str(available_balance)) / Decimal(str(per_contract_margin))
         ).to_integral_value(rounding=ROUND_DOWN)
-        contracts = int(lots * Decimal(str(min_contract_step)))
+        contracts = lots * step
 
         while (
             contracts > 0
-            and self.required_margin_for_contracts(contracts, price) > available_balance
+            and self.required_margin_for_contracts(float(contracts), price)
+            > available_balance
         ):
-            contracts -= min_contract_step
+            contracts -= step
 
-        return int(contracts)
+        return self.to_lot_grid(contracts)
 
     def base_order(self) -> BotModel:
         """
@@ -212,7 +200,7 @@ class KucoinPositionDeal(OrderExecution):
                     bot,
                     self.kucoin_futures_api,
                     self.kucoin_symbol,
-                    self.kucoin_symbol_data,
+                    self.contract_spec,
                     self.tick_size,
                     self.controller,
                 )
@@ -222,7 +210,7 @@ class KucoinPositionDeal(OrderExecution):
                 )
                 if sized_contracts <= 0:
                     min_contract_margin = self.required_margin_for_contracts(
-                        self.kucoin_symbol_data.lot_size or 1, candidate_limit_price
+                        self.contract_spec.lot_size, candidate_limit_price
                     )
                     raise BinbotErrors(
                         f"Required futures margin {min_contract_margin} {self.fiat} for the minimum contract size "
@@ -265,38 +253,35 @@ class KucoinPositionDeal(OrderExecution):
         self, client_oid: str
     ) -> tuple[OrderBase, float, float] | None:
         """Adopt the original exchange identity after an ambiguous acknowledgement."""
-        try:
-            details = self.kucoin_futures_api.retrieve_order_by_client_oid(client_oid)
-        except RestError as exc:
-            if str(exc.response.code) == "100001" or "getOrder.orderNotExist" in str(
-                exc.response.message
-            ):
-                self.active_bot.add_log(
-                    "Entry acknowledgement unresolved; retaining clientOid without resubmitting."
-                )
-                self.active_bot.status = Status.pending
-                self.controller.save(self.active_bot)
-                return None
-            raise
-        contracts = float(details.size or 0)
-        entry_limit_price = float(details.price or 0)
+        details = self.kucoin_futures_api.get_order(
+            self.kucoin_symbol, client_oid=client_oid
+        )
+        if details is None:
+            self.active_bot.add_log(
+                "Entry acknowledgement unresolved; retaining clientOid without resubmitting."
+            )
+            self.active_bot.status = Status.pending
+            self.controller.save(self.active_bot)
+            return None
+        contracts = details.size
+        entry_limit_price = details.price
         order = OrderBase(
-            order_id=str(details.id),
+            order_id=details.order_id,
             client_oid=client_oid,
             requested_qty=contracts,
             pair=self.kucoin_symbol,
             order_type="limit",
             time_in_force="GTC",
             order_side="sell" if self.active_bot.position == Position.short else "buy",
-            price=float(details.avg_deal_price or 0),
-            qty=float(details.filled_size or 0),
-            timestamp=int(details.created_at or 0),
-            status=OrderStatus.map_from_kucoin_status(details.status.value),
+            price=details.avg_price,
+            qty=details.filled_size,
+            timestamp=details.created_at,
+            status=finished_status(details),
             deal_type=DealType.base_order,
         )
         return order, contracts, entry_limit_price
 
-    def max_contracts_for_stop_risk(self, price: float) -> int | None:
+    def max_contracts_for_stop_risk(self, price: float) -> float | None:
         """Whole lots whose loss from ``price`` to the planned stop fits its budget.
 
         ``stop_loss`` is the budgeted stop. At the planned entry a margin-sized
@@ -322,17 +307,11 @@ class KucoinPositionDeal(OrderExecution):
             * to_decimal(bot.stop_loss)
             / 100
         )
-        multiplier = to_decimal(
-            self.kucoin_symbol_data.multiplier
-            or self.kucoin_futures_api.DEFAULT_MULTIPLIER
-            or 1
-        )
-        lot_size = to_decimal(self.kucoin_symbol_data.lot_size or 1)
-        loss_per_lot = (limit - stop_price) * direction * multiplier * lot_size
-        lots = (budget / loss_per_lot).to_integral_value(rounding=ROUND_DOWN)
-        return int(lots * lot_size)
+        multiplier = to_decimal(self.contract_spec.multiplier)
+        loss_per_contract = (limit - stop_price) * direction * multiplier
+        return self.to_lot_grid(budget / loss_per_contract)
 
-    def size_entry_contracts(self, available_balance: float, price: float) -> int:
+    def size_entry_contracts(self, available_balance: float, price: float) -> float:
         """Clamp margin sizing to affordable contracts and the stop-loss budget."""
         margin_sized_contracts = self.calculate_contracts(
             self.active_bot.fiat_order_size, price
@@ -364,10 +343,17 @@ class KucoinPositionDeal(OrderExecution):
                 "must stay within the stop-loss budget."
             )
             contracts = stop_risk_contracts
+        notional = self.notional_for_contracts(contracts, price)
+        if notional < self.contract_spec.min_notional:
+            raise BinbotErrors(
+                f"Order value {round_numbers(notional, 8)} {self.fiat} for {contracts} "
+                f"contracts is below the exchange minimum of "
+                f"{self.contract_spec.min_notional} {self.fiat}."
+            )
         return contracts
 
     def validate_entry_margin(
-        self, contracts: int, price: float, available_balance: float
+        self, contracts: float, price: float, available_balance: float
     ) -> None:
         """Recheck the final exchange price and record the margin committed."""
         required_margin = self.required_margin_for_contracts(contracts, price)
@@ -396,23 +382,22 @@ class KucoinPositionDeal(OrderExecution):
         )
 
     def submit_entry_order(
-        self, contracts: int, price: float, *, post_only: bool
+        self, contracts: float, price: float, *, post_only: bool
     ) -> OrderBase:
         """Persist a client identity before sending any order to the exchange."""
         client_oid = str(uuid4())
         self.active_bot.status = Status.pending
         self.active_bot.deal.entry_client_oid = client_oid
         self.controller.save(self.active_bot)
-        return self.kucoin_futures_api.place_futures_order(
+        return self.kucoin_futures_api.place_futures_limit_order(
             symbol=self.kucoin_symbol,
-            side=AddOrderReq.SideEnum.SELL
+            side=OrderSide.sell
             if self.active_bot.position == Position.short
-            else AddOrderReq.SideEnum.BUY,
+            else OrderSide.buy,
             size=contracts,
             leverage=self.active_bot.futures_leverage,
-            order_type=OrderType.limit,
             price=price,
-            time_in_force=AddOrderReq.TimeInForceEnum.GOOD_TILL_CANCELED,
+            time_in_force=TimeInForce.gtc,
             post_only=post_only,
             reduce_only=False,
             client_oid=client_oid,

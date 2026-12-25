@@ -1,12 +1,10 @@
 from time import time
 
-
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
-from kucoin_universal_sdk.model.common import RestError
 from pybinbot import (
     BotModel,
     DealType,
     OrderModel,
+    OrderSide,
     OrderStatus,
     OrderType,
     Position,
@@ -14,16 +12,13 @@ from pybinbot import (
     stop_limit_price,
 )
 
-from api.tools.price_grid import protective_stop_price
-from api.exchange_apis.kucoin.futures.protective_orders import (
-    ProtectiveOrders,
-    is_order_not_found,
-)
+from api.exchange_apis.kucoin.futures.protective_orders import ProtectiveOrders
 from api.exchange_apis.kucoin.futures.utils import (
     TRAILING_STOP_REPLACE_COOLDOWN_MS,
     stop_loss_base_price,
     trailing_stop_replace_on_cooldown,
 )
+from api.tools.price_grid import protective_stop_price
 
 
 class StopLoss(ProtectiveOrders):
@@ -183,10 +178,9 @@ class StopLoss(ProtectiveOrders):
         # would make current_stop_price == new_stop_price in Case 3 and
         # permanently disable the ratchet the first time drift is seen.
         ratcheted_target = self.active_bot.deal.stop_loss_price
-        if (
-            bot_known_price is not None
-            and abs(exchange_price - bot_known_price) > self.tick_size
-        ):
+        if bot_known_price is not None and abs(
+            exchange_price - bot_known_price
+        ) > self.tick_at(exchange_price):
             self.active_bot.add_log(
                 f"Exchange SL drift detected: bot={bot_known_price} exchange={exchange_price}; trusting exchange."
             )
@@ -219,10 +213,9 @@ class StopLoss(ProtectiveOrders):
                 self.tick_size,
             )
 
-        if self.active_bot.position == Position.short:
-            side = AddOrderReq.SideEnum.BUY
-        else:
-            side = AddOrderReq.SideEnum.SELL
+        short = self.active_bot.position == Position.short
+        side = OrderSide.buy if short else OrderSide.sell
+        order_side = "buy" if short else "sell"
 
         qty = (
             position_qty
@@ -253,20 +246,17 @@ class StopLoss(ProtectiveOrders):
         # persist their clientOid before placing an order, so a lost response
         # can be recovered without creating another identity.
         try:
-            exchange_stop_orders = self.kucoin_futures_api.get_all_stop_loss_orders(
+            exchange_stop_orders = self.kucoin_futures_api.list_protective_orders(
                 self.kucoin_symbol
             )
         except Exception:
             exchange_stop_orders = []
         for exchange_order in exchange_stop_orders:
-            exchange_price = float(exchange_order.stop_price or 0)
-            raw_exchange_qty = exchange_order.size
-            exchange_qty = (
-                abs(float(raw_exchange_qty)) if raw_exchange_qty is not None else None
-            )
+            exchange_price = exchange_order.trigger_price
+            exchange_qty = exchange_order.size
             if self._is_take_profit_stop(exchange_order):
                 continue
-            if abs(exchange_price - stop_price) > self.tick_size:
+            if abs(exchange_price - stop_price) > self.tick_at(exchange_price):
                 continue
             # An explicit fill quantity must not adopt a stop whose size the
             # exchange has omitted; that does not confirm full protection.
@@ -274,17 +264,12 @@ class StopLoss(ProtectiveOrders):
                 continue
             if exchange_qty is not None and exchange_qty != qty:
                 continue
-            if (
-                exchange_order.side is not None
-                and exchange_order.side.lower() != side.value
-            ):
+            if exchange_order.side != side:
                 continue
             if exchange_order.reduce_only is False:
                 continue
 
-            exchange_order_id = str(exchange_order.id or "")
-            if not exchange_order_id:
-                continue
+            exchange_order_id = exchange_order.order_id
             if not any(
                 str(local_order.order_id) == exchange_order_id
                 and local_order.status not in self.TERMINAL_STOP_ORDER_STATUSES
@@ -292,11 +277,11 @@ class StopLoss(ProtectiveOrders):
             ):
                 self.active_bot.orders.append(
                     OrderModel(
-                        timestamp=int(exchange_order.created_at or time() * 1000),
+                        timestamp=exchange_order.created_at or int(time() * 1000),
                         order_id=exchange_order_id,
                         deal_type=DealType.stop_loss,
                         pair=self.kucoin_symbol,
-                        order_side=side.value,
+                        order_side=order_side,
                         order_type=OrderType.limit,
                         price=0,
                         stop_price=stop_price,
@@ -351,13 +336,12 @@ class StopLoss(ProtectiveOrders):
         intent = self.active_bot.deal.conditional_close_order
         if intent is None or intent.order_id is None:
             return False
-        try:
-            details = self.kucoin_futures_api.retrieve_order(intent.order_id)
-        except RestError as exc:
-            if is_order_not_found(exc):
-                return False
-            raise
-        return bool(details.stop_triggered and details.is_active)
+        details = self.kucoin_futures_api.get_order(
+            self.kucoin_symbol, order_id=intent.order_id
+        )
+        if details is None:
+            return False
+        return bool(details.triggered and details.is_active)
 
     def stop_limit_missed(
         self, closed_candle_close: float, closed_candle_close_time_ms: int
@@ -415,11 +399,11 @@ class StopLoss(ProtectiveOrders):
             return self.active_bot
 
         if position_qty is None:
-            position = self.kucoin_futures_api.get_futures_position(self.kucoin_symbol)
-            if not position or float(position.current_qty) == 0:
+            position = self.kucoin_futures_api.get_position(self.kucoin_symbol)
+            if position is None:
                 self.active_bot = self.backfill_position_from_fills()
                 return self.active_bot
-            position_qty = abs(float(position.current_qty))
+            position_qty = position.quantity
 
         qty = round_numbers(position_qty * repurchase_multiplier, 8)
         intended_price = self.active_bot.deal.trailing_stop_loss_price

@@ -26,7 +26,6 @@ from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
 from api.tools.utils import submission_guard
-from api.exchange_apis.kucoin.futures.balance import KucoinFuturesBalance
 
 if TYPE_CHECKING:
     from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
@@ -184,7 +183,7 @@ class ConditionalEntry:
                     self.expire(bot, "expired before submission")
                 if bot.entry_price is None:
                     raise BinbotErrors("Conditional entry requires an entry price")
-                tick_size = float(execution.kucoin_symbol_data.tick_size)
+                tick_size = float(execution.contract_spec.tick_size)
                 limit_price = (
                     ceil_price_to_tick(bot.entry_price, tick_size)
                     if bot.position == Position.short
@@ -192,9 +191,9 @@ class ConditionalEntry:
                 )
                 if bot.fiat_order_size <= 0:
                     raise BinbotErrors("Fiat order size must be set.")
-                _, _, available_balance = (
-                    KucoinFuturesBalance().compute_futures_balance()
-                )
+                available_balance = execution.kucoin_futures_api.get_balance(
+                    execution.fiat
+                ).available
                 sized_contracts = execution.size_entry_contracts(
                     available_balance, limit_price
                 )

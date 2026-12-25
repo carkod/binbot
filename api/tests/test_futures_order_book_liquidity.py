@@ -1,9 +1,12 @@
 from time import time_ns
 
+from typing import cast
+
 import pytest
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
+from pybinbot import FuturesExchange, OrderBookSnapshot, OrderSide
 
 from api.exchange_apis.kucoin.futures.liquidity import (
+    ORDER_BOOK_DEPTH_LEVELS,
     calculate_liquidity_snapshot,
     load_futures_order_book,
 )
@@ -32,7 +35,7 @@ def representative_order_book() -> FuturesOrderBook:
 def test_buy_liquidity_snapshot_reports_depth_vwap_slippage_and_imbalance():
     snapshot = calculate_liquidity_snapshot(
         representative_order_book(),
-        AddOrderReq.SideEnum.BUY,
+        OrderSide.buy,
         requested_contracts=4,
         permitted_price_band_bps=25,
     )
@@ -55,7 +58,7 @@ def test_buy_liquidity_snapshot_reports_depth_vwap_slippage_and_imbalance():
 def test_sell_liquidity_snapshot_walks_bid_levels_for_requested_size():
     snapshot = calculate_liquidity_snapshot(
         representative_order_book(),
-        AddOrderReq.SideEnum.SELL,
+        OrderSide.sell,
         requested_contracts=8,
         permitted_price_band_bps=25,
     )
@@ -66,25 +69,54 @@ def test_sell_liquidity_snapshot_walks_bid_levels_for_requested_size():
     assert snapshot.worst_fill_price == 99.8
 
 
-def test_order_book_loader_normalizes_raw_levels_and_nanosecond_age():
-    exchange_timestamp_ns = time_ns() - 500_000_000
+class OrderBookExchange:
+    def __init__(self, snapshot: OrderBookSnapshot):
+        self.snapshot = snapshot
+        self.requests: list[tuple[str, int]] = []
 
-    class FuturesMarketApi:
-        def get_full_order_book(self, request):
-            return type(
-                "Book",
-                (),
-                {
-                    "bids": [["99.8", "2"], ["99.9", "1"]],
-                    "asks": [["100.2", "4"], ["100.1", "3"]],
-                    "ts": exchange_timestamp_ns,
-                },
-            )()
+    def get_order_book(self, symbol: str, depth: int = 20) -> OrderBookSnapshot:
+        self.requests.append((symbol, depth))
+        return self.snapshot
 
-    api = type("Api", (), {"futures_market_api": FuturesMarketApi()})()
 
-    order_book = load_futures_order_book(api, "TESTUSDTM")
+def test_order_book_loader_sorts_levels_drops_empty_ones_and_measures_age():
+    exchange_timestamp_ms = time_ns() // 1_000_000 - 500
+    exchange = OrderBookExchange(
+        OrderBookSnapshot(
+            symbol="TESTUSDTM",
+            bids=[(99.8, 2), (99.9, 1), (99.7, 0)],
+            asks=[(100.2, 4), (100.1, 3), (0, 5)],
+            timestamp=exchange_timestamp_ms,
+        )
+    )
 
+    order_book = load_futures_order_book(cast(FuturesExchange, exchange), "TESTUSDTM")
+
+    assert exchange.requests == [("TESTUSDTM", ORDER_BOOK_DEPTH_LEVELS)]
     assert [level.price for level in order_book.bids] == [99.9, 99.8]
     assert [level.price for level in order_book.asks] == [100.1, 100.2]
+    assert order_book.exchange_timestamp_ms == exchange_timestamp_ms
     assert 450 <= order_book.data_age_ms <= 1_000
+
+
+@pytest.mark.parametrize(
+    ("bids", "asks", "timestamp", "reason"),
+    [
+        ([], [(100.1, 3)], 1, "no usable bids or asks"),
+        ([(99.9, 1)], [(100.1, 0)], 1, "no usable bids or asks"),
+        ([(100.2, 1)], [(100.1, 3)], 1, "is crossed"),
+        ([(99.9, 1)], [(100.1, 3)], 0, "no exchange timestamp"),
+    ],
+)
+def test_order_book_loader_rejects_unusable_snapshots(bids, asks, timestamp, reason):
+    exchange = OrderBookExchange(
+        OrderBookSnapshot(
+            symbol="TESTUSDTM",
+            bids=bids,
+            asks=asks,
+            timestamp=time_ns() // 1_000_000 if timestamp else 0,
+        )
+    )
+
+    with pytest.raises(ValueError, match=reason):
+        load_futures_order_book(cast(FuturesExchange, exchange), "TESTUSDTM")

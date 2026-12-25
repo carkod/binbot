@@ -1,7 +1,6 @@
+from decimal import ROUND_HALF_UP
 from time import sleep
 
-
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import AddOrderReq
 from pybinbot import (
     BinbotErrors,
     BotModel,
@@ -9,16 +8,18 @@ from pybinbot import (
     EntryMode,
     OrderBase,
     OrderModel,
+    OrderSide,
     OrderStatus,
-    OrderType,
+    Position,
     Status,
+    TimeInForce,
     ceil_price_to_tick,
     floor_price_to_tick,
 )
 
 from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
-from api.tools.utils import submission_guard
 from api.exchange_apis.kucoin.futures.take_profit import TakeProfit
+from api.tools.utils import submission_guard
 
 
 class OrderExecution(TakeProfit):
@@ -41,28 +42,29 @@ class OrderExecution(TakeProfit):
         if not order or not order.order_id:
             return 0.0, 0.0
         try:
-            details = self.kucoin_futures_api.retrieve_order(str(order.order_id))
-            filled_qty = float(details.filled_size or 0)
-            avg_price = float(details.avg_deal_price or 0)
-            if filled_qty > 0 and avg_price > 0:
-                return filled_qty, avg_price
+            details = self.kucoin_futures_api.get_order(
+                self.kucoin_symbol, order_id=str(order.order_id)
+            )
+            if (
+                details is not None
+                and details.filled_size > 0
+                and details.avg_price > 0
+            ):
+                return details.filled_size, details.avg_price
         except Exception:
             pass
 
         try:
-            fills = self.kucoin_futures_api.get_fills(order_id=str(order.order_id))
             matching_fills = [
                 fill
-                for fill in (fills.items or [])
-                if str(fill.order_id) == str(order.order_id)
-                and float(fill.size or 0) > 0
-                and float(fill.price or 0) > 0
-            ]
-            filled_qty = sum(float(fill.size) for fill in matching_fills)
-            if filled_qty > 0:
-                fill_notional = sum(
-                    float(fill.size) * float(fill.price) for fill in matching_fills
+                for fill in self.kucoin_futures_api.list_fills(
+                    self.kucoin_symbol, str(order.order_id)
                 )
+                if fill.size > 0 and fill.price > 0
+            ]
+            filled_qty = sum(fill.size for fill in matching_fills)
+            if filled_qty > 0:
+                fill_notional = sum(fill.size * fill.price for fill in matching_fills)
                 return filled_qty, fill_notional / filled_qty
         except Exception:
             pass
@@ -76,7 +78,7 @@ class OrderExecution(TakeProfit):
         return 0.0, order.price
 
     def _close_with_market_fallback(
-        self, side: AddOrderReq.SideEnum, qty: int, *, market_only: bool = False
+        self, side: OrderSide, qty: float, *, market_only: bool = False
     ) -> list[tuple[OrderBase, float, float]]:
         """Cross the spread with an IOC limit at the 1-tick matching-engine
         price first (better fill than a market order when the book has the
@@ -100,18 +102,17 @@ class OrderExecution(TakeProfit):
                 # Cross the spread by one tick from the best opposite level.
                 limit_price = (
                     ceil_price_to_tick(book.asks[0].price + tick_size, tick_size)
-                    if side == AddOrderReq.SideEnum.BUY
+                    if side == OrderSide.buy
                     else floor_price_to_tick(book.bids[0].price - tick_size, tick_size)
                 )
-                limit_order = self.kucoin_futures_api.place_futures_order(
+                limit_order = self.kucoin_futures_api.place_futures_limit_order(
                     symbol=self.kucoin_symbol,
                     side=side,
                     size=qty,
                     price=limit_price,
                     leverage=self.active_bot.futures_leverage,
-                    order_type=OrderType.limit,
                     reduce_only=True,
-                    time_in_force=AddOrderReq.TimeInForceEnum.IMMEDIATE_OR_CANCEL,
+                    time_in_force=TimeInForce.ioc,
                 )
                 sleep(self.CLOSE_ALL_FILL_CHECK_SLEEP_S)
                 limit_filled_qty, limit_avg_price = self._actual_fill(limit_order)
@@ -128,13 +129,11 @@ class OrderExecution(TakeProfit):
         if remaining_qty <= 0:
             return fills
 
-        market_order = self.kucoin_futures_api.place_futures_order(
+        market_order = self.kucoin_futures_api.place_futures_market_order(
             symbol=self.kucoin_symbol,
             side=side,
-            size=int(round(remaining_qty)),
+            size=self.to_lot_grid(remaining_qty, ROUND_HALF_UP),
             leverage=self.active_bot.futures_leverage,
-            order_type=OrderType.market,
-            reduce_only=True,
         )
         sleep(self.CLOSE_ALL_FILL_CHECK_SLEEP_S)
         market_filled_qty, market_avg_price = self._actual_fill(market_order)
@@ -227,15 +226,12 @@ class OrderExecution(TakeProfit):
                         f"Take profit cancellation unconfirmed ({error}); continuing the emergency exit. "
                         "order_updates will finish native protection cleanup."
                     )
-        position = self.kucoin_futures_api.get_futures_position(self.kucoin_symbol)
+        position = self.kucoin_futures_api.get_position(self.kucoin_symbol)
 
-        if position and float(position.current_qty) != 0:
-            position_qty = float(position.current_qty)
-            qty = abs(int(position_qty))
+        if position is not None:
+            qty = self.to_lot_grid(position.quantity, ROUND_HALF_UP)
             close_side = (
-                AddOrderReq.SideEnum.BUY
-                if position_qty < 0
-                else AddOrderReq.SideEnum.SELL
+                OrderSide.buy if position.side == Position.short else OrderSide.sell
             )
             fills = self._close_with_market_fallback(
                 close_side, qty, market_only=market_only

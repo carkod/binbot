@@ -27,6 +27,7 @@ from api.exchange_apis.kucoin.futures.liquidity import (
     calculate_liquidity_snapshot,
     load_futures_order_book,
 )
+from api.exchange_apis.kucoin.futures.protective_orders import finished_status
 
 
 GRID_LIQUIDITY_PRICE_BAND_BPS = 50.0
@@ -369,6 +370,7 @@ class GridLadderLifecycle(BaseLifecycle):
             self.crud.update_error_logs(ladder.id, error)
 
     def _reconcile_active_ladder(self, ladder: GridLadderTable) -> None:
+        futures_symbol = self._symbol_row(ladder.symbol).get_futures_symbol()
         for order in ladder.orders:
             if order.status in TERMINAL_GRID_ORDER_STATUSES:
                 continue
@@ -376,9 +378,7 @@ class GridLadderLifecycle(BaseLifecycle):
                 continue
 
             try:
-                details = self.base_streaming.kucoin_futures_api.retrieve_order(
-                    order.exchange_order_id
-                )
+                details = self._exchange_order(futures_symbol, order.exchange_order_id)
             except Exception as error:
                 if self._record_reconciliation_failure(ladder, order, error):
                     return
@@ -386,8 +386,8 @@ class GridLadderLifecycle(BaseLifecycle):
 
             self._clear_reconciliation_failure(ladder, order.exchange_order_id)
 
-            status = self._order_status(details.status)
-            filled_qty = self._filled_size(details)
+            status = finished_status(details).value
+            filled_qty = details.filled_size
             filled_price = self._filled_price(details, order.price)
 
             if status in NON_TERMINAL_EXCHANGE_ORDER_STATUSES:
@@ -416,7 +416,8 @@ class GridLadderLifecycle(BaseLifecycle):
                 if status == OrderStatus.FILLED.value:
                     # KuCoin's get-order-by-id endpoint sometimes reports "done"
                     # with a blank fill payload even for genuinely fully-filled
-                    # orders — fall back to the requested size rather than
+                    # orders (finished_status reads every finished order as
+                    # FILLED) — fall back to the requested size rather than
                     # losing the fill.
                     filled_qty = float(order.contracts)
                 else:
@@ -644,7 +645,7 @@ class GridLadderLifecycle(BaseLifecycle):
         symbol_row = self._symbol_row(ladder.symbol)
         try:
             exchange_stops = (
-                self.base_streaming.kucoin_futures_api.get_all_stop_loss_orders(
+                self.base_streaming.kucoin_futures_api.list_protective_orders(
                     symbol_row.get_futures_symbol()
                 )
             )
@@ -655,7 +656,7 @@ class GridLadderLifecycle(BaseLifecycle):
             ladder,
             local_stops[0].exchange_order_id,
         )
-        open_stop_ids = {str(stop.id) for stop in exchange_stops}
+        open_stop_ids = {stop.order_id for stop in exchange_stops}
         for order in local_stops:
             if order.exchange_order_id in open_stop_ids:
                 continue

@@ -83,12 +83,12 @@ def _fetch_kucoin_futures_contract_meta(symbol_row: SymbolTable) -> GridContract
         secret=config.kucoin_secret,
         passphrase=config.kucoin_passphrase,
     )
-    info = futures_api.get_symbol_info(symbol_row.get_futures_symbol())
+    contract = futures_api.get_contract_spec(symbol_row.get_futures_symbol())
     return GridContractMeta(
-        multiplier=float(info.multiplier or 1),
-        lot_size=float(info.lot_size or 1),
+        multiplier=contract.multiplier,
+        lot_size=contract.lot_size,
         qty_precision=0,
-        taker_fee_rate=float(info.taker_fee_rate or 0),
+        taker_fee_rate=contract.taker_fee_rate or 0,
         min_notional=0.0,
     )
 

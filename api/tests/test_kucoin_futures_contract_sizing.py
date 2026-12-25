@@ -8,26 +8,32 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import (
-    AddOrderReq,
-)
-from kucoin_universal_sdk.generate.futures.order.model_get_order_by_order_id_resp import (
-    GetOrderByOrderIdResp,
-)
 from pybinbot import (
+    ExchangeId,
+    FuturesBalance,
+    ContractSpec,
     BinbotErrors,
     BotModel,
     DealType,
     EntryMode,
+    ExchangeOrder,
+    Fill,
     OrderBase,
+    OrderBookSnapshot,
     OrderModel,
+    OrderSide,
     OrderStatus,
     OrderType,
     Position,
     RecoveryBotModel,
     Status,
+    StopDirection,
+    TimeInForce,
+    TriggerPriceType,
 )
+from pybinbot import FuturesPosition as ExchangePosition
 
+from tests.fixtures.contract_spec import kucoin_contract
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
 from api.exchange_apis.kucoin.futures.entry_pricing import (
     EntryLiquidityError,
@@ -80,7 +86,7 @@ def entry_pricing_from(deal: Any) -> EntryPricing:
         deal.active_bot,
         deal.kucoin_futures_api,
         deal.kucoin_symbol,
-        deal.kucoin_symbol_data,
+        deal.contract_spec,
         deal.tick_size,
         deal.controller,
     )
@@ -135,12 +141,12 @@ def make_sizing_deal(
     )
     deal.price_precision = 5
     deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_symbol_data = types.SimpleNamespace(
+    deal.contract_spec = kucoin_contract(
+        0.00001,
         multiplier=multiplier,
-        taker_fee_rate=0.0006,
         lot_size=lot_size,
-        mark_price=0.93269,
-        tick_size=0.00001,
+        taker_fee_rate=0.0006,
+        symbol="TESTUSDTM",
     )
     deal.tick_size = 0.00001
     deal.kucoin_futures_api = types.SimpleNamespace(
@@ -154,6 +160,48 @@ def make_sizing_deal(
     deal._entry_signal_context = None
     deal._entry_signal_indicators = None
     return deal
+
+
+def exchange_order(
+    order_id: str,
+    *,
+    size: float,
+    filled_size: float = 0,
+    avg_price: float = 0,
+    done: bool = False,
+    side: OrderSide = OrderSide.buy,
+    order_type: str = "limit",
+) -> ExchangeOrder:
+    """An order as pybinbot reads it back from KuCoin: "done" is FILLED only
+    when every contract filled, otherwise CANCELED."""
+    if not done:
+        status = OrderStatus.NEW
+    elif 0 < size <= filled_size:
+        status = OrderStatus.FILLED
+    else:
+        status = OrderStatus.CANCELED
+    return ExchangeOrder(
+        order_id=order_id,
+        symbol="TESTUSDTM",
+        side=side,
+        order_type=order_type,
+        status=status,
+        size=size,
+        filled_size=filled_size,
+        avg_price=avg_price,
+        exchange_status="done" if done else "open",
+        is_active=not done,
+    )
+
+
+def live_position(contracts: float, *, symbol: str = "TESTUSDTM") -> ExchangePosition:
+    """An open position; a negative quantity is a short."""
+    return ExchangePosition(
+        symbol=symbol,
+        side=Position.short if contracts < 0 else Position.long,
+        quantity=abs(contracts),
+        entry_price=100,
+    )
 
 
 def test_calculate_contracts_treats_fiat_order_size_as_initial_margin():
@@ -199,17 +247,23 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
         self.fiat = "USDT"
 
     class DummyFuturesApi:
-        DEFAULT_LEVERAGE = 1
-
         def __init__(self, *args, **kwargs):
             pass
 
-        def get_symbol_info(self, symbol):
-            return types.SimpleNamespace(multiplier=1, lot_size=1, tick_size=0.05)
+        def get_contract_spec(self, symbol):
+            return ContractSpec(
+                symbol=symbol,
+                settle_currency="USDT",
+                multiplier=1,
+                lot_size=1,
+                min_size=1,
+                tick_size=0.05,
+            )
 
     class DummySymbolsCrud:
         def get_symbol(self, symbol):
             return types.SimpleNamespace(
+                symbol=symbol,
                 futures_leverage=1,
                 price_precision=4,
                 qty_precision=0,
@@ -220,7 +274,7 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
 
     monkeypatch.setattr(KucoinBaseBalance, "__init__", base_balance_init)
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.protective_orders.KucoinFutures",
+        "api.exchange_apis.futures_exchange.KucoinFutures",
         DummyFuturesApi,
     )
     monkeypatch.setattr(
@@ -248,7 +302,6 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
     assert deal.symbols_crud is symbols_crud
     assert deal.controller is controller
     assert deal.interval_ms == 900_000
-    assert futures_api.DEFAULT_LEVERAGE == 5
     # The live contract's tick is the price grid, not the stored decimal count.
     assert deal.tick_size == 0.05
 
@@ -359,16 +412,31 @@ def test_available_balance_handles_empty_accounts(
     deal = make_sizing_deal()
     deal.fiat = "USDT"
     deal.compute_balance = Mock(return_value=(spot_balances, 0, 0))
-    balance = Mock()
-    balance.compute_futures_balance.return_value = ({}, 0, futures_available)
-    monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.futures_deal.KucoinFuturesBalance",
-        Mock(return_value=balance),
+    deal.kucoin_futures_api.exchange_id = ExchangeId.KUCOIN
+    deal.kucoin_futures_api.get_balance = Mock(
+        return_value=FuturesBalance(
+            currency="USDT", available=futures_available, equity=futures_available
+        )
     )
 
     assert deal.compute_available_balance() == expected
+    deal.kucoin_futures_api.get_balance.assert_called_once_with("USDT")
     if futures_available > 0:
         deal.compute_balance.assert_not_called()
+
+
+def test_only_kucoin_falls_back_to_its_spot_accounts():
+    """Hyperliquid's unified account already holds every idle USDC."""
+    deal = make_sizing_deal()
+    deal.fiat = "USDC"
+    deal.compute_balance = Mock(return_value=({"main": {"USDC": "12"}}, 0, 0))
+    deal.kucoin_futures_api.exchange_id = ExchangeId.HYPERLIQUID
+    deal.kucoin_futures_api.get_balance = Mock(
+        return_value=FuturesBalance(currency="USDC", available=0, equity=0)
+    )
+
+    assert deal.compute_available_balance() == 0
+    deal.compute_balance.assert_not_called()
 
 
 def test_notional_stays_within_thirty_at_autotrade_default_and_two_x_leverage():
@@ -400,17 +468,15 @@ def attach_order_book(
     asks: list[list[float]],
     age_ms: int = 0,
 ) -> None:
-    class FuturesMarketApi:
-        def get_full_order_book(self, request):
-            return types.SimpleNamespace(
-                bids=bids,
-                asks=asks,
-                ts=time_ns() - age_ms * 1_000_000,
-            )
+    def get_order_book(symbol: str, depth: int = 20) -> OrderBookSnapshot:
+        return OrderBookSnapshot(
+            symbol=symbol,
+            bids=[(price, contracts) for price, contracts in bids],
+            asks=[(price, contracts) for price, contracts in asks],
+            timestamp=time_ns() // 1_000_000 - age_ms,
+        )
 
-    deal.kucoin_futures_api = types.SimpleNamespace(
-        futures_market_api=FuturesMarketApi()
-    )
+    deal.kucoin_futures_api = types.SimpleNamespace(get_order_book=get_order_book)
     deal.kucoin_symbol = "TESTUSDTM"
 
 
@@ -486,7 +552,7 @@ def test_base_order_downsizes_when_margin_size_exceeds_available_balance(monkeyp
         def __init__(self):
             self.sell_calls: list[dict[str, float]] = []
 
-        def place_futures_order(self, symbol, size, leverage, price=None, **kwargs):
+        def place_futures_limit_order(self, *, symbol, size, leverage, price, **kwargs):
             qty = size
             entry_limit_price = price
             self.sell_calls.append(
@@ -508,15 +574,22 @@ def test_base_order_downsizes_when_margin_size_exceeds_available_balance(monkeyp
                 deal_type=DealType.base_order,
             )
 
-        def get_futures_position(self, symbol):
-            return types.SimpleNamespace(mark_price=10)
+        def get_position(self, symbol):
+            return live_position(-9)
 
         def get_mark_price(self, symbol):
             return 10
 
-        def retrieve_order(self, order_id):
+        def get_order(self, symbol, order_id=None, client_oid=None):
             # Fill confirmation belongs to streaming after base_order() returns.
-            return types.SimpleNamespace(filled_size="9", avg_deal_price="10")
+            return exchange_order(
+                "base-order-1",
+                size=9,
+                filled_size=9,
+                avg_price=10,
+                done=True,
+                side=OrderSide.sell,
+            )
 
     # margin_sized at 1x: 1500 / (10*10) = 15 contracts (notional 1500, margin 1500).
     # affordable: per-contract margin (100*1 + 2*100*0.0006) = 100.12 → floor(1000/100.12) = 9.
@@ -572,12 +645,11 @@ def test_limit_entry_keeps_margin_sized_quantity_and_rechecks_required_margin(
     futures_api = types.SimpleNamespace(
         DEFAULT_MULTIPLIER=1,
         DEFAULT_LEVERAGE=1,
-        place_futures_order=Mock(return_value=order),
+        place_futures_limit_order=Mock(return_value=order),
         get_mark_price=Mock(return_value=10),
-        retrieve_order=Mock(
-            return_value=types.SimpleNamespace(
-                filled_size="4",
-                avg_deal_price="10",
+        get_order=Mock(
+            return_value=exchange_order(
+                "liquidity-sized-entry", size=10, filled_size=4, avg_price=10
             )
         ),
     )
@@ -606,13 +678,13 @@ def test_limit_entry_keeps_margin_sized_quantity_and_rechecks_required_margin(
     opened_bot = KucoinPositionDeal.base_order(deal)
 
     assert margin_checks == [(10, 10)]
-    request = futures_api.place_futures_order.call_args.kwargs
+    request = futures_api.place_futures_limit_order.call_args.kwargs
     assert request["size"] == 10
     assert request["price"] == 10
     assert request["leverage"] == 1
     assert opened_bot.deal.base_order_size == 10
     assert opened_bot.status == Status.pending
-    futures_api.retrieve_order.assert_not_called()
+    futures_api.get_order.assert_not_called()
 
 
 def test_sustained_top_gainer_base_order_is_submitted_post_only(monkeypatch):
@@ -631,11 +703,9 @@ def test_sustained_top_gainer_base_order_is_submitted_post_only(monkeypatch):
     futures_api = types.SimpleNamespace(
         DEFAULT_MULTIPLIER=1,
         DEFAULT_LEVERAGE=1,
-        place_futures_order=Mock(return_value=order),
+        place_futures_limit_order=Mock(return_value=order),
         get_mark_price=Mock(return_value=10),
-        retrieve_order=Mock(
-            return_value=types.SimpleNamespace(filled_size="0", avg_deal_price="0")
-        ),
+        get_order=Mock(return_value=exchange_order("sustained-maker-entry", size=1)),
     )
     deal = make_sizing_deal(fiat_order_size=10, multiplier=1)
     deal.active_bot.position = Position.long
@@ -652,10 +722,12 @@ def test_sustained_top_gainer_base_order_is_submitted_post_only(monkeypatch):
 
     KucoinPositionDeal.base_order(deal)
 
-    request = futures_api.place_futures_order.call_args.kwargs
+    request = futures_api.place_futures_limit_order.call_args.kwargs
     assert request["size"] == 1
     assert request["price"] == 10
     assert request["post_only"] is True
+    assert request["time_in_force"] == TimeInForce.gtc
+    assert request["reduce_only"] is False
 
 
 def test_base_order_defers_partial_fill_and_cancellation_to_lifecycle(monkeypatch):
@@ -671,30 +743,30 @@ def test_base_order_defers_partial_fill_and_cancellation_to_lifecycle(monkeypatc
         time_in_force="GTC",
         deal_type=DealType.base_order,
     )
-    retrieve_order = Mock(
+    get_order = Mock(
         side_effect=[
-            GetOrderByOrderIdResp(
-                filled_size=1800,
-                avg_deal_price="10",
-                is_active=True,
-            ),
-            GetOrderByOrderIdResp(
+            exchange_order("partial-entry", size=5000, filled_size=1800, avg_price=10),
+            exchange_order(
+                "partial-entry",
+                size=5000,
                 filled_size=4522,
-                avg_deal_price="10.1",
-                is_active=False,
+                avg_price=10.1,
+                done=True,
             ),
-            GetOrderByOrderIdResp(
+            exchange_order(
+                "partial-entry",
+                size=5000,
                 filled_size=4522,
-                avg_deal_price="10.1",
-                is_active=False,
+                avg_price=10.1,
+                done=True,
             ),
         ]
     )
     futures_api = types.SimpleNamespace(
-        place_futures_order=Mock(return_value=entry_order),
+        place_futures_limit_order=Mock(return_value=entry_order),
         get_mark_price=Mock(return_value=10),
-        retrieve_order=retrieve_order,
-        cancel_futures_order=Mock(),
+        get_order=get_order,
+        cancel_order=Mock(),
     )
     deal = make_sizing_deal(fiat_order_size=5000, multiplier=1)
     deal.active_bot.position = Position.long
@@ -716,8 +788,8 @@ def test_base_order_defers_partial_fill_and_cancellation_to_lifecycle(monkeypatc
 
     opened_bot = KucoinPositionDeal.base_order(deal)
 
-    futures_api.retrieve_order.assert_not_called()
-    futures_api.cancel_futures_order.assert_not_called()
+    futures_api.get_order.assert_not_called()
+    futures_api.cancel_order.assert_not_called()
     assert opened_bot.status == Status.pending
     assert saved and saved[0].deal.entry_client_oid is not None
 
@@ -739,7 +811,7 @@ def test_base_order_affordability_check_uses_final_limit_price(monkeypatch):
     futures_api = types.SimpleNamespace(
         DEFAULT_MULTIPLIER=1,
         DEFAULT_LEVERAGE=1,
-        place_futures_order=Mock(return_value=order),
+        place_futures_limit_order=Mock(return_value=order),
     )
     deal = make_sizing_deal(fiat_order_size=100, multiplier=1)
     deal.active_bot.position = Position.short
@@ -760,7 +832,7 @@ def test_base_order_affordability_check_uses_final_limit_price(monkeypatch):
     with pytest.raises(BinbotErrors, match="Required futures margin"):
         KucoinPositionDeal.base_order(deal)
 
-    futures_api.place_futures_order.assert_not_called()
+    futures_api.place_futures_limit_order.assert_not_called()
 
 
 @pytest.mark.parametrize("fill_source", ["lookup", "empty-lookups", "failed-lookups"])
@@ -779,22 +851,27 @@ def test_close_all_blends_partial_ioc_fill_with_market_fallback(fill_source):
         def __init__(self):
             self.place_calls: list[dict] = []
 
-        def get_futures_position(self, symbol):
-            return types.SimpleNamespace(current_qty=10)
+        def get_position(self, symbol):
+            return live_position(10)
 
         # Best bid 100.01 → the IOC crosses one tick lower at 100.0.
-        futures_market_api = types.SimpleNamespace(
-            get_full_order_book=lambda request: types.SimpleNamespace(
-                bids=[["100.01", "50"]],
-                asks=[["100.02", "50"]],
-                ts=time_ns() // 1_000_000,
+        def get_order_book(self, symbol, depth=20):
+            return OrderBookSnapshot(
+                symbol=symbol,
+                bids=[(100.01, 50)],
+                asks=[(100.02, 50)],
+                timestamp=time_ns() // 1_000_000,
             )
-        )
 
-        def place_futures_order(self, **kwargs):
-            self.place_calls.append(kwargs)
+        def place_futures_limit_order(self, **kwargs):
+            return self._place(kwargs, is_limit=True)
+
+        def place_futures_market_order(self, **kwargs):
+            return self._place(kwargs, is_limit=False)
+
+        def _place(self, kwargs, *, is_limit):
+            self.place_calls.append(kwargs | {"is_limit": is_limit})
             order_id = f"order-{len(self.place_calls)}"
-            is_limit = kwargs["order_type"] == OrderType.limit
             return OrderBase(
                 order_id=order_id,
                 order_type="limit" if is_limit else "market",
@@ -809,19 +886,34 @@ def test_close_all_blends_partial_ioc_fill_with_market_fallback(fill_source):
                 deal_type=DealType.panic_close,
             )
 
-        def retrieve_order(self, order_id):
+        def get_order(self, symbol, order_id=None, client_oid=None):
             if fill_source == "failed-lookups":
                 raise TimeoutError("order details unavailable")
             if fill_source == "empty-lookups":
-                return types.SimpleNamespace(filled_size="0", avg_deal_price="0")
+                return exchange_order(order_id, size=10, done=True, side=OrderSide.sell)
             if order_id == "order-1":
-                return types.SimpleNamespace(filled_size="6", avg_deal_price="100.0")
-            return types.SimpleNamespace(filled_size="4", avg_deal_price="99.0")
+                return exchange_order(
+                    order_id,
+                    size=10,
+                    filled_size=6,
+                    avg_price=100.0,
+                    done=True,
+                    side=OrderSide.sell,
+                )
+            return exchange_order(
+                order_id,
+                size=4,
+                filled_size=4,
+                avg_price=99.0,
+                done=True,
+                side=OrderSide.sell,
+                order_type="market",
+            )
 
-        def get_fills(self, *, order_id):
+        def list_fills(self, symbol, order_id=None, *, start_at=None, end_at=None):
             if fill_source == "failed-lookups":
                 raise TimeoutError("fill history unavailable")
-            return types.SimpleNamespace(items=[])
+            return []
 
     deal = make_sizing_deal(multiplier=1)
     deal.active_bot.position = Position.long
@@ -837,6 +929,11 @@ def test_close_all_blends_partial_ioc_fill_with_market_fallback(fill_source):
 
     assert len(deal.kucoin_futures_api.place_calls) == 2
     assert [call["size"] for call in deal.kucoin_futures_api.place_calls] == [10, 4]
+    ioc, market = deal.kucoin_futures_api.place_calls
+    assert ioc["is_limit"] and not market["is_limit"]
+    assert ioc["time_in_force"] == TimeInForce.ioc
+    assert ioc["reduce_only"] is True
+    assert ioc["side"] == market["side"] == OrderSide.sell
     assert [o.order_id for o in result.orders] == ["order-1", "order-2"]
     assert [o.qty for o in result.orders] == [6, 4]
     assert [o.status for o in result.orders] == [
@@ -855,19 +952,18 @@ def test_close_all_falls_back_to_market_using_live_position_direction():
         def __init__(self) -> None:
             self.place_calls: list[dict[str, Any]] = []
 
-        def get_futures_position(self, symbol: str) -> types.SimpleNamespace:
-            # Positive exchange quantity is a long even though the deliberately
-            # stale bot record below says short.
-            return types.SimpleNamespace(current_qty=5)
+        def get_position(self, symbol: str) -> ExchangePosition:
+            # The exchange reports a long even though the deliberately stale
+            # bot record below says short.
+            return live_position(5)
 
-        @property
-        def futures_market_api(self) -> types.SimpleNamespace:
-            def unavailable(request: Any) -> None:
-                raise RuntimeError("book unavailable")
+        def get_order_book(self, symbol: str, depth: int = 20) -> OrderBookSnapshot:
+            raise RuntimeError("book unavailable")
 
-            return types.SimpleNamespace(get_full_order_book=unavailable)
+        def place_futures_limit_order(self, **kwargs: Any) -> OrderBase:
+            raise AssertionError("No IOC leg without an order book")
 
-        def place_futures_order(self, **kwargs: Any) -> OrderBase:
+        def place_futures_market_order(self, **kwargs: Any) -> OrderBase:
             self.place_calls.append(kwargs)
             return OrderBase(
                 order_id="market-close",
@@ -882,8 +978,21 @@ def test_close_all_falls_back_to_market_using_live_position_direction():
                 deal_type=DealType.panic_close,
             )
 
-        def retrieve_order(self, order_id: str) -> types.SimpleNamespace:
-            return types.SimpleNamespace(filled_size="5", avg_deal_price="99.0")
+        def get_order(
+            self,
+            symbol: str,
+            order_id: str | None = None,
+            client_oid: str | None = None,
+        ) -> ExchangeOrder:
+            return exchange_order(
+                "market-close",
+                size=5,
+                filled_size=5,
+                avg_price=99.0,
+                done=True,
+                side=OrderSide.sell,
+                order_type="market",
+            )
 
     deal = make_sizing_deal(multiplier=1)
     deal.active_bot.position = Position.short
@@ -899,28 +1008,27 @@ def test_close_all_falls_back_to_market_using_live_position_direction():
 
     assert len(deal.kucoin_futures_api.place_calls) == 1
     placed = deal.kucoin_futures_api.place_calls[0]
-    assert placed["side"] == AddOrderReq.SideEnum.SELL
-    assert placed["order_type"] == OrderType.market
+    assert placed["side"] == OrderSide.sell
     assert placed["size"] == 5
     assert result.status == Status.completed
     assert result.deal.closing_price == 99.0
 
 
 def test_close_all_skips_fill_history_for_never_opened_error_bot():
-    get_fills = Mock()
+    list_fills = Mock()
     deal = make_sizing_deal(multiplier=1)
     deal.active_bot.status = Status.error
     deal.kucoin_symbol = "TESTUSDTM"
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=Mock(return_value=None),
-        get_fills=get_fills,
+        get_position=Mock(return_value=None),
+        list_fills=list_fills,
     )
     deal.controller = types.SimpleNamespace(save=lambda bot: bot)
 
     result = KucoinPositionDeal.close_all(deal)
 
     assert result.status == Status.error
-    get_fills.assert_not_called()
+    list_fills.assert_not_called()
     assert (
         "No futures position, entry order, or opening fill exists; "
         "skipping fill-history reconciliation." in result.logs[-1]
@@ -935,7 +1043,7 @@ def test_unfilled_base_order_logs_pending_wait_queue(monkeypatch):
         def __init__(self):
             self.buy_calls: list[dict[str, float]] = []
 
-        def place_futures_order(self, symbol, size, price=None, **kwargs):
+        def place_futures_limit_order(self, *, symbol, size, price, **kwargs):
             qty = size
             entry_limit_price = price
             self.buy_calls.append(
@@ -960,8 +1068,8 @@ def test_unfilled_base_order_logs_pending_wait_queue(monkeypatch):
         def get_mark_price(self, symbol):
             return 10
 
-        def retrieve_order(self, order_id):
-            return types.SimpleNamespace(filled_size="0", avg_deal_price="0")
+        def get_order(self, symbol, order_id=None, client_oid=None):
+            return exchange_order("pending-entry-1", size=1)
 
     logged: list[str] = []
     saved: list[BotModel] = []
@@ -1181,7 +1289,7 @@ def test_entry_limit_price_sits_on_a_tick_grid_that_is_not_a_power_of_ten(
         candle_range=2.0,
     )
     deal.active_bot.recovery_params = None
-    deal.kucoin_symbol_data.tick_size = 0.05
+    deal.contract_spec.tick_size = 0.05
     deal.tick_size = 0.05
 
     limit_price = deal.body_capped_entry_limit_price()
@@ -1436,7 +1544,7 @@ def test_top_gainer_retest_uses_exact_tick_distance(monkeypatch):
     )
     deal.active_bot.name = "top_gainer_early_momentum"
     deal.active_bot.recovery_params = None
-    deal.kucoin_symbol_data.tick_size = 0.25
+    deal.contract_spec.tick_size = 0.25
     deal.tick_size = 0.25
 
     provisional_limit_price = deal.body_capped_entry_limit_price()
@@ -1480,7 +1588,7 @@ def test_top_gainer_retest_uses_cap_safe_tick_for_low_priced_contract(monkeypatc
     )
     deal.active_bot.name = "top_gainer_early_momentum"
     deal.active_bot.recovery_params = None
-    deal.kucoin_symbol_data.tick_size = 0.00001
+    deal.contract_spec.tick_size = 0.00001
     deal.tick_size = 0.00001
     provisional_limit_price = deal.body_capped_entry_limit_price()
     attach_order_book(
@@ -1509,7 +1617,7 @@ def test_top_gainer_retest_rejects_when_minimum_ticks_cannot_fit_within_cap(
     )
     deal.active_bot.name = "top_gainer_early_momentum"
     deal.active_bot.recovery_params = None
-    deal.kucoin_symbol_data.tick_size = 2.0
+    deal.contract_spec.tick_size = 2.0
     deal.tick_size = 2.0
     provisional_limit_price = deal.body_capped_entry_limit_price()
     saved: list[BotModel] = []
@@ -1548,15 +1656,20 @@ def test_top_gainer_places_exchange_native_emergency_backstop():
         deal_type=DealType.stop_loss,
     )
     place_order = Mock(return_value=stop_order)
-    deal.kucoin_futures_api = types.SimpleNamespace(place_futures_order=place_order)
+    deal.kucoin_futures_api = types.SimpleNamespace(
+        list_protective_orders=Mock(return_value=[]),
+        place_futures_stop_limit_order=place_order,
+    )
     deal.controller = types.SimpleNamespace(update_logs=Mock(), save=Mock())
 
     deal.place_stop_loss()
 
+    # A stop-limit order is reduce-only by the FuturesExchange contract.
     place_order.assert_called_once()
     request = place_order.call_args.kwargs
-    assert request["order_type"] == OrderType.limit
-    assert request["reduce_only"] is True
+    assert request["side"] == OrderSide.sell
+    assert request["stop"] == StopDirection.down
+    assert request["stop_price_type"] == TriggerPriceType.trade_price
     assert request["size"] == 3
     assert request["stop_price"] == 98
     # Long stop 98 on a 0.00001 tick: the sell limit rests 0.5% lower.
@@ -1699,22 +1812,33 @@ def test_top_gainer_short_delayed_fill_starts_holding_clock_at_fill(
         status=Status.pending,
     )
     position.execution = execution
-    execution.kucoin_futures_api = types.SimpleNamespace(
-        get_fills=lambda **kwargs: types.SimpleNamespace(
-            items=[
-                types.SimpleNamespace(
-                    order_id="another-order",
-                    trade_time=int(observation_time.timestamp() * 1_000_000_000),
-                    created_at=int(observation_time.timestamp() * 1000),
-                ),
-                types.SimpleNamespace(
-                    order_id="filled-top-gainer-short-entry",
-                    trade_time=fill_timestamp_ms * 1_000_000,
-                    created_at=fill_timestamp_ms,
-                ),
-            ]
-        )
+    execution.kucoin_symbol = "KATUSDTM"
+    symbol_fills = [
+        Fill(
+            order_id="another-order",
+            trade_id="another-trade",
+            symbol="KATUSDTM",
+            side=OrderSide.sell,
+            size=150,
+            price=0.00625,
+            time=int(observation_time.timestamp() * 1000),
+        ),
+        Fill(
+            order_id="filled-top-gainer-short-entry",
+            trade_id="entry-trade",
+            symbol="KATUSDTM",
+            side=OrderSide.sell,
+            size=150,
+            price=0.00625,
+            time=fill_timestamp_ms,
+        ),
+    ]
+    list_fills = Mock(
+        side_effect=lambda symbol, order_id=None, **kwargs: [
+            fill for fill in symbol_fills if fill.order_id == order_id
+        ]
     )
+    execution.kucoin_futures_api = types.SimpleNamespace(list_fills=list_fills)
     execution.open_deal = lambda: execution.active_bot
     order = OrderModel(
         order_id="filled-top-gainer-short-entry",
@@ -1731,6 +1855,7 @@ def test_top_gainer_short_delayed_fill_starts_holding_clock_at_fill(
 
     position._activate_filled_base_order(order)
 
+    list_fills.assert_called_once_with("KATUSDTM", "filled-top-gainer-short-entry")
     assert execution.active_bot.deal.opening_timestamp == fill_timestamp_ms
 
 
@@ -1767,13 +1892,13 @@ def test_market_only_close_skips_ioc_and_market_closes_whole_live_position(short
     deal.active_bot.position = Position.short if short else Position.long
     deal.kucoin_symbol = deal.active_bot.pair
     deal.CLOSE_ALL_FILL_CHECK_SLEEP_S = 0
-    side = AddOrderReq.SideEnum.BUY if short else AddOrderReq.SideEnum.SELL
+    side = OrderSide.buy if short else OrderSide.sell
     order = OrderBase(
         order_id="chop-market-exit",
         order_type="market",
         pair=deal.kucoin_symbol,
         timestamp=1775008219262,
-        order_side=side.value,
+        order_side=side.value.lower(),
         qty=37,
         price=100,
         status=OrderStatus.FILLED,
@@ -1784,12 +1909,14 @@ def test_market_only_close_skips_ioc_and_market_closes_whole_live_position(short
     order_book = Mock(
         side_effect=AssertionError("Market exit must not use IOC pricing")
     )
+    ioc = Mock(side_effect=AssertionError("Market exit must not place an IOC leg"))
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: types.SimpleNamespace(
-            current_qty=-37 if short else 37
+        get_position=lambda symbol: live_position(
+            -37 if short else 37, symbol=deal.kucoin_symbol
         ),
-        futures_market_api=types.SimpleNamespace(get_full_order_book=order_book),
-        place_futures_order=place,
+        get_order_book=order_book,
+        place_futures_limit_order=ioc,
+        place_futures_market_order=place,
     )
     deal.cleanup_native_protection_after_close = Mock()
     deal.controller = types.SimpleNamespace(
@@ -1797,11 +1924,11 @@ def test_market_only_close_skips_ioc_and_market_closes_whole_live_position(short
     )
     result = deal.close_all(algorithmic_close=True, market_only=True)
     order_book.assert_not_called()
+    ioc.assert_not_called()
+    # place_futures_market_order is a reduce-only exit by the FuturesExchange contract.
     place.assert_called_once()
     request = place.call_args.kwargs
-    assert request["order_type"] == OrderType.market
     assert request["size"] == 37
-    assert request["reduce_only"] is True
     assert request["side"] == side
     assert result.status == Status.completed
     assert result.deal.current_position_qty == 0

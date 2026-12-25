@@ -8,7 +8,8 @@ from pybinbot import (
     BinbotErrors,
     BotModel,
     Candles,
-    KucoinFutures,
+    ContractSpec,
+    FuturesExchange,
     Position,
     Status,
     ceil_price_to_tick,
@@ -78,16 +79,16 @@ class EntryPricing:
     def __init__(
         self,
         bot: BotModel,
-        kucoin_futures_api: KucoinFutures,
+        kucoin_futures_api: FuturesExchange,
         kucoin_symbol: str,
-        kucoin_symbol_data: Any,
+        contract_spec: ContractSpec,
         tick_size: float,
         controller: BotTableCrud,
     ) -> None:
         self.active_bot = bot
         self.kucoin_futures_api = kucoin_futures_api
         self.kucoin_symbol = kucoin_symbol
-        self.kucoin_symbol_data = kucoin_symbol_data
+        self.contract_spec = contract_spec
         self.tick_size = tick_size
         self.controller = controller
         # Set by body_capped_entry_limit_price(); reused by
@@ -347,7 +348,7 @@ class EntryPricing:
             self._top_gainer_volatility_discount_pct = volatility_discount_pct
             self._entry_allowance_pct = volatility_discount_pct
             try:
-                raw_tick_size = self.kucoin_symbol_data.tick_size
+                raw_tick_size = self.contract_spec.tick_size
                 if raw_tick_size is None:
                     raise ValueError("tick size is missing")
                 tick_size = float(raw_tick_size)
@@ -462,7 +463,7 @@ class EntryPricing:
                 )
 
             try:
-                raw_tick_size = self.kucoin_symbol_data.tick_size
+                raw_tick_size = self.contract_spec.tick_size
                 if raw_tick_size is None:
                     raise ValueError("tick size is missing")
                 tick_size = float(raw_tick_size)
@@ -586,7 +587,7 @@ class EntryPricing:
                 )
 
         try:
-            tick_size = float(self.kucoin_symbol_data.tick_size)
+            tick_size = float(self.contract_spec.tick_size)
             candidate_limit_price = (
                 ceil_price_to_tick(candidate_limit_price, tick_size)
                 if self.active_bot.position == Position.short

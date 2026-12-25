@@ -45,8 +45,16 @@ def test_binance_deals_are_not_supported(market_type, position):
         deal_class(ExchangeId.BINANCE, bot(market_type, position))
 
 
-@pytest.mark.parametrize("market_type", list(MarketType))
 @pytest.mark.parametrize("position", list(Position))
-def test_hyperliquid_deals_are_not_implemented_yet(market_type, position):
-    with pytest.raises(NotImplementedError, match="Hyperliquid deals"):
+def test_hyperliquid_futures_run_the_exchange_neutral_futures_deal(position):
+    assert (
+        deal_class(ExchangeId.HYPERLIQUID, bot(MarketType.FUTURES, position))
+        is KucoinPositionDeal
+    )
+
+
+@pytest.mark.parametrize("market_type", [MarketType.SPOT, MarketType.MARGIN])
+@pytest.mark.parametrize("position", list(Position))
+def test_hyperliquid_has_no_spot_or_margin_deals(market_type, position):
+    with pytest.raises(NotImplementedError, match="futures only"):
         deal_class(ExchangeId.HYPERLIQUID, bot(market_type, position))

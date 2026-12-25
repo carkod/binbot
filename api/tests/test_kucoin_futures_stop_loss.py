@@ -5,31 +5,28 @@ from typing import Any, cast
 from uuid import uuid4
 
 import pytest
-from kucoin_universal_sdk.generate.futures.order.model_add_order_req import (
-    AddOrderReq,
-)
-from kucoin_universal_sdk.generate.futures.order.model_get_stop_order_list_resp import (
-    GetStopOrderListItems,
-)
-from kucoin_universal_sdk.generate.futures.positions.model_get_position_details_resp import (
-    GetPositionDetailsResp,
-)
 from pybinbot import (
     BotModel,
     DealModel,
     DealType,
+    ExchangeOrder,
+    FuturesPosition,
     MarketType,
     OrderBase,
     OrderModel,
+    OrderSide,
     OrderStatus,
     OrderType,
     Position,
+    ProtectiveOrder,
     RecoveryBotModel,
     Status,
+    StopDirection,
 )
 
 from pybinbot.models.deal import ConditionalCloseOrder
 
+from tests.fixtures.contract_spec import kucoin_contract
 from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
 from api.exchange_apis.kucoin.futures.utils import (
     TRAILING_STOP_REPLACE_COOLDOWN_MS,
@@ -39,24 +36,90 @@ from streaming.base import BaseStreaming
 from streaming.lifecycle import Lifecycle
 
 
-def _stop_order(**kwargs) -> GetStopOrderListItems:
-    return GetStopOrderListItems(**kwargs)
+def record(log: list[Any], entries: list[Any], result: Any) -> Any:
+    """Record calls made through a faked exchange method, then answer."""
+    log.extend(entries)
+    return result
 
 
-def _position(current_qty: int | None = None) -> GetPositionDetailsResp:
-    return GetPositionDetailsResp(current_qty=current_qty)
+def _stop_order(
+    order_id: str,
+    trigger_price: float,
+    *,
+    position: Position = Position.long,
+    take_profit: bool = False,
+    size: float | None = None,
+    limit_price: float | None = None,
+    reduce_only: bool | None = None,
+    client_oid: str | None = None,
+    created_at: int = 0,
+    symbol: str = "BEATUSDTM",
+) -> ProtectiveOrder:
+    """A resting stop order as `list_protective_orders` returns it.
+
+    A long closes with a sell: its stop loss triggers down and its take
+    profit triggers up. A short is the mirror image.
+    """
+    short = position == Position.short
+    triggers_down = short == take_profit
+    return ProtectiveOrder(
+        order_id=order_id,
+        client_oid=client_oid,
+        symbol=symbol,
+        side=OrderSide.buy if short else OrderSide.sell,
+        size=size,
+        trigger_price=trigger_price,
+        trigger_direction=StopDirection.down if triggers_down else StopDirection.up,
+        limit_price=limit_price,
+        reduce_only=reduce_only,
+        created_at=created_at,
+    )
 
 
-def _done_order(order_id: str) -> Any:
-    """KuCoin `retrieve_order` stub for an order that is no longer active."""
-    return types.SimpleNamespace(
-        id=order_id,
-        is_active=False,
-        filled_size=0,
-        avg_deal_price=0,
-        cancel_exist=True,
+def _position(contracts: float, symbol: str = "BEATUSDTM") -> FuturesPosition | None:
+    """`get_position` for signed contracts: None is a confirmed flat position."""
+    if contracts == 0:
+        return None
+    return FuturesPosition(
+        symbol=symbol,
+        side=Position.long if contracts > 0 else Position.short,
+        quantity=abs(contracts),
+        entry_price=100.0,
+    )
+
+
+def _exchange_order(
+    order_id: str, *, status: OrderStatus = OrderStatus.NEW, **fields: Any
+) -> ExchangeOrder:
+    """`get_order` result. KuCoin "open" is NEW; its "done" is FILLED when
+    fully filled and CANCELED otherwise, with `exchange_status` keeping "done"."""
+    values: dict[str, Any] = dict(
+        order_id=order_id,
+        symbol="BEATUSDTM",
+        side=OrderSide.sell,
+        order_type="limit",
+        status=status,
+        size=fields.get("filled_size", 0),
         created_at=1,
-        status=types.SimpleNamespace(value="done"),
+        exchange_status="open"
+        if status in {OrderStatus.NEW, OrderStatus.PARTIALLY_FILLED}
+        else "done",
+    )
+    values.update(fields)
+    return ExchangeOrder(**values)
+
+
+def _done_order(
+    symbol: str, order_id: str | None = None, client_oid: str | None = None
+) -> ExchangeOrder:
+    """`get_order` stub for an order that was cancelled without a fill."""
+    return _exchange_order(
+        order_id or "done-order",
+        status=OrderStatus.CANCELED,
+        client_oid=client_oid,
+        symbol=symbol,
+        is_active=False,
+        cancel_requested=True,
     )
 
 
@@ -73,7 +136,7 @@ def _make_deal(
     deal = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
     deal.price_precision = 2
     deal.kucoin_symbol = "BEATUSDTM"
-    deal.kucoin_symbol_data = types.SimpleNamespace(tick_size=0.01, multiplier=1)
+    deal.contract_spec = kucoin_contract(0.01)
     deal.tick_size = 0.01
     deal.symbol_info = types.SimpleNamespace(futures_leverage=1, qty_precision=0)
     deal.active_bot = BotModel(
@@ -98,10 +161,10 @@ def _make_deal(
         update_logs=lambda *args, **kwargs: None,
     )
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_all_stop_loss_orders=lambda symbol: [],
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        place_futures_order=lambda **kwargs: None,
-        retrieve_order=_done_order,
+        list_protective_orders=lambda symbol: [],
+        cancel_protective_orders=lambda symbol, ids: [],
+        place_futures_stop_limit_order=lambda **kwargs: None,
+        get_order=_done_order,
     )
     return deal
 
@@ -161,7 +224,7 @@ def test_disabled_take_profit_never_closes() -> None:
 def test_place_stop_loss_for_margin_short_uses_price_above_entry():
     captured: dict[str, Any] = {}
 
-    def fake_place_futures_order(**kwargs):
+    def fake_place_stop_limit_order(**kwargs):
         captured.update(kwargs)
         return OrderBase(
             order_id="sl-order-1",
@@ -179,11 +242,11 @@ def test_place_stop_loss_for_margin_short_uses_price_above_entry():
     deal = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
     deal.price_precision = 4
     deal.kucoin_symbol = "BEATUSDTM"
-    deal.kucoin_symbol_data = types.SimpleNamespace(tick_size=0.0001, multiplier=1)
+    deal.contract_spec = kucoin_contract(0.0001)
     deal.tick_size = 0.0001
     deal.symbol_info = types.SimpleNamespace(futures_leverage=1)
     deal.kucoin_futures_api = types.SimpleNamespace(
-        place_futures_order=fake_place_futures_order
+        place_futures_stop_limit_order=fake_place_stop_limit_order
     )
     deal.controller = types.SimpleNamespace(
         update_logs=lambda **kwargs: None,
@@ -203,8 +266,8 @@ def test_place_stop_loss_for_margin_short_uses_price_above_entry():
 
     KucoinPositionDeal.place_stop_loss(deal)
 
-    assert captured["side"] == AddOrderReq.SideEnum.BUY
-    assert captured["stop"] == AddOrderReq.StopEnum.UP
+    assert captured["side"] == OrderSide.buy
+    assert captured["stop"] == StopDirection.up
     assert captured["stop_price"] == 102.0
     assert captured["leverage"] == 1
 
@@ -223,10 +286,17 @@ def test_place_stop_loss_sizes_from_the_live_position_then_history(
     deal.active_bot.deal.opening_qty = 4522
     deal.active_bot.deal.current_position_qty = stored_qty
     captured: dict[str, Any] = {}
+
+    def get_position(symbol: str) -> FuturesPosition | None:
+        if exchange_qty is None:
+            # The exchange sent a position it cannot read: no live quantity.
+            raise ValueError("KuCoin sent a position without current_qty")
+        return _position(exchange_qty)
+
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(exchange_qty),
-        get_all_stop_loss_orders=lambda symbol: [],
-        place_futures_order=lambda **kwargs: (
+        get_position=get_position,
+        list_protective_orders=lambda symbol: [],
+        place_futures_stop_limit_order=lambda **kwargs: (
             captured.update(kwargs)
             or OrderBase(
                 order_id="sized-stop",
@@ -241,7 +311,7 @@ def test_place_stop_loss_sizes_from_the_live_position_then_history(
                 deal_type=DealType.stop_loss,
             )
         ),
-        retrieve_order=_done_order,
+        get_order=_done_order,
     )
 
     deal.place_stop_loss()
@@ -256,7 +326,7 @@ def test_current_position_quantity_treats_exchange_zero_as_confirmed_flat():
     deal.active_bot.deal.opening_qty = 4522
     deal.active_bot.deal.current_position_qty = 922
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(0),
+        get_position=lambda symbol: _position(0),
     )
 
     qty = deal.current_position_quantity()
@@ -274,20 +344,19 @@ def test_place_stop_loss_adopts_matching_kucoin_order_without_duplicate():
         place_order.calls += 1
 
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(1),
-        get_all_stop_loss_orders=lambda symbol: [
+        get_position=lambda symbol: _position(1),
+        list_protective_orders=lambda symbol: [
             _stop_order(
-                id="existing-kucoin-stop",
+                "existing-kucoin-stop",
+                98,
                 client_oid="kucoin-client-oid",
-                stop_price="98",
                 size=1,
-                side="sell",
                 reduce_only=True,
                 created_at=1,
             )
         ],
-        place_futures_order=record_place,
-        retrieve_order=_done_order,
+        place_futures_stop_limit_order=record_place,
+        get_order=_done_order,
     )
 
     deal.place_stop_loss()
@@ -302,11 +371,11 @@ def test_reconcile_exchange_stop_replaces_stale_quantity():
     deal.active_bot.deal.opening_qty = 4522
     deal.active_bot.deal.current_position_qty = 1800
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(922),
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(id="oversized-stop", stop_price="98", size=1800)
+        get_position=lambda symbol: _position(922),
+        list_protective_orders=lambda symbol: [
+            _stop_order("oversized-stop", 98, size=1800)
         ],
-        retrieve_order=_done_order,
+        get_order=_done_order,
     )
     cancelled: list[bool] = []
     replacements: list[float | None] = []
@@ -328,7 +397,7 @@ def test_place_stop_loss_leaves_immediate_fill_for_position_and_price_reconcilia
         update_logs=lambda **kwargs: None,
     )
     deal.kucoin_futures_api = types.SimpleNamespace(
-        place_futures_order=lambda **kwargs: OrderBase(
+        place_futures_stop_limit_order=lambda **kwargs: OrderBase(
             order_id="immediate-stop-fill",
             order_type="market",
             pair=kwargs["symbol"],
@@ -467,11 +536,9 @@ def test_reconcile_exchange_sl_keeps_existing_armed_trailing_stop():
     calls: list[str] = []
     deal = _make_position_deal(trailing_stop_loss_price=99.0)
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="99.0", id="trail-1")
-        ],
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=_done_order,
+        list_protective_orders=lambda symbol: [_stop_order("trail-1", 99.0)],
+        cancel_protective_orders=lambda symbol, ids: [],
+        get_order=_done_order,
     )
     deal.cancel_current_sl = lambda **kwargs: calls.append("cancel")
     deal.place_stop_loss = lambda **kwargs: calls.append("place")
@@ -486,11 +553,9 @@ def test_reconcile_trailing_stop_loss_replaces_worse_exchange_stop():
     calls: list[str] = []
     deal = _make_position_deal(trailing_stop_loss_price=99.0)
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="97.0", id="stale-emergency-sl")
-        ],
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=_done_order,
+        list_protective_orders=lambda symbol: [_stop_order("stale-emergency-sl", 97.0)],
+        cancel_protective_orders=lambda symbol, ids: [],
+        get_order=_done_order,
     )
     deal.place_trailing_stop_loss = lambda **kwargs: calls.append("trailing")
 
@@ -503,11 +568,9 @@ def test_reconcile_trailing_stop_loss_keeps_better_exchange_stop():
     calls: list[str] = []
     deal = _make_position_deal(trailing_stop_loss_price=99.0)
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="100.0", id="manual-tighter-sl")
-        ],
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=_done_order,
+        list_protective_orders=lambda symbol: [_stop_order("manual-tighter-sl", 100.0)],
+        cancel_protective_orders=lambda symbol, ids: [],
+        get_order=_done_order,
     )
     deal.place_trailing_stop_loss = lambda **kwargs: calls.append("trailing")
 
@@ -548,12 +611,12 @@ def test_reconcile_trailing_stop_loss_uses_tracked_trailing_order():
         orders=[emergency_order, trailing_order],
     )
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="97.0", id="emergency-sl"),
-            _stop_order(stop_price="99.0", id="trail-1"),
+        list_protective_orders=lambda symbol: [
+            _stop_order("emergency-sl", 97.0),
+            _stop_order("trail-1", 99.0),
         ],
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=_done_order,
+        cancel_protective_orders=lambda symbol, ids: [],
+        get_order=_done_order,
     )
     deal.place_trailing_stop_loss = lambda **kwargs: calls.append("trailing")
 
@@ -570,13 +633,11 @@ def test_place_trailing_stop_loss_keeps_existing_exchange_stop_without_cancel():
         save=lambda bot: None,
     )
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(1),
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="99.0", id="trail-1")
-        ],
-        batch_cancel_stop_loss_orders=lambda ids: calls.append("cancel"),
-        place_futures_order=lambda **kwargs: calls.append("place"),
-        retrieve_order=_done_order,
+        get_position=lambda symbol: _position(1),
+        list_protective_orders=lambda symbol: [_stop_order("trail-1", 99.0)],
+        cancel_protective_orders=lambda symbol, ids: record(calls, ["cancel"], ids),
+        place_futures_stop_limit_order=lambda **kwargs: calls.append("place"),
+        get_order=_done_order,
     )
 
     KucoinPositionDeal.place_trailing_stop_loss(deal)
@@ -592,12 +653,12 @@ def test_place_trailing_stop_loss_adopts_tighter_exchange_stop_for_short():
         trailing_stop_loss_price=99.0,
     )
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(-1),
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="97.0", id="manually-tightened-stop")
+        get_position=lambda symbol: _position(-1),
+        list_protective_orders=lambda symbol: [
+            _stop_order("manually-tightened-stop", 97.0, position=Position.short)
         ],
-        batch_cancel_stop_loss_orders=lambda ids: calls.append("cancel"),
-        place_futures_order=lambda **kwargs: calls.append("place"),
+        cancel_protective_orders=lambda symbol, ids: record(calls, ["cancel"], ids),
+        place_futures_stop_limit_order=lambda **kwargs: calls.append("place"),
     )
 
     KucoinPositionDeal.place_trailing_stop_loss(deal)
@@ -634,7 +695,7 @@ def test_place_trailing_stop_loss_cancels_only_tracked_trailing_order():
         deal_type=DealType.trailing_profit,
     )
 
-    def fake_place_futures_order(**kwargs):
+    def fake_place_stop_limit_order(**kwargs):
         return OrderBase(
             order_id="trail-2",
             order_type="market",
@@ -657,14 +718,14 @@ def test_place_trailing_stop_loss_cancels_only_tracked_trailing_order():
         save=lambda bot: None,
     )
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(1),
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="97.0", id="emergency-sl"),
-            _stop_order(stop_price="98.0", id="trail-1"),
+        get_position=lambda symbol: _position(1),
+        list_protective_orders=lambda symbol: [
+            _stop_order("emergency-sl", 97.0),
+            _stop_order("trail-1", 98.0),
         ],
-        batch_cancel_stop_loss_orders=lambda ids: cancelled_ids.extend(ids),
-        place_futures_order=fake_place_futures_order,
-        retrieve_order=_done_order,
+        cancel_protective_orders=lambda symbol, ids: record(cancelled_ids, ids, ids),
+        place_futures_stop_limit_order=fake_place_stop_limit_order,
+        get_order=_done_order,
     )
 
     KucoinPositionDeal.place_trailing_stop_loss(deal)
@@ -701,13 +762,11 @@ def test_place_trailing_stop_loss_blocks_recent_trailing_replace():
         save=lambda bot: None,
     )
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(1),
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="98.0", id="trail-1")
-        ],
-        batch_cancel_stop_loss_orders=lambda ids: calls.append("cancel"),
-        place_futures_order=lambda **kwargs: calls.append("place"),
-        retrieve_order=_done_order,
+        get_position=lambda symbol: _position(1),
+        list_protective_orders=lambda symbol: [_stop_order("trail-1", 98.0)],
+        cancel_protective_orders=lambda symbol, ids: record(calls, ["cancel"], ids),
+        place_futures_stop_limit_order=lambda **kwargs: calls.append("place"),
+        get_order=_done_order,
     )
 
     KucoinPositionDeal.place_trailing_stop_loss(deal)
@@ -764,7 +823,7 @@ def test_last_trailing_stop_replace_ignores_emergency_and_terminal_trailing_orde
 def test_place_trailing_stop_loss_logs_new_status_as_armed_stop():
     calls: list[dict] = []
 
-    def fake_place_futures_order(**kwargs):
+    def fake_place_stop_limit_order(**kwargs):
         calls.append(kwargs)
         return OrderBase(
             order_id="trail-1",
@@ -785,17 +844,19 @@ def test_place_trailing_stop_loss_logs_new_status_as_armed_stop():
         save=lambda bot: None,
     )
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(1),
-        get_all_stop_loss_orders=lambda symbol: [],
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        place_futures_order=fake_place_futures_order,
-        retrieve_order=_done_order,
+        get_position=lambda symbol: _position(1),
+        list_protective_orders=lambda symbol: [],
+        cancel_protective_orders=lambda symbol, ids: [],
+        place_futures_stop_limit_order=fake_place_stop_limit_order,
+        get_order=_done_order,
     )
 
     KucoinPositionDeal.place_trailing_stop_loss(deal)
 
+    # A stop-limit, not a stop-market: it triggers at 99.0 and rests as a limit.
     assert len(calls) == 1
-    assert calls[0]["order_type"] == OrderType.limit
+    assert calls[0]["stop_price"] == 99.0
+    assert calls[0]["stop"] == StopDirection.down
     # Long trailing stop 99.0: the sell limit rests 0.5% lower, on the tick.
     assert calls[0]["price"] == 98.5
     assert any(
@@ -951,7 +1012,7 @@ def test_top_gainer_short_low_price_stop_is_not_widened():
     deal.execution.active_bot.trailing = False
     deal.execution.active_bot.deal.opening_price = 0.04
     deal.execution.price_precision = 5
-    deal.execution.kucoin_symbol_data.tick_size = 0.00001
+    deal.execution.contract_spec.tick_size = 0.00001
     deal.execution.tick_size = 0.00001
     deal.klines = None
 
@@ -1220,9 +1281,9 @@ def test_reconcile_exchange_sl_skips_on_api_failure():
         raise RuntimeError("transient 5xx")
 
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_all_stop_loss_orders=boom,
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=_done_order,
+        list_protective_orders=boom,
+        cancel_protective_orders=lambda symbol, ids: [],
+        get_order=_done_order,
     )
     deal.cancel_current_sl = lambda **kwargs: calls.append("cancel")
     deal.place_stop_loss = lambda **kwargs: calls.append("place")
@@ -1252,11 +1313,9 @@ def test_reconcile_exchange_sl_adopts_exchange_drift_without_replacing():
     ]
     # Exchange shows an SL at 97.5 (not 98.0). Within cooldown — should not replace.
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="97.5", id="x-1")
-        ],
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=_done_order,
+        list_protective_orders=lambda symbol: [_stop_order("x-1", 97.5)],
+        cancel_protective_orders=lambda symbol, ids: [],
+        get_order=_done_order,
     )
     deal.cancel_current_sl = lambda **kwargs: calls.append("cancel")
     deal.place_stop_loss = lambda **kwargs: calls.append("place")
@@ -1299,11 +1358,9 @@ def test_reconcile_exchange_sl_replaces_after_drift_once_ratchet_is_material():
     ]
     # Exchange still has the stale SL from placement time.
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_all_stop_loss_orders=lambda symbol: [
-            _stop_order(stop_price="97.5", id="x-1")
-        ],
-        batch_cancel_stop_loss_orders=lambda ids: None,
-        retrieve_order=_done_order,
+        list_protective_orders=lambda symbol: [_stop_order("x-1", 97.5)],
+        cancel_protective_orders=lambda symbol, ids: [],
+        get_order=_done_order,
     )
     deal.cancel_current_sl = lambda **kwargs: calls.append("cancel")
     deal.place_stop_loss = lambda **kwargs: calls.append("place")
@@ -1336,7 +1393,7 @@ def test_trailing_stop_resizes_after_scale_in_even_during_replace_cooldown(posit
         trailing_stop_loss_price=intended_price,
         orders=[trailing_order],
     )
-    cancelled = []
+    cancelled: list[str] = []
     placed = []
 
     def place(**kwargs):
@@ -1346,7 +1403,7 @@ def test_trailing_stop_resizes_after_scale_in_even_during_replace_cooldown(posit
             deal_type=DealType.trailing_profit,
             order_type="market",
             pair=kwargs["symbol"],
-            order_side=kwargs["side"].value,
+            order_side="buy" if short else "sell",
             qty=kwargs["size"],
             price=kwargs["stop_price"],
             timestamp=now_ms,
@@ -1355,22 +1412,24 @@ def test_trailing_stop_resizes_after_scale_in_even_during_replace_cooldown(posit
         )
 
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=lambda symbol: _position(-125 if short else 125),
-        get_all_stop_loss_orders=lambda symbol: [
+        get_position=lambda symbol: _position(-125 if short else 125),
+        list_protective_orders=lambda symbol: [
             _stop_order(
-                id="trail-before-increase", stop_price=str(exchange_price), size=100
+                "trail-before-increase", exchange_price, position=position, size=100
             )
         ],
-        batch_cancel_stop_loss_orders=lambda ids: cancelled.extend(ids),
-        place_futures_order=place,
-        retrieve_order=_done_order,
+        cancel_protective_orders=lambda symbol, ids: record(cancelled, ids, ids),
+        place_futures_stop_limit_order=place,
+        get_order=_done_order,
     )
     deal.reconcile_trailing_stop_loss()
     assert cancelled == ["trail-before-increase"]
     assert len(placed) == 1
     assert placed[0]["size"] == 125
-    assert placed[0]["reduce_only"] is True
-    assert placed[0]["order_type"] == OrderType.limit
+    # A reduce-only stop-limit that closes the position.
+    assert placed[0]["side"] == (OrderSide.buy if short else OrderSide.sell)
+    assert placed[0]["stop"] == (StopDirection.up if short else StopDirection.down)
+    assert placed[0]["price"] > 0
     # Quantity replacement preserves a tighter manually adjusted stop.
     assert placed[0]["stop_price"] == exchange_price
     assert deal.active_bot.deal.trailing_stop_loss_price == exchange_price
@@ -1398,10 +1457,10 @@ def test_immediately_filled_trailing_stop_waits_for_execution_reconciliation(
         deal_type=DealType.trailing_profit,
     )
     deal.kucoin_futures_api = types.SimpleNamespace(
-        get_futures_position=Mock(side_effect=[_position(100), _position(0)]),
-        get_all_stop_loss_orders=lambda symbol: [],
-        place_futures_order=lambda **kwargs: filled,
-        retrieve_order=_done_order,
+        get_position=Mock(side_effect=[_position(100), _position(0)]),
+        list_protective_orders=lambda symbol: [],
+        place_futures_stop_limit_order=lambda **kwargs: filled,
+        get_order=_done_order,
     )
     deal.place_trailing_stop_loss()
     assert deal.active_bot.status == Status.active
