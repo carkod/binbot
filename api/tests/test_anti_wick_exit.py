@@ -35,7 +35,7 @@ from pybinbot import (
 from pybinbot.models.deal import ConditionalCloseOrder
 
 from tests.fixtures.contract_spec import kucoin_contract
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from streaming.base import BaseStreaming
 from streaming.lifecycle import Lifecycle
 
@@ -71,9 +71,9 @@ def _klines(closed_close: float) -> list[list[float]]:
 
 
 def _make_fheusdtm_lifecycle(*, closed_close: float) -> Lifecycle:
-    execution = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
+    execution = cast(Any, FuturesPositionDeal.__new__(FuturesPositionDeal))
     execution.price_precision = 5
-    execution.kucoin_symbol = "FHEUSDTM"
+    execution.exchange_symbol = "FHEUSDTM"
     execution.contract_spec = kucoin_contract(0.00001)
     execution.tick_size = 0.00001
     execution.symbol_info = types.SimpleNamespace(
@@ -163,7 +163,7 @@ def test_native_stop_uses_last_price_and_preserves_direction_and_limit(
             deal_type=DealType.stop_loss,
         )
 
-    execution.kucoin_futures_api = types.SimpleNamespace(
+    execution.futures_api = types.SimpleNamespace(
         place_futures_stop_limit_order=place_stop_limit_order
     )
 

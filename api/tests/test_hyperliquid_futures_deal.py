@@ -25,7 +25,7 @@ from pybinbot import (
 )
 
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 
 # BTC on Hyperliquid: 5 size decimals, so one decimal of price.
 BTC = ContractSpec(
@@ -80,9 +80,9 @@ def deal(monkeypatch: pytest.MonkeyPatch) -> Any:
         )
     )
     controller = SimpleNamespace(save=Mock(), update_logs=Mock())
-    return KucoinPositionDeal(
+    return FuturesPositionDeal(
         bot=bot,
-        kucoin_futures_api=cast(Any, FakeHyperliquid()),
+        futures_api=cast(Any, FakeHyperliquid()),
         controller=cast(Any, controller),
         symbols_crud=cast(Any, symbols),
         interval_ms=900_000,
@@ -90,7 +90,7 @@ def deal(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def test_the_deal_trades_the_hyperliquid_name_of_the_contract(deal: Any) -> None:
-    assert deal.kucoin_symbol == "BTC"
+    assert deal.exchange_symbol == "BTC"
 
 
 def test_margin_sizing_buys_fractional_lots(deal: Any) -> None:
@@ -115,7 +115,7 @@ def test_the_price_step_grows_with_the_price(deal: Any) -> None:
 
 
 def test_a_stop_rounded_by_hyperliquid_is_adopted_not_placed_again(deal: Any) -> None:
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.position = FuturesPosition(
         symbol="BTC", side=Position.long, quantity=0.00101, entry_price=98765
     )

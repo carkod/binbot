@@ -5,12 +5,12 @@ from typing import cast
 import pytest
 from pybinbot import FuturesExchange, OrderBookSnapshot, OrderSide
 
-from api.exchange_apis.kucoin.futures.liquidity import (
+from api.deals.futures.liquidity import (
     ORDER_BOOK_DEPTH_LEVELS,
     calculate_liquidity_snapshot,
     load_futures_order_book,
 )
-from api.exchange_apis.kucoin.futures.models import FuturesOrderBook, OrderBookLevel
+from api.deals.futures.models import FuturesOrderBook, OrderBookLevel
 
 
 def representative_order_book() -> FuturesOrderBook:

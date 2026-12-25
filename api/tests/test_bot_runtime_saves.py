@@ -19,8 +19,8 @@ from pybinbot import (
 )
 
 from api.databases.crud.bot_crud import BotTableCrud
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
-from api.exchange_apis.kucoin.futures.utils import stop_loss_base_price
+from api.deals.futures.futures_deal import FuturesPositionDeal
+from api.deals.futures.utils import stop_loss_base_price
 from api.tools.price_grid import protective_stop_price
 from streaming.futures_position import FuturesPosition
 from api.databases.tables.order_table import ExchangeOrderTable
@@ -225,7 +225,7 @@ def planned_entry_bot(create_test_tables):
 def test_budgeted_stop_loss_survives_a_reload_after_activation(planned_entry_bot):
     """A planned 100 entry with a 2% budgeted stop stops at 98 after any reload."""
     controller = BotTableCrud(runtime_only=True)
-    execution = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
+    execution = cast(Any, FuturesPositionDeal.__new__(FuturesPositionDeal))
     execution.active_bot = BotModel.dump_from_table(
         controller.get_one(bot_id=str(planned_entry_bot.id))
     )

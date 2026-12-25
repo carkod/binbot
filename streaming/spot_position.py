@@ -9,7 +9,7 @@ from pybinbot import (
     round_numbers,
 )
 
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from streaming.base import BaseStreaming
 from streaming.position_market import PositionMarket
 
@@ -18,13 +18,14 @@ class SpotPosition(PositionMarket):
     def __init__(
         self,
         base_streaming: BaseStreaming,
-        execution: KucoinPositionDeal,
+        execution: FuturesPositionDeal,
     ):
         super().__init__(
             execution=execution,
             base_streaming=base_streaming,
-            api=base_streaming.kucoin_futures_api,
+            api=base_streaming.futures_api,
             symbol=execution.active_bot.pair,
+            market_symbol=execution.active_bot.pair,
         )
         self.api = self.base_streaming.kucoin_api
         self.price_precision = execution.price_precision
@@ -37,9 +38,9 @@ class SpotPosition(PositionMarket):
 
         Fill incomplete orders first
         """
-        kucoin_symbol = convert_to_kucoin_symbol(self.execution.active_bot)
-        stop_orders = self.base_streaming.kucoin_futures_api.get_all_stop_loss_orders(
-            kucoin_symbol
+        exchange_symbol = convert_to_kucoin_symbol(self.execution.active_bot)
+        stop_orders = self.base_streaming.futures_api.list_protective_orders(
+            exchange_symbol
         )
         # assuming there can only be one
         if len(stop_orders) > 1:
@@ -57,9 +58,9 @@ class SpotPosition(PositionMarket):
                 self.base_streaming.exchange == ExchangeId.KUCOIN
                 and order.status != OrderStatus.FILLED
             ):
-                kucoin_symbol = convert_to_kucoin_symbol(self.execution.active_bot)
+                exchange_symbol = convert_to_kucoin_symbol(self.execution.active_bot)
                 system_order = self.base_streaming.kucoin_api.get_order(
-                    symbol=kucoin_symbol,
+                    symbol=exchange_symbol,
                     order_id=str(order.order_id),
                 )
 

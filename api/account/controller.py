@@ -229,16 +229,25 @@ class ConsolidatedAccounts:
             result.total_deposit = self.get_total_deposit()
         else:
             result.total_deposit = 0.0
+        return result
+
+    def get_balance_across_exchanges(self) -> BalanceSchema:
+        """The configured exchange's balance, plus the funds on every other
+        exchange with credentials, for the account page only.
+
+        Trading checks (grid margin, capital, balance history) use
+        get_balance, so they never wait on an exchange they do not trade.
+        """
+        result = self.get_balance()
         result.exchanges = self.exchange_balances(
             ExchangeBalance(
                 exchange_id=self.autotrade_settings.exchange_id,
-                balances=total_balances,
-                estimated_total_fiat=estimated_total_fiat,
-                fiat_available=fiat_available,
-                fiat_currency=fiat_currency,
+                balances=result.balances,
+                estimated_total_fiat=result.estimated_total_fiat,
+                fiat_available=result.fiat_available,
+                fiat_currency=result.fiat_currency,
             )
         )
-
         return result
 
     def get_hyperliquid_balance(self) -> ExchangeBalance:

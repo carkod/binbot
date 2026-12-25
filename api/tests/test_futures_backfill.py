@@ -52,7 +52,7 @@ def test_manual_exchange_loss_cannot_authorize_recovery(
     bot.deal.current_position_qty = 10
     deal.controller = Mock()
     deal.cleanup_native_protection_after_close = Mock(return_value=cleanup_complete)
-    deal.kucoin_futures_api.list_fills = Mock(
+    deal.futures_api.list_fills = Mock(
         return_value=[
             fill(
                 "manual",
@@ -93,7 +93,7 @@ def test_backfill_updates_each_order_once_and_replaying_it_preserves_quantity_pr
     )
     take_profit = fill("tp", "tp-fill", 4, 105, fee=0.01)
     manual = fill("manual", "manual-fill", 6, 95, at=3000, fee=0.03)
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     # The take profit fill is reported twice, as on two overlapping pages.
     api.list_fills = Mock(return_value=[opening, take_profit, take_profit, manual])
 
@@ -138,7 +138,7 @@ def test_backfilled_stop_requires_a_matching_owned_order_or_persisted_intent(
         ]
     deal.controller = Mock()
     deal.cleanup_native_protection_after_close = Mock(return_value=True)
-    deal.kucoin_futures_api.list_fills = Mock(
+    deal.futures_api.list_fills = Mock(
         return_value=[fill("native-stop", "stop-fill", 10, 98)]
     )
 
@@ -161,7 +161,7 @@ def test_partial_stop_followed_by_manual_close_retires_the_stop_remainder_withou
         stop_price=98,
     )
     deal.controller = Mock()
-    deal.kucoin_futures_api.list_fills = Mock(
+    deal.futures_api.list_fills = Mock(
         return_value=[
             fill("native-stop", "partial-stop-fill", 4, 98),
             fill("manual", "manual-fill", 6, 97),
@@ -204,7 +204,7 @@ def test_backfill_retries_ambiguous_client_only_stop_before_classifying_its_fill
     )
     deal.controller = Mock()
     deal.cleanup_native_protection_after_close = Mock(return_value=True)
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.list_fills = Mock(return_value=[fill("native-stop", "stop-fill", 10, 98)])
     confirmed = _exchange_order(
         "native-stop", client_oid="owned-client", symbol="BEATUSDTM"
@@ -257,7 +257,7 @@ def test_backfilled_stop_is_confirmed_when_hyperliquid_reports_the_id_as_hex():
     )
     deal.controller = Mock()
     deal.cleanup_native_protection_after_close = Mock(return_value=True)
-    api = deal.kucoin_futures_api
+    api = deal.futures_api
     api.list_fills = Mock(return_value=[fill("native-stop", "stop-fill", 10, 98)])
     api.get_order.by_client_oid = Mock(
         return_value=_exchange_order(

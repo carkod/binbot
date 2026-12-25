@@ -13,7 +13,7 @@ from pybinbot import (
     TriggerPriceType,
 )
 
-from api.exchange_apis.kucoin.futures.stop_loss import StopLoss
+from api.deals.futures.stop_loss import StopLoss
 
 
 class TakeProfit(StopLoss):
@@ -73,7 +73,7 @@ class TakeProfit(StopLoss):
                 client_oid=client_oid,
                 requested_qty=qty,
                 stop_price=target,
-                pair=self.kucoin_symbol,
+                pair=self.exchange_symbol,
                 order_type=OrderType.limit,
                 time_in_force="GTC",
                 order_side="buy" if bot.position == Position.short else "sell",
@@ -95,8 +95,8 @@ class TakeProfit(StopLoss):
         self.controller.save(bot)
         short = bot.position == Position.short
         try:
-            response = self.kucoin_futures_api.place_futures_stop_limit_order(
-                symbol=self.kucoin_symbol,
+            response = self.futures_api.place_futures_stop_limit_order(
+                symbol=self.exchange_symbol,
                 side=OrderSide.buy if short else OrderSide.sell,
                 price=order.stop_price,
                 size=order.requested_qty,

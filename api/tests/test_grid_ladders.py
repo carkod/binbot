@@ -337,7 +337,7 @@ class FakeFuturesApi:
 
 
 def _grid_base(fake_api: FakeFuturesApi):
-    return SimpleNamespace(kucoin_futures_api=fake_api)
+    return SimpleNamespace(futures_api=fake_api, exchange=ExchangeId.KUCOIN)
 
 
 def _market_reduce_only_orders(fake_api: FakeFuturesApi) -> list[dict]:

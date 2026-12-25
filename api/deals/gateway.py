@@ -5,9 +5,9 @@ from pybinbot import BotModel, BinbotErrors, EntryMode, ExchangeId, MarketType, 
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.bot_table import BotTable
 from api.exchange_apis.kucoin.deals.short_deal import KucoinShortDeal
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 
-Deal = Union[KucoinShortDeal, KucoinPositionDeal]
+Deal = Union[KucoinShortDeal, FuturesPositionDeal]
 
 
 def deal_class(exchange_id: ExchangeId | str, bot: BotModel) -> Type[Deal]:
@@ -21,7 +21,7 @@ def deal_class(exchange_id: ExchangeId | str, bot: BotModel) -> Type[Deal]:
     match exchange:
         case ExchangeId.KUCOIN:
             if bot.market_type == MarketType.FUTURES:
-                return KucoinPositionDeal
+                return FuturesPositionDeal
             if bot.position == Position.short:
                 return KucoinShortDeal
             raise NotImplementedError(
@@ -32,7 +32,7 @@ def deal_class(exchange_id: ExchangeId | str, bot: BotModel) -> Type[Deal]:
         case ExchangeId.HYPERLIQUID:
             # The futures deal runs on any FuturesExchange client.
             if bot.market_type == MarketType.FUTURES:
-                return KucoinPositionDeal
+                return FuturesPositionDeal
             raise NotImplementedError("Hyperliquid supports futures only")
         case ExchangeId.BINANCE:
             raise NotImplementedError("Binance deals are not supported")
@@ -92,7 +92,7 @@ class DealGateway:
         """
         Abstract method for streaming deals during bot runtime
         """
-        if isinstance(self.deal, KucoinPositionDeal):
+        if isinstance(self.deal, FuturesPositionDeal):
             raise NotImplementedError(
                 "KuCoin futures lifecycle orchestration belongs to streaming."
             )

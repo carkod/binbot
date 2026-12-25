@@ -23,7 +23,7 @@ from pybinbot import (
 from tests.fixtures.contract_spec import kucoin_contract
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from streaming.base import BaseStreaming
 from streaming.futures_position import FuturesPosition
 from streaming.position_manager import PositionManager
@@ -121,7 +121,9 @@ class TestPositionManager:
         monkeypatch.setattr("streaming.base.BotTableCrud", DummyBotCrud)
         monkeypatch.setattr("streaming.base.SymbolsCrud", DummySymbolsCrud)
         monkeypatch.setattr("streaming.base.KucoinApi", DummyKucoinApi)
-        monkeypatch.setattr("streaming.base.KucoinFutures", DummyKucoinApi)
+        monkeypatch.setattr(
+            "api.exchange_apis.futures_exchange.KucoinFutures", DummyKucoinApi
+        )
 
         # Mock get_symbol_info for KucoinFutures used in process_deal
         class DummySymbolInfo:
@@ -406,7 +408,7 @@ class TestPositionManager:
                 kwargs.get("data") if "data" in kwargs else args[0]
             )
         )
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
             _exchange_order(
                 order_id,
                 status=OrderStatus.FILLED,
@@ -418,12 +420,12 @@ class TestPositionManager:
                 is_active=False,
             )
         )
-        base.kucoin_futures_api.get_position = lambda symbol: _position(2, symbol)
+        base.futures_api.get_position = lambda symbol: _position(2, symbol)
 
         class FakeExecution:
             def __init__(self, bot, controller, **kwargs):
                 self.active_bot = bot
-                self.kucoin_symbol = contract_symbol(bot)
+                self.exchange_symbol = contract_symbol(bot)
                 self.controller = controller
                 self.bot_crud = types.SimpleNamespace(
                     delete_order=lambda **kwargs: None
@@ -447,7 +449,7 @@ class TestPositionManager:
                 return FuturesPosition.order_updates(fp)
 
         monkeypatch.setattr(
-            "streaming.position_manager.KucoinPositionDeal", FakeExecution
+            "streaming.position_manager.FuturesPositionDeal", FakeExecution
         )
         monkeypatch.setattr("streaming.position_manager.Lifecycle", FakeLifecycle)
 
@@ -495,7 +497,7 @@ class TestPositionManager:
                 kwargs.get("data") if "data" in kwargs else args[0]
             )
         )
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
             _exchange_order(
                 order_id,
                 status=OrderStatus.FILLED,
@@ -507,15 +509,15 @@ class TestPositionManager:
                 is_active=False,
             )
         )
-        base.kucoin_futures_api.get_position = lambda symbol: None
+        base.futures_api.get_position = lambda symbol: None
 
         backfill_called = {"value": False}
 
-        class FakeExecution(KucoinPositionDeal):
+        class FakeExecution(FuturesPositionDeal):
             def __init__(self, bot, controller, **kwargs):
                 stub = cast(Any, self)
                 stub.active_bot = bot
-                stub.kucoin_symbol = contract_symbol(bot)
+                stub.exchange_symbol = contract_symbol(bot)
                 stub.controller = controller
                 stub.bot_crud = types.SimpleNamespace(
                     delete_order=lambda **kwargs: None
@@ -552,7 +554,7 @@ class TestPositionManager:
                 return FuturesPosition.order_updates(fp)
 
         monkeypatch.setattr(
-            "streaming.position_manager.KucoinPositionDeal", FakeExecution
+            "streaming.position_manager.FuturesPositionDeal", FakeExecution
         )
         monkeypatch.setattr("streaming.position_manager.Lifecycle", FakeLifecycle)
 
@@ -592,7 +594,7 @@ class TestPositionManager:
         saved: list[Any] = []
         updated: list[OrderModel] = []
 
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
             _exchange_order(
                 order_id,
                 symbol=symbol,
@@ -610,7 +612,7 @@ class TestPositionManager:
         fp.price_precision = 4
         fp.qty_precision = 4
         fp.execution = types.SimpleNamespace(
-            kucoin_symbol=contract_symbol(bot),
+            exchange_symbol=contract_symbol(bot),
             active_bot=bot,
             controller=base.bot_controller,
             bot_crud=types.SimpleNamespace(
@@ -654,7 +656,7 @@ class TestPositionManager:
             )
         ]
 
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
             _exchange_order(
                 order_id,
                 status=OrderStatus.FILLED,
@@ -665,7 +667,7 @@ class TestPositionManager:
                 is_active=False,
             )
         )
-        base.kucoin_futures_api.get_position = lambda symbol: None
+        base.futures_api.get_position = lambda symbol: None
         base.bot_controller.update_order = lambda order: order
         base.bot_controller.save = lambda *args, **kwargs: (
             kwargs.get("data") if "data" in kwargs else args[0]
@@ -675,10 +677,10 @@ class TestPositionManager:
         fp.base_streaming = base
         fp.price_precision = 4
         fp.qty_precision = 4
-        fp.execution = cast(Any, object.__new__(KucoinPositionDeal))
+        fp.execution = cast(Any, object.__new__(FuturesPositionDeal))
         fp.execution.__dict__.update(
             active_bot=bot,
-            kucoin_symbol=contract_symbol(bot),
+            exchange_symbol=contract_symbol(bot),
             controller=base.bot_controller,
             bot_crud=types.SimpleNamespace(delete_order=lambda **kwargs: None),
             backfill_position_from_fills=lambda: bot,
@@ -753,7 +755,7 @@ class TestPositionManager:
         }
         system_order_statuses = iter([exchange_status, "canceled"])
 
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
             _exchange_order(
                 order_id,
                 status=statuses[next(system_order_statuses)],
@@ -764,12 +766,12 @@ class TestPositionManager:
                 created_at=bot.orders[0].timestamp,
             )
         )
-        base.kucoin_futures_api.get_position = lambda symbol: None
-        base.kucoin_futures_api.cancel_order = lambda symbol, order_id: record(
+        base.futures_api.get_position = lambda symbol: None
+        base.futures_api.cancel_order = lambda symbol, order_id: record(
             canceled_futures_orders, [order_id], True
         )
-        base.kucoin_futures_api.cancel_protective_orders = lambda symbol, order_ids: (
-            record(canceled_stop_orders, order_ids, order_ids)
+        base.futures_api.cancel_protective_orders = lambda symbol, order_ids: record(
+            canceled_stop_orders, order_ids, order_ids
         )
         base.bot_controller.delete = lambda ids: deleted_bots.extend(ids)
         base.bot_controller.update_order = lambda order: retrieve_calls.append(
@@ -784,7 +786,7 @@ class TestPositionManager:
         fp.price_precision = 6
         fp.qty_precision = 0
         fp.execution = types.SimpleNamespace(
-            kucoin_symbol=contract_symbol(bot),
+            exchange_symbol=contract_symbol(bot),
             active_bot=bot,
             controller=base.bot_controller,
             bot_crud=types.SimpleNamespace(
@@ -868,7 +870,7 @@ class TestPositionManager:
         )
 
         system_statuses = iter([OrderStatus.NEW, OrderStatus.CANCELED])
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
             _exchange_order(
                 order_id,
                 status=next(system_statuses),
@@ -880,10 +882,10 @@ class TestPositionManager:
             )
         )
         canceled: list[str] = []
-        base.kucoin_futures_api.cancel_order = lambda symbol, order_id: record(
+        base.futures_api.cancel_order = lambda symbol, order_id: record(
             canceled, [order_id], True
         )
-        base.kucoin_futures_api.get_position = lambda symbol: None
+        base.futures_api.get_position = lambda symbol: None
         submitted: list[tuple[str, float, float, bool]] = []
 
         def place_futures_limit_order(
@@ -905,7 +907,7 @@ class TestPositionManager:
                 deal_type=DealType.base_order,
             )
 
-        base.kucoin_futures_api.place_futures_limit_order = place_futures_limit_order
+        base.futures_api.place_futures_limit_order = place_futures_limit_order
         updated: list[str] = []
         saved: list[Any] = []
         base.bot_controller.update_order = lambda order: updated.append(
@@ -920,7 +922,7 @@ class TestPositionManager:
         fp.price_precision = 3
         fp.qty_precision = 0
         fp.execution = types.SimpleNamespace(
-            kucoin_symbol=contract_symbol(bot),
+            exchange_symbol=contract_symbol(bot),
             active_bot=bot,
             controller=base.bot_controller,
             bot_crud=types.SimpleNamespace(),
@@ -994,7 +996,7 @@ class TestPositionManager:
             "streaming.futures_position.load_futures_order_book",
             lambda api, symbol: pytest.fail("order book loaded during cooldown"),
         )
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
             _exchange_order(
                 order_id,
                 symbol=symbol,
@@ -1016,7 +1018,7 @@ class TestPositionManager:
         fp.price_precision = 3
         fp.qty_precision = 0
         fp.execution = types.SimpleNamespace(
-            kucoin_symbol=contract_symbol(bot),
+            exchange_symbol=contract_symbol(bot),
             active_bot=bot,
             controller=base.bot_controller,
             bot_crud=types.SimpleNamespace(),
@@ -1120,11 +1122,11 @@ class TestPositionManager:
             save=lambda *args, **kwargs: None,
         )
         fp = cast(Any, FuturesPosition.__new__(FuturesPosition))
-        fp.base_streaming = types.SimpleNamespace(kucoin_futures_api=api)
+        fp.base_streaming = types.SimpleNamespace(futures_api=api)
         fp.price_precision = 3
         fp.qty_precision = 0
         fp.execution = types.SimpleNamespace(
-            kucoin_symbol=contract_symbol(bot),
+            exchange_symbol=contract_symbol(bot),
             active_bot=bot,
             controller=controller,
             _actual_fill=lambda order: (0, 0),
@@ -1180,7 +1182,7 @@ class TestPositionManager:
             config=types.SimpleNamespace(env="production")
         )
         fp.execution = types.SimpleNamespace(
-            active_bot=bot, kucoin_symbol=contract_symbol(bot)
+            active_bot=bot, exchange_symbol=contract_symbol(bot)
         )
 
         assert not fp._reprice_pending_top_gainer_entry(
@@ -1245,7 +1247,7 @@ class TestPositionManager:
         )
         fp = cast(Any, FuturesPosition.__new__(FuturesPosition))
         fp.execution = types.SimpleNamespace(
-            active_bot=bot, kucoin_symbol=contract_symbol(bot)
+            active_bot=bot, exchange_symbol=contract_symbol(bot)
         )
         fp.klines = klines
 
@@ -1314,7 +1316,7 @@ class TestPositionManager:
         )
         fp = cast(Any, FuturesPosition.__new__(FuturesPosition))
         fp.execution = types.SimpleNamespace(
-            active_bot=bot, kucoin_symbol=contract_symbol(bot)
+            active_bot=bot, exchange_symbol=contract_symbol(bot)
         )
         fp.klines = klines
 
@@ -1356,7 +1358,7 @@ class TestPositionManager:
             interval=types.SimpleNamespace(get_ms=lambda: interval_ms)
         )
         fp.execution = types.SimpleNamespace(
-            active_bot=bot, kucoin_symbol=contract_symbol(bot)
+            active_bot=bot, exchange_symbol=contract_symbol(bot)
         )
 
         assert fp.is_pending_base_entry_expired(
@@ -1403,8 +1405,8 @@ class TestPositionManager:
         saved: list[Any] = []
 
         # None is KuCoin's "order not found".
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: None
-        base.kucoin_futures_api.get_position = lambda symbol: _position(1, symbol)
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: None
+        base.futures_api.get_position = lambda symbol: _position(1, symbol)
         base.bot_controller.update_order = lambda order: updated.append(order)
         base.bot_controller.save = lambda *args, **kwargs: saved.append(
             kwargs.get("data") if "data" in kwargs else args[0]
@@ -1419,7 +1421,7 @@ class TestPositionManager:
         fp.price_precision = 5
         fp.qty_precision = 0
         fp.execution = types.SimpleNamespace(
-            kucoin_symbol=contract_symbol(bot),
+            exchange_symbol=contract_symbol(bot),
             active_bot=bot,
             controller=base.bot_controller,
             bot_crud=types.SimpleNamespace(),
@@ -1477,8 +1479,8 @@ class TestPositionManager:
         saved: list[Any] = []
 
         # None is KuCoin's "order not found".
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: None
-        base.kucoin_futures_api.get_position = lambda symbol: None
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: None
+        base.futures_api.get_position = lambda symbol: None
         base.bot_controller.update_order = lambda order: updated.append(order)
         base.bot_controller.save = lambda *args, **kwargs: saved.append(
             kwargs.get("data") if "data" in kwargs else args[0]
@@ -1489,7 +1491,7 @@ class TestPositionManager:
         fp.price_precision = 5
         fp.qty_precision = 0
         fp.execution = types.SimpleNamespace(
-            kucoin_symbol=contract_symbol(bot),
+            exchange_symbol=contract_symbol(bot),
             active_bot=bot,
             controller=base.bot_controller,
             bot_crud=types.SimpleNamespace(),
@@ -1539,7 +1541,7 @@ class TestPositionManager:
         saved: list[Any] = []
 
         # KuCoin "done" without a fill.
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: (
             _exchange_order(
                 order_id,
                 status=OrderStatus.CANCELED,
@@ -1551,7 +1553,7 @@ class TestPositionManager:
                 is_active=False,
             )
         )
-        base.kucoin_futures_api.get_position = lambda symbol: _position(1, symbol)
+        base.futures_api.get_position = lambda symbol: _position(1, symbol)
         base.bot_controller.update_order = lambda order: updated.append(order)
         base.bot_controller.save = lambda *args, **kwargs: saved.append(
             kwargs.get("data") if "data" in kwargs else args[0]
@@ -1562,7 +1564,7 @@ class TestPositionManager:
         fp.price_precision = 5
         fp.qty_precision = 0
         fp.execution = types.SimpleNamespace(
-            kucoin_symbol=contract_symbol(bot),
+            exchange_symbol=contract_symbol(bot),
             active_bot=bot,
             controller=base.bot_controller,
             _actual_fill=lambda order: (0, 0),
@@ -1601,7 +1603,7 @@ class TestPositionManager:
         canceled_futures_orders: list[str] = []
         canceled_stop_orders: list[str] = []
 
-        base.kucoin_futures_api = types.SimpleNamespace(
+        base.futures_api = types.SimpleNamespace(
             cancel_order=lambda symbol, order_id: record(
                 canceled_futures_orders, [order_id], True
             ),
@@ -1614,7 +1616,7 @@ class TestPositionManager:
         fp = cast(Any, FuturesPosition.__new__(FuturesPosition))
         fp.base_streaming = base
         fp.execution = types.SimpleNamespace(
-            active_bot=bot, kucoin_symbol=contract_symbol(bot)
+            active_bot=bot, exchange_symbol=contract_symbol(bot)
         )
 
         assert not fp._cancel_pending_entry_and_confirm_unfilled(order, "MEMEUSDTM", "")
@@ -1654,8 +1656,8 @@ class TestPositionManager:
         saved: list[Any] = []
 
         # None is KuCoin's "order not found".
-        base.kucoin_futures_api.get_order = lambda symbol, order_id=None, **kwargs: None
-        base.kucoin_futures_api.get_order_execution = lambda order_id, symbol: (
+        base.futures_api.get_order = lambda symbol, order_id=None, **kwargs: None
+        base.futures_api.get_order_execution = lambda order_id, symbol: (
             0,
             0,
             0,
@@ -1669,7 +1671,7 @@ class TestPositionManager:
         fp.price_precision = 4
         fp.qty_precision = 4
         fp.execution = types.SimpleNamespace(
-            kucoin_symbol=contract_symbol(bot),
+            exchange_symbol=contract_symbol(bot),
             active_bot=bot,
             controller=base.bot_controller,
             bot_crud=types.SimpleNamespace(

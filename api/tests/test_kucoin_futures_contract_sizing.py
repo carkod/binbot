@@ -35,15 +35,15 @@ from pybinbot import FuturesPosition as ExchangePosition
 
 from tests.fixtures.contract_spec import kucoin_contract
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
-from api.exchange_apis.kucoin.futures.entry_pricing import (
+from api.deals.futures.entry_pricing import (
     EntryLiquidityError,
     EntryPricing,
 )
-from api.exchange_apis.kucoin.futures.utils import (
+from api.deals.futures.utils import (
     normalize_entry_klines,
     stop_loss_base_price,
 )
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from api.tools.price_grid import protective_stop_price
 from streaming.futures_position import FuturesPosition
 
@@ -55,7 +55,7 @@ _sizing_bots: dict = {}
 def isolate_entry_submission(monkeypatch):
     _sizing_bots.clear()
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.futures_deal.submission_guard",
+        "api.deals.futures.futures_deal.submission_guard",
         lambda bot_id: nullcontext((_sizing_bots[bot_id], None)),
     )
     conditional_entry = Mock(
@@ -64,7 +64,7 @@ def isolate_entry_submission(monkeypatch):
         )
     )
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.futures_deal.ConditionalEntry",
+        "api.deals.futures.futures_deal.ConditionalEntry",
         conditional_entry,
     )
     yield
@@ -84,8 +84,8 @@ def entry_pricing_from(deal: Any) -> EntryPricing:
     """A real EntryPricing for one attempt, built from a test deal's fixtures."""
     pricing = EntryPricing(
         deal.active_bot,
-        deal.kucoin_futures_api,
-        deal.kucoin_symbol,
+        deal.futures_api,
+        deal.exchange_symbol,
         deal.contract_spec,
         deal.tick_size,
         deal.controller,
@@ -111,9 +111,7 @@ def stub_entry_pricing(
         def prepare_entry_limit_price(self, price: float) -> float:
             return price if prepared_price is None else prepared_price
 
-    monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.futures_deal.EntryPricing", StubEntryPricing
-    )
+    monkeypatch.setattr("api.deals.futures.futures_deal.EntryPricing", StubEntryPricing)
 
 
 def make_sizing_deal(
@@ -125,7 +123,7 @@ def make_sizing_deal(
     lot_size: float = 1,
     futures_leverage: int = 1,
 ) -> Any:
-    deal = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
+    deal = cast(Any, FuturesPositionDeal.__new__(FuturesPositionDeal))
     deal.active_bot = BotModel(
         pair="SIRENUSDTM",
         position=Position.short,
@@ -140,7 +138,7 @@ def make_sizing_deal(
         price_precision=5,
     )
     deal.price_precision = 5
-    deal.kucoin_symbol = "TESTUSDTM"
+    deal.exchange_symbol = "TESTUSDTM"
     deal.contract_spec = kucoin_contract(
         0.00001,
         multiplier=multiplier,
@@ -149,7 +147,7 @@ def make_sizing_deal(
         symbol="TESTUSDTM",
     )
     deal.tick_size = 0.00001
-    deal.kucoin_futures_api = types.SimpleNamespace(
+    deal.futures_api = types.SimpleNamespace(
         DEFAULT_MULTIPLIER=1,
         DEFAULT_LEVERAGE=1,
     )
@@ -278,11 +276,11 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
         DummyFuturesApi,
     )
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.protective_orders.SymbolsCrud",
+        "api.deals.futures.protective_orders.SymbolsCrud",
         DummySymbolsCrud,
     )
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.protective_orders.BotTableCrud",
+        "api.deals.futures.protective_orders.BotTableCrud",
         DummyBotCrud,
     )
     bot = BotModel(pair="SIRENUSDTM", position=Position.short, futures_leverage=5)
@@ -290,15 +288,15 @@ def test_constructor_reuses_injected_exchange_dependencies(monkeypatch):
     symbols_crud = DummySymbolsCrud()
     controller = DummyBotCrud()
 
-    deal = KucoinPositionDeal(
+    deal = FuturesPositionDeal(
         bot=bot,
-        kucoin_futures_api=cast(Any, futures_api),
+        futures_api=cast(Any, futures_api),
         symbols_crud=cast(Any, symbols_crud),
         controller=cast(Any, controller),
         interval_ms=900_000,
     )
 
-    assert deal.kucoin_futures_api is futures_api
+    assert deal.futures_api is futures_api
     assert deal.symbols_crud is symbols_crud
     assert deal.controller is controller
     assert deal.interval_ms == 900_000
@@ -412,15 +410,15 @@ def test_available_balance_handles_empty_accounts(
     deal = make_sizing_deal()
     deal.fiat = "USDT"
     deal.compute_balance = Mock(return_value=(spot_balances, 0, 0))
-    deal.kucoin_futures_api.exchange_id = ExchangeId.KUCOIN
-    deal.kucoin_futures_api.get_balance = Mock(
+    deal.futures_api.exchange_id = ExchangeId.KUCOIN
+    deal.futures_api.get_balance = Mock(
         return_value=FuturesBalance(
             currency="USDT", available=futures_available, equity=futures_available
         )
     )
 
     assert deal.compute_available_balance() == expected
-    deal.kucoin_futures_api.get_balance.assert_called_once_with("USDT")
+    deal.futures_api.get_balance.assert_called_once_with("USDT")
     if futures_available > 0:
         deal.compute_balance.assert_not_called()
 
@@ -430,8 +428,8 @@ def test_only_kucoin_falls_back_to_its_spot_accounts():
     deal = make_sizing_deal()
     deal.fiat = "USDC"
     deal.compute_balance = Mock(return_value=({"main": {"USDC": "12"}}, 0, 0))
-    deal.kucoin_futures_api.exchange_id = ExchangeId.HYPERLIQUID
-    deal.kucoin_futures_api.get_balance = Mock(
+    deal.futures_api.exchange_id = ExchangeId.HYPERLIQUID
+    deal.futures_api.get_balance = Mock(
         return_value=FuturesBalance(currency="USDC", available=0, equity=0)
     )
 
@@ -476,8 +474,8 @@ def attach_order_book(
             timestamp=time_ns() // 1_000_000 - age_ms,
         )
 
-    deal.kucoin_futures_api = types.SimpleNamespace(get_order_book=get_order_book)
-    deal.kucoin_symbol = "TESTUSDTM"
+    deal.futures_api = types.SimpleNamespace(get_order_book=get_order_book)
+    deal.exchange_symbol = "TESTUSDTM"
 
 
 @pytest.mark.parametrize(
@@ -509,20 +507,20 @@ def test_limit_entry_preserves_candle_bounded_price(position, candidate):
 
 
 def test_limit_entry_retries_stale_book_then_uses_fresh_snapshot(monkeypatch):
-    from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
+    from api.deals.futures.liquidity import load_futures_order_book
 
     deal = make_sizing_deal(multiplier=1)
     attach_order_book(deal, bids=[[99.99, 100]], asks=[[100.01, 100]])
-    fresh = load_futures_order_book(deal.kucoin_futures_api, deal.kucoin_symbol)
+    fresh = load_futures_order_book(deal.futures_api, deal.exchange_symbol)
     stale = fresh.model_copy(
         update={"exchange_timestamp_ms": fresh.received_timestamp_ms - 21000}
     )
     loader = Mock(side_effect=[stale, TimeoutError("transient timeout"), fresh])
     sleeper = Mock()
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.entry_pricing.load_futures_order_book", loader
+        "api.deals.futures.entry_pricing.load_futures_order_book", loader
     )
-    monkeypatch.setattr("api.exchange_apis.kucoin.futures.entry_pricing.sleep", sleeper)
+    monkeypatch.setattr("api.deals.futures.entry_pricing.sleep", sleeper)
     assert entry_pricing_from(deal).prepare_entry_limit_price(100) == 100
     assert loader.call_count == 3
     assert sleeper.call_count == 2
@@ -532,11 +530,9 @@ def test_limit_entry_stops_after_three_failed_book_reads(monkeypatch):
     deal = make_sizing_deal(multiplier=1)
     loader = Mock(side_effect=TimeoutError("timeout"))
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.entry_pricing.load_futures_order_book", loader
+        "api.deals.futures.entry_pricing.load_futures_order_book", loader
     )
-    monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.entry_pricing.sleep", lambda _: None
-    )
+    monkeypatch.setattr("api.deals.futures.entry_pricing.sleep", lambda _: None)
     with pytest.raises(BinbotErrors, match="after 3 attempts"):
         entry_pricing_from(deal).prepare_entry_limit_price(100)
     assert loader.call_count == 3
@@ -608,8 +604,8 @@ def test_base_order_downsizes_when_margin_size_exceeds_available_balance(monkeyp
     )
     deal.active_bot.fiat = "USDT"
     deal.fiat = "USDT"
-    deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_futures_api = DummyFuturesApi()
+    deal.exchange_symbol = "TESTUSDTM"
+    deal.futures_api = DummyFuturesApi()
     deal.controller = types.SimpleNamespace(
         update_logs=lambda **kwargs: None,
         save=lambda bot: bot,
@@ -617,9 +613,9 @@ def test_base_order_downsizes_when_margin_size_exceeds_available_balance(monkeyp
     deal.compute_available_balance = lambda: 1000
     stub_entry_pricing(monkeypatch)
 
-    opened_bot = KucoinPositionDeal.base_order(deal)
+    opened_bot = FuturesPositionDeal.base_order(deal)
 
-    assert deal.kucoin_futures_api.sell_calls == [{"qty": 9, "entry_limit_price": 10}]
+    assert deal.futures_api.sell_calls == [{"qty": 9, "entry_limit_price": 10}]
     assert opened_bot.deal.base_order_size == 9
     assert opened_bot.deal.opening_qty == 0
     assert opened_bot.status == Status.pending
@@ -657,8 +653,8 @@ def test_limit_entry_keeps_margin_sized_quantity_and_rechecks_required_margin(
     deal.active_bot.position = Position.long
     deal.active_bot.fiat = "USDT"
     deal.fiat = "USDT"
-    deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_futures_api = futures_api
+    deal.exchange_symbol = "TESTUSDTM"
+    deal.futures_api = futures_api
     deal.controller = types.SimpleNamespace(
         update_logs=lambda **kwargs: None,
         save=lambda bot: bot,
@@ -675,7 +671,7 @@ def test_limit_entry_keeps_margin_sized_quantity_and_rechecks_required_margin(
 
     deal.required_margin_for_contracts = record_required_margin
 
-    opened_bot = KucoinPositionDeal.base_order(deal)
+    opened_bot = FuturesPositionDeal.base_order(deal)
 
     assert margin_checks == [(10, 10)]
     request = futures_api.place_futures_limit_order.call_args.kwargs
@@ -711,8 +707,8 @@ def test_sustained_top_gainer_base_order_is_submitted_post_only(monkeypatch):
     deal.active_bot.position = Position.long
     deal.active_bot.fiat = "USDT"
     deal.fiat = "USDT"
-    deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_futures_api = futures_api
+    deal.exchange_symbol = "TESTUSDTM"
+    deal.futures_api = futures_api
     deal.controller = types.SimpleNamespace(
         update_logs=lambda **kwargs: None,
         save=lambda bot: bot,
@@ -720,7 +716,7 @@ def test_sustained_top_gainer_base_order_is_submitted_post_only(monkeypatch):
     deal.compute_available_balance = lambda: 100
     stub_entry_pricing(monkeypatch, post_only=True)
 
-    KucoinPositionDeal.base_order(deal)
+    FuturesPositionDeal.base_order(deal)
 
     request = futures_api.place_futures_limit_order.call_args.kwargs
     assert request["size"] == 1
@@ -772,8 +768,8 @@ def test_base_order_defers_partial_fill_and_cancellation_to_lifecycle(monkeypatc
     deal.active_bot.position = Position.long
     deal.active_bot.fiat = "USDT"
     deal.fiat = "USDT"
-    deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_futures_api = futures_api
+    deal.exchange_symbol = "TESTUSDTM"
+    deal.futures_api = futures_api
     deal.calculate_contracts = lambda balance, price: 5000
     deal.compute_available_balance = lambda: 100_000
     stub_entry_pricing(monkeypatch)
@@ -786,7 +782,7 @@ def test_base_order_defers_partial_fill_and_cancellation_to_lifecycle(monkeypatc
         save=lambda bot: saved.append(bot),
     )
 
-    opened_bot = KucoinPositionDeal.base_order(deal)
+    opened_bot = FuturesPositionDeal.base_order(deal)
 
     futures_api.get_order.assert_not_called()
     futures_api.cancel_order.assert_not_called()
@@ -817,8 +813,8 @@ def test_base_order_affordability_check_uses_final_limit_price(monkeypatch):
     deal.active_bot.position = Position.short
     deal.active_bot.fiat = "USDT"
     deal.fiat = "USDT"
-    deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_futures_api = futures_api
+    deal.exchange_symbol = "TESTUSDTM"
+    deal.futures_api = futures_api
     deal.controller = types.SimpleNamespace(
         update_logs=lambda **kwargs: None,
         save=lambda bot: bot,
@@ -830,7 +826,7 @@ def test_base_order_affordability_check_uses_final_limit_price(monkeypatch):
     deal.max_contracts_for_margin = lambda available_balance, price: 10
 
     with pytest.raises(BinbotErrors, match="Required futures margin"):
-        KucoinPositionDeal.base_order(deal)
+        FuturesPositionDeal.base_order(deal)
 
     futures_api.place_futures_limit_order.assert_not_called()
 
@@ -917,19 +913,19 @@ def test_close_all_blends_partial_ioc_fill_with_market_fallback(fill_source):
 
     deal = make_sizing_deal(multiplier=1)
     deal.active_bot.position = Position.long
-    deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_futures_api = DummyFuturesApi()
+    deal.exchange_symbol = "TESTUSDTM"
+    deal.futures_api = DummyFuturesApi()
     deal.CLOSE_ALL_FILL_CHECK_SLEEP_S = 0
     deal.controller = types.SimpleNamespace(
         update_logs=lambda **kwargs: None,
         save=lambda bot: bot,
     )
 
-    result = KucoinPositionDeal.close_all(deal)
+    result = FuturesPositionDeal.close_all(deal)
 
-    assert len(deal.kucoin_futures_api.place_calls) == 2
-    assert [call["size"] for call in deal.kucoin_futures_api.place_calls] == [10, 4]
-    ioc, market = deal.kucoin_futures_api.place_calls
+    assert len(deal.futures_api.place_calls) == 2
+    assert [call["size"] for call in deal.futures_api.place_calls] == [10, 4]
+    ioc, market = deal.futures_api.place_calls
     assert ioc["is_limit"] and not market["is_limit"]
     assert ioc["time_in_force"] == TimeInForce.ioc
     assert ioc["reduce_only"] is True
@@ -996,18 +992,18 @@ def test_close_all_falls_back_to_market_using_live_position_direction():
 
     deal = make_sizing_deal(multiplier=1)
     deal.active_bot.position = Position.short
-    deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_futures_api = DummyFuturesApi()
+    deal.exchange_symbol = "TESTUSDTM"
+    deal.futures_api = DummyFuturesApi()
     deal.CLOSE_ALL_FILL_CHECK_SLEEP_S = 0
     deal.controller = types.SimpleNamespace(
         update_logs=lambda **kwargs: None,
         save=lambda bot: bot,
     )
 
-    result = KucoinPositionDeal.close_all(deal)
+    result = FuturesPositionDeal.close_all(deal)
 
-    assert len(deal.kucoin_futures_api.place_calls) == 1
-    placed = deal.kucoin_futures_api.place_calls[0]
+    assert len(deal.futures_api.place_calls) == 1
+    placed = deal.futures_api.place_calls[0]
     assert placed["side"] == OrderSide.sell
     assert placed["size"] == 5
     assert result.status == Status.completed
@@ -1018,14 +1014,14 @@ def test_close_all_skips_fill_history_for_never_opened_error_bot():
     list_fills = Mock()
     deal = make_sizing_deal(multiplier=1)
     deal.active_bot.status = Status.error
-    deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_futures_api = types.SimpleNamespace(
+    deal.exchange_symbol = "TESTUSDTM"
+    deal.futures_api = types.SimpleNamespace(
         get_position=Mock(return_value=None),
         list_fills=list_fills,
     )
     deal.controller = types.SimpleNamespace(save=lambda bot: bot)
 
-    result = KucoinPositionDeal.close_all(deal)
+    result = FuturesPositionDeal.close_all(deal)
 
     assert result.status == Status.error
     list_fills.assert_not_called()
@@ -1077,8 +1073,8 @@ def test_unfilled_base_order_logs_pending_wait_queue(monkeypatch):
     deal.active_bot.position = Position.long
     deal.active_bot.fiat = "USDT"
     deal.fiat = "USDT"
-    deal.kucoin_symbol = "TESTUSDTM"
-    deal.kucoin_futures_api = DummyFuturesApi()
+    deal.exchange_symbol = "TESTUSDTM"
+    deal.futures_api = DummyFuturesApi()
     deal.controller = types.SimpleNamespace(
         update_logs=lambda **kwargs: logged.append(kwargs["log_message"]),
         save=lambda bot: saved.append(bot),
@@ -1086,9 +1082,9 @@ def test_unfilled_base_order_logs_pending_wait_queue(monkeypatch):
     deal.compute_available_balance = lambda: 100
     stub_entry_pricing(monkeypatch)
 
-    opened_bot = KucoinPositionDeal.base_order(deal)
+    opened_bot = FuturesPositionDeal.base_order(deal)
 
-    assert deal.kucoin_futures_api.buy_calls == [{"qty": 1, "entry_limit_price": 10}]
+    assert deal.futures_api.buy_calls == [{"qty": 1, "entry_limit_price": 10}]
     assert opened_bot.status == Status.pending
     assert saved[-1] is opened_bot
     assert any("pending for up to 5 minutes awaiting fill" in log for log in logged)
@@ -1145,7 +1141,7 @@ def prepare_recovery_entry_deal(
 ) -> Any:
     event_time = datetime(2026, 6, 9, 23, 4, 7, tzinfo=timezone.utc)
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.entry_pricing.time",
+        "api.deals.futures.entry_pricing.time",
         lambda: event_time.timestamp(),
     )
     deal = make_sizing_deal(multiplier=1)
@@ -1168,8 +1164,8 @@ def prepare_recovery_entry_deal(
         candle_range=candle_range,
         completed_count=completed_count,
     )
-    deal.kucoin_symbol = "KATUSDTM"
-    deal.kucoin_futures_api = types.SimpleNamespace(
+    deal.exchange_symbol = "KATUSDTM"
+    deal.futures_api = types.SimpleNamespace(
         DEFAULT_MULTIPLIER=1,
         DEFAULT_LEVERAGE=1,
         get_ui_klines=lambda **kwargs: klines,
@@ -1251,8 +1247,8 @@ def test_recovery_entry_rejects_activation_without_current_candle(monkeypatch):
         current_open=0.00619,
         candle_range=0.00001,
     )
-    completed_only = deal.kucoin_futures_api.get_ui_klines()[:-1]
-    deal.kucoin_futures_api.get_ui_klines = lambda **kwargs: completed_only
+    completed_only = deal.futures_api.get_ui_klines()[:-1]
+    deal.futures_api.get_ui_klines = lambda **kwargs: completed_only
 
     with pytest.raises(BinbotErrors, match="Reliable current and completed candles"):
         deal.body_capped_entry_limit_price()
@@ -1642,7 +1638,7 @@ def test_top_gainer_places_exchange_native_emergency_backstop():
     deal.active_bot.deal.opening_price = 100.0
     deal.active_bot.deal.opening_qty = 3
     deal.active_bot.deal.stop_loss_price = 98.0
-    deal.kucoin_symbol = "SIRENUSDTM"
+    deal.exchange_symbol = "SIRENUSDTM"
     stop_order = OrderModel(
         order_id="top-mover-backstop",
         order_type=OrderType.market,
@@ -1656,7 +1652,7 @@ def test_top_gainer_places_exchange_native_emergency_backstop():
         deal_type=DealType.stop_loss,
     )
     place_order = Mock(return_value=stop_order)
-    deal.kucoin_futures_api = types.SimpleNamespace(
+    deal.futures_api = types.SimpleNamespace(
         list_protective_orders=Mock(return_value=[]),
         place_futures_stop_limit_order=place_order,
     )
@@ -1805,14 +1801,14 @@ def test_top_gainer_short_delayed_fill_starts_holding_clock_at_fill(
         types.SimpleNamespace(now=lambda: observation_time),
     )
     position = cast(Any, FuturesPosition.__new__(FuturesPosition))
-    execution = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
+    execution = cast(Any, FuturesPositionDeal.__new__(FuturesPositionDeal))
     execution.active_bot = BotModel(
         pair="KATUSDTM",
         name="top_gainer_short",
         status=Status.pending,
     )
     position.execution = execution
-    execution.kucoin_symbol = "KATUSDTM"
+    execution.exchange_symbol = "KATUSDTM"
     symbol_fills = [
         Fill(
             order_id="another-order",
@@ -1838,7 +1834,7 @@ def test_top_gainer_short_delayed_fill_starts_holding_clock_at_fill(
             fill for fill in symbol_fills if fill.order_id == order_id
         ]
     )
-    execution.kucoin_futures_api = types.SimpleNamespace(list_fills=list_fills)
+    execution.futures_api = types.SimpleNamespace(list_fills=list_fills)
     execution.open_deal = lambda: execution.active_bot
     order = OrderModel(
         order_id="filled-top-gainer-short-entry",
@@ -1890,13 +1886,13 @@ def test_market_only_close_skips_ioc_and_market_closes_whole_live_position(short
     deal = make_sizing_deal(multiplier=1)
     deal.active_bot.status = Status.active
     deal.active_bot.position = Position.short if short else Position.long
-    deal.kucoin_symbol = deal.active_bot.pair
+    deal.exchange_symbol = deal.active_bot.pair
     deal.CLOSE_ALL_FILL_CHECK_SLEEP_S = 0
     side = OrderSide.buy if short else OrderSide.sell
     order = OrderBase(
         order_id="chop-market-exit",
         order_type="market",
-        pair=deal.kucoin_symbol,
+        pair=deal.exchange_symbol,
         timestamp=1775008219262,
         order_side=side.value.lower(),
         qty=37,
@@ -1910,9 +1906,9 @@ def test_market_only_close_skips_ioc_and_market_closes_whole_live_position(short
         side_effect=AssertionError("Market exit must not use IOC pricing")
     )
     ioc = Mock(side_effect=AssertionError("Market exit must not place an IOC leg"))
-    deal.kucoin_futures_api = types.SimpleNamespace(
+    deal.futures_api = types.SimpleNamespace(
         get_position=lambda symbol: live_position(
-            -37 if short else 37, symbol=deal.kucoin_symbol
+            -37 if short else 37, symbol=deal.exchange_symbol
         ),
         get_order_book=order_book,
         place_futures_limit_order=ioc,
@@ -1988,7 +1984,7 @@ def test_planned_entry_is_submitted_while_the_book_is_above_invalidation():
 
 def make_planned_entry_position(entry_mode: EntryMode = EntryMode.immediate) -> Any:
     position = cast(Any, FuturesPosition.__new__(FuturesPosition))
-    execution = cast(Any, KucoinPositionDeal.__new__(KucoinPositionDeal))
+    execution = cast(Any, FuturesPositionDeal.__new__(FuturesPositionDeal))
     execution.active_bot = BotModel(
         pair="KATUSDTM",
         name="agent",

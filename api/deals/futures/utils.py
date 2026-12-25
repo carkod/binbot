@@ -1,4 +1,4 @@
-"""Stateless helpers for KuCoin futures order execution and entry pricing.
+"""Stateless helpers for futures order execution and entry pricing.
 
 Functions here take everything they need as arguments; nothing reads deal or
 bot-execution instance state.

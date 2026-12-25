@@ -28,7 +28,7 @@ from api.databases.tables.deal_table import DealTable
 from api.tools.utils import submission_guard
 
 if TYPE_CHECKING:
-    from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+    from api.deals.futures.futures_deal import FuturesPositionDeal
 
 
 class EntryCapacityError(BinbotErrors):
@@ -50,7 +50,7 @@ class ConditionalEntryExpired(ConditionalEntryStopped):
 class ConditionalEntry:
     """Arm, trigger or adopt an explicit-price entry without immediate repricing."""
 
-    def __init__(self, execution: KucoinPositionDeal) -> None:
+    def __init__(self, execution: FuturesPositionDeal) -> None:
         self.execution = execution
 
     def close(self, bot: BotModel, reason: str) -> NoReturn:
@@ -191,7 +191,7 @@ class ConditionalEntry:
                 )
                 if bot.fiat_order_size <= 0:
                     raise BinbotErrors("Fiat order size must be set.")
-                available_balance = execution.kucoin_futures_api.get_balance(
+                available_balance = execution.futures_api.get_balance(
                     execution.fiat
                 ).available
                 sized_contracts = execution.size_entry_contracts(

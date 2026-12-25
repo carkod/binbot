@@ -39,7 +39,7 @@ flowchart LR
         Lifecycle["streaming/lifecycle.py<br/>orchestration"]
         Evaluator["streaming/context_evaluator.py<br/>resolve bot.name"]
         Strategy["streaming/strategies/&lt;path&gt;.py<br/>or shared lifecycle"]
-        Execution["KucoinPositionDeal<br/>orders + persistence"]
+        Execution["FuturesPositionDeal<br/>orders + persistence"]
     end
 
     Entry -->|"signal and bot parameters"| Autotrade
@@ -95,7 +95,7 @@ and persistence model rather than the standard bot lifecycle.
 | `streaming/strategies/base.py` | Defines the context, policy, signal, exit intent, and shared helpers. |
 | `streaming/strategies/base.py` | Supplies lifecycle types, shared policy defaults, and the no-op fallback. |
 | `streaming/strategies/<path>.py` | Expresses only the lifecycle differences required by one entry strategy. |
-| `api/exchange_apis/kucoin/futures/futures_deal.py` | Performs exchange operations and persists the resulting bot state. |
+| `api/deals/futures/futures_deal.py` | Performs exchange operations and persists the resulting bot state. |
 
 ### Top-gainer short chop exit
 

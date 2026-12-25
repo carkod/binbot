@@ -62,7 +62,7 @@ def conditional_deal(monkeypatch):
     execution.prepare_entry_limit_price = Mock(
         side_effect=AssertionError("Explicit limit must not be repriced")
     )
-    execution.kucoin_futures_api.place_futures_limit_order = Mock(
+    execution.futures_api.place_futures_limit_order = Mock(
         return_value=OrderBase(
             order_id="entry",
             pair=bot.pair,
@@ -92,7 +92,7 @@ def conditional_deal(monkeypatch):
     balance = Mock(
         return_value=FuturesBalance(currency="USDT", available=100, equity=100)
     )
-    execution.kucoin_futures_api.get_balance = balance
+    execution.futures_api.get_balance = balance
     return execution, balance
 
 
@@ -107,7 +107,7 @@ def test_activation_submits_limit_rounded_without_worsening_price(
     execution.active_bot.position = position
     execution.active_bot.entry_price = price
     result = execution.open_deal()
-    args = execution.kucoin_futures_api.place_futures_limit_order.call_args.kwargs
+    args = execution.futures_api.place_futures_limit_order.call_args.kwargs
     assert args["price"] == expected
     assert args["post_only"] is False
     assert args["client_oid"] == result.deal.entry_client_oid
@@ -122,7 +122,7 @@ def test_limit_is_placed_right_away_even_when_the_market_has_not_reached_it(
     execution.active_bot.position = Position.short
     execution.active_bot.entry_price = 11
     result = execution.open_deal()
-    args = execution.kucoin_futures_api.place_futures_limit_order.call_args.kwargs
+    args = execution.futures_api.place_futures_limit_order.call_args.kwargs
     assert args["price"] == pytest.approx(11)
     assert result.status == Status.pending
     assert result.deal.entry_client_oid == args["client_oid"]
@@ -133,7 +133,7 @@ def test_manual_activation_submits_the_limit_order_immediately(conditional_deal)
     execution, _ = conditional_deal
     execution.active_bot.status = Status.inactive
     result = execution.open_deal()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_called_once()
+    execution.futures_api.place_futures_limit_order.assert_called_once()
     assert result.status == Status.pending
     assert result.deal.entry_client_oid is not None
     assert len(result.orders) == 1
@@ -157,13 +157,13 @@ def test_activation_without_a_free_slot_waits_and_streaming_submits_later(
     with pytest.raises(BinbotErrors, match="Waiting for an available bot slot"):
         execution.open_deal()
     assert execution.active_bot.status == Status.pending
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
 
     slots(10)
     lifecycle = Lifecycle.__new__(Lifecycle)
     lifecycle.execution = execution
     result = lifecycle.process_tick()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_called_once()
+    execution.futures_api.place_futures_limit_order.assert_called_once()
     assert result.deal.entry_client_oid is not None
 
 
@@ -173,7 +173,7 @@ def test_closed_candidate_cannot_be_reactivated(conditional_deal):
     result = execution.open_deal()
     assert result.status == Status.closed
     execution.controller.save.assert_not_called()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
     balance.assert_not_called()
 
 
@@ -196,7 +196,7 @@ def test_insufficient_funds_archives_unsubmitted_candidate(conditional_deal):
     execution.controller.save.assert_called_once_with(execution.active_bot)
     assert execution.active_bot.status == Status.closed
     assert execution.active_bot.deal.entry_client_oid is None
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
 
 
 @pytest.mark.parametrize("initial_status", [Status.inactive, Status.pending])
@@ -212,7 +212,7 @@ def test_expired_candidate_becomes_inactive_without_submission(
     execution.controller.save.assert_called_once_with(execution.active_bot)
     assert execution.active_bot.status == Status.inactive
     balance.assert_not_called()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
 
 
 def test_candidate_expiring_during_sizing_becomes_inactive(
@@ -227,7 +227,7 @@ def test_candidate_expiring_during_sizing_becomes_inactive(
     execution.controller.delete.assert_not_called()
     execution.controller.save.assert_called_once_with(execution.active_bot)
     assert execution.active_bot.status == Status.inactive
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
 
 
 def test_lifecycle_returns_persisted_inactive_candidate_after_expiry(conditional_deal):
@@ -256,7 +256,7 @@ def test_mode_changed_after_dispatch_never_submits_using_the_stale_workflow(
     persisted = execution.active_bot.model_copy(deep=True)
     persisted.entry_mode = persisted_mode
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.futures_deal.submission_guard",
+        "api.deals.futures.futures_deal.submission_guard",
         lambda _bot_id: nullcontext((persisted, None)),
     )
     monkeypatch.setattr(
@@ -268,7 +268,7 @@ def test_mode_changed_after_dispatch_never_submits_using_the_stale_workflow(
     assert result is persisted
     balance.assert_not_called()
     execution.body_capped_entry_limit_price.assert_not_called()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
 
 
 def test_conditional_pending_never_uses_immediate_exit_activation(conditional_deal):
@@ -304,7 +304,7 @@ def test_expiry_retains_bot_when_cancellation_finds_exposure(
         position, "_cancel_pending_entry_and_confirm_unfilled", Mock(return_value=False)
     )
     position._expire_unfilled_base_order(
-        execution.active_bot.orders[0], execution.kucoin_symbol
+        execution.active_bot.orders[0], execution.exchange_symbol
     )
     assert execution.active_bot.status == Status.pending
     execution.controller.delete.assert_not_called()
@@ -345,7 +345,7 @@ def test_submitted_expiry_inactivates_only_after_confirming_no_fills_or_position
     monkeypatch.setattr(
         position,
         "base_streaming",
-        SimpleNamespace(kucoin_futures_api=api),
+        SimpleNamespace(futures_api=api),
         raising=False,
     )
     order = execution.active_bot.orders[0]
@@ -369,10 +369,10 @@ def test_submitted_expiry_inactivates_only_after_confirming_no_fills_or_position
     activate = Mock()
     monkeypatch.setattr(position, "_activate_filled_base_order", activate)
 
-    position._expire_unfilled_base_order(order, execution.kucoin_symbol)
+    position._expire_unfilled_base_order(order, execution.exchange_symbol)
 
     api.cancel_order.assert_called_once_with(
-        execution.kucoin_symbol, str(order.order_id)
+        execution.exchange_symbol, str(order.order_id)
     )
     if inactive:
         execution.controller.delete.assert_not_called()
@@ -404,14 +404,14 @@ def test_inactive_expired_order_cannot_be_reactivated(conditional_deal):
     bot.status = Status.inactive
     bot.orders[0].status = OrderStatus.EXPIRED
     execution.controller.save.reset_mock()
-    execution.kucoin_futures_api.place_futures_limit_order.reset_mock()
+    execution.futures_api.place_futures_limit_order.reset_mock()
 
     with pytest.raises(BinbotErrors, match="conditional entry has expired"):
         execution.open_deal()
 
     assert bot.status == Status.inactive
     execution.controller.save.assert_not_called()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
 
 
 def test_unresolved_entry_fill_is_saved_in_bot_logs(
@@ -433,7 +433,7 @@ def test_unresolved_entry_fill_is_saved_in_bot_logs(
         SimpleNamespace(
             exchange=ExchangeId.KUCOIN,
             interval=SimpleNamespace(get_ms=lambda: 900_000),
-            kucoin_futures_api=api,
+            futures_api=api,
         ),
         raising=False,
     )
@@ -519,7 +519,7 @@ def test_repeated_trigger_adopts_submitted_order_without_spending_twice(
     execution, balance = conditional_deal
     execution.open_deal()
     execution.base_order()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_called_once()
+    execution.futures_api.place_futures_limit_order.assert_called_once()
     balance.assert_called_once()
 
 
@@ -537,7 +537,7 @@ def test_stale_worker_does_not_revive_a_candidate_deactivated_meanwhile(
     result = execution.open_deal()
     assert result.status == Status.inactive
     balance.assert_not_called()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
 
 
 @pytest.mark.parametrize("entry_started", [False, True])
@@ -549,7 +549,7 @@ def test_deactivation_uses_fresh_entry_state_before_reporting_success(
     if entry_started:
         fresh.deal.entry_client_oid = "submission-in-progress"
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.order_execution.submission_guard",
+        "api.deals.futures.order_execution.submission_guard",
         lambda _bot_id: nullcontext((fresh, None)),
     )
     if entry_started:
@@ -564,7 +564,7 @@ def test_deactivation_uses_fresh_entry_state_before_reporting_success(
         assert "deactivated before submission" in result.logs[-1]
         execution.controller.save.assert_called_once_with(fresh)
     balance.assert_not_called()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
 
 
 def test_expired_bot_deactivation_leaves_replacement_position_open(
@@ -576,10 +576,10 @@ def test_expired_bot_deactivation_leaves_replacement_position_open(
     expired.status = Status.inactive
     expired.orders[0].status = OrderStatus.CANCELED
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.order_execution.submission_guard",
+        "api.deals.futures.order_execution.submission_guard",
         lambda bot_id: nullcontext((expired, None)),
     )
-    api = execution.kucoin_futures_api
+    api = execution.futures_api
     api.get_position = Mock(return_value=live_position(-5))
     api.place_futures_market_order = Mock()
     api.place_futures_limit_order.reset_mock()
@@ -629,7 +629,7 @@ def test_deactivation_and_submission_serialize_before_claiming_a_candidate_stopp
             yield guarded
 
     monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.order_execution.submission_guard", stop_guard
+        "api.deals.futures.order_execution.submission_guard", stop_guard
     )
 
     def submit():
@@ -712,7 +712,7 @@ def test_submission_failures_are_timestamped_persisted_and_still_abort(
         log_message=message, bot=bot
     )
     execution.controller.save.assert_not_called()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
 
 
 def test_repeated_streaming_failure_returns_refreshed_bot_without_repeating_log(
@@ -733,7 +733,7 @@ def test_repeated_streaming_failure_returns_refreshed_bot_without_repeating_log(
     assert first.status == Status.pending
     assert sum("Conditional entry deferred:" in log for log in second.logs) == 1
     execution.controller.update_logs.assert_called_once()
-    execution.kucoin_futures_api.place_futures_limit_order.assert_not_called()
+    execution.futures_api.place_futures_limit_order.assert_not_called()
 
 
 @pytest.mark.parametrize("initial_status", [Status.inactive, Status.pending])

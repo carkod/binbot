@@ -49,7 +49,7 @@ def finished_status(order: ExchangeOrder) -> OrderStatus:
 
 class ProtectiveOrders(KucoinBaseBalance):
     """
-    Shared state and plumbing for one KuCoin futures bot's native protection:
+    Shared state and plumbing for one futures bot's native protection:
     exchange lookups, the persisted conditional-close identity, cancellation
     and fill backfill. StopLoss, TakeProfit and OrderExecution build on it.
     """
@@ -71,7 +71,7 @@ class ProtectiveOrders(KucoinBaseBalance):
         self,
         bot: BotModel,
         db_table: Type[BotTable] = BotTable,
-        kucoin_futures_api: FuturesExchange | None = None,
+        futures_api: FuturesExchange | None = None,
         controller: BotTableCrud | None = None,
         symbols_crud: SymbolsCrud | None = None,
         interval_ms: int | None = None,
@@ -79,7 +79,7 @@ class ProtectiveOrders(KucoinBaseBalance):
         super().__init__()
         self.active_bot = bot
         self.db_table = db_table
-        self.kucoin_futures_api = kucoin_futures_api or futures_exchange(
+        self.futures_api = futures_api or futures_exchange(
             ExchangeId(self.autotrade_settings.exchange_id), self.config
         )
         if controller is not None:
@@ -93,10 +93,8 @@ class ProtectiveOrders(KucoinBaseBalance):
         )
         self.symbol_info = self.symbols_crud.get_symbol(bot.pair)
         # The contract's name on the configured exchange (symbol_exchange).
-        self.kucoin_symbol = self.symbol_info.symbol
-        self.contract_spec = self.kucoin_futures_api.get_contract_spec(
-            self.kucoin_symbol
-        )
+        self.exchange_symbol = self.symbol_info.symbol
+        self.contract_spec = self.futures_api.get_contract_spec(self.exchange_symbol)
         self.price_precision = self.symbol_info.price_precision
         # KuCoin's live contract tick is the price grid for every futures order;
         # the stored decimal count is only a fallback when it is missing.
@@ -141,8 +139,8 @@ class ProtectiveOrders(KucoinBaseBalance):
         """Return the first exchange fill time for an order, in milliseconds."""
         resolved_fallback = fallback_timestamp or order.timestamp
         try:
-            fills = self.kucoin_futures_api.list_fills(
-                self.kucoin_symbol, str(order.order_id)
+            fills = self.futures_api.list_fills(
+                self.exchange_symbol, str(order.order_id)
             )
         except Exception as exc:
             self.active_bot.add_log(
@@ -188,7 +186,7 @@ class ProtectiveOrders(KucoinBaseBalance):
         safer than the historical opening quantity after partial exits or ADL.
         """
         try:
-            position = self.kucoin_futures_api.get_position(self.kucoin_symbol)
+            position = self.futures_api.get_position(self.exchange_symbol)
         except Exception as exc:
             self.active_bot.add_log(
                 f"Could not refresh current position quantity from KuCoin: {exc}. "
@@ -221,14 +219,14 @@ class ProtectiveOrders(KucoinBaseBalance):
         # Fetch both sides so fees can be replaced from authoritative history,
         # rather than added again every time a flat position is reconciled.
         try:
-            fills = self.kucoin_futures_api.list_fills(
-                self.kucoin_symbol, start_at=start_at, end_at=now_ms
+            fills = self.futures_api.list_fills(
+                self.exchange_symbol, start_at=start_at, end_at=now_ms
             )
         except ValueError as exc:
             raise BinbotErrors("Cannot backfill an incomplete exchange fill") from exc
         history: dict[str, Fill] = {}
         for fill in fills:
-            if fill.symbol != self.kucoin_symbol or fill.size <= 0 or fill.price <= 0:
+            if fill.symbol != self.exchange_symbol or fill.size <= 0 or fill.price <= 0:
                 raise BinbotErrors("Cannot backfill an incomplete exchange fill")
             history[fill.trade_id] = fill
         closing_fills: dict[str, list[Fill]] = {}
@@ -245,13 +243,13 @@ class ProtectiveOrders(KucoinBaseBalance):
                 # Submission can succeed even when its acknowledgement is lost.
                 # Resolve ownership before an unmatched fill disables recovery.
                 try:
-                    details = self.kucoin_futures_api.get_order(
-                        self.kucoin_symbol, client_oid=intent.client_oid
+                    details = self.futures_api.get_order(
+                        self.exchange_symbol, client_oid=intent.client_oid
                     )
                     if (
                         details is None
                         or not same_client_oid(details.client_oid, intent.client_oid)
-                        or details.symbol != self.kucoin_symbol
+                        or details.symbol != self.exchange_symbol
                     ):
                         raise BinbotErrors(
                             "Exchange lookup did not confirm the conditional close identity"
@@ -291,7 +289,7 @@ class ProtectiveOrders(KucoinBaseBalance):
                         else 0,
                         order_type=first.order_type or "market",
                         time_in_force="GTC",
-                        pair=self.kucoin_symbol,
+                        pair=self.exchange_symbol,
                         timestamp=executed_at,
                         order_side=order_side,
                         qty=quantity,
@@ -402,9 +400,7 @@ class ProtectiveOrders(KucoinBaseBalance):
         Quantity is ``None`` when KuCoin omits it.
         """
         try:
-            stop_orders = self.kucoin_futures_api.list_protective_orders(
-                self.kucoin_symbol
-            )
+            stop_orders = self.futures_api.list_protective_orders(self.exchange_symbol)
         except Exception as exc:
             self.active_bot.add_log(f"Could not query exchange stop orders: {exc}")
             return False, None, None
@@ -438,12 +434,12 @@ class ProtectiveOrders(KucoinBaseBalance):
         details: ExchangeOrder | None = None
         if intent is not None:
             details = (
-                self.kucoin_futures_api.get_order(
-                    self.kucoin_symbol, order_id=intent.order_id
+                self.futures_api.get_order(
+                    self.exchange_symbol, order_id=intent.order_id
                 )
                 if intent.order_id is not None
-                else self.kucoin_futures_api.get_order(
-                    self.kucoin_symbol, client_oid=intent.client_oid
+                else self.futures_api.get_order(
+                    self.exchange_symbol, client_oid=intent.client_oid
                 )
             )
             if details is None:
@@ -476,7 +472,7 @@ class ProtectiveOrders(KucoinBaseBalance):
                 client_oid=intent.client_oid,
                 requested_qty=intent.requested_qty,
                 stop_price=intent.stop_price,
-                pair=self.kucoin_symbol,
+                pair=self.exchange_symbol,
                 order_type=OrderType.limit,
                 time_in_force="GTC",
                 order_side="buy"
@@ -493,8 +489,8 @@ class ProtectiveOrders(KucoinBaseBalance):
             intent.not_found_since_ms = 0
             self.controller.save(self.active_bot)
             short = self.active_bot.position == Position.short
-            response = self.kucoin_futures_api.place_futures_stop_limit_order(
-                symbol=self.kucoin_symbol,
+            response = self.futures_api.place_futures_stop_limit_order(
+                symbol=self.exchange_symbol,
                 side=OrderSide.buy if short else OrderSide.sell,
                 price=stop_limit_price(
                     intent.stop_price,
@@ -553,8 +549,8 @@ class ProtectiveOrders(KucoinBaseBalance):
             self.active_bot.deal.conditional_close_order if owns_stop_intent else None
         )
         if intent is not None and intent.order_id is None:
-            known = self.kucoin_futures_api.get_order(
-                self.kucoin_symbol, client_oid=intent.client_oid
+            known = self.futures_api.get_order(
+                self.exchange_symbol, client_oid=intent.client_oid
             )
             if known is None:
                 raise BinbotErrors(
@@ -589,9 +585,7 @@ class ProtectiveOrders(KucoinBaseBalance):
             return
         untriggered = {
             order.order_id
-            for order in self.kucoin_futures_api.list_protective_orders(
-                self.kucoin_symbol
-            )
+            for order in self.futures_api.list_protective_orders(self.exchange_symbol)
         }
         for order_id, local_order in owned.items():
             # Fills that order_updates already reconciled into the deal. A
@@ -607,15 +601,12 @@ class ProtectiveOrders(KucoinBaseBalance):
             known_filled_quantity = recorded_filled_quantity
             acknowledged = False
             if order_id in untriggered:
-                acknowledged = (
-                    order_id
-                    in self.kucoin_futures_api.cancel_protective_orders(
-                        self.kucoin_symbol, [order_id]
-                    )
+                acknowledged = order_id in self.futures_api.cancel_protective_orders(
+                    self.exchange_symbol, [order_id]
                 )
             else:
-                details = self.kucoin_futures_api.get_order(
-                    self.kucoin_symbol, order_id=order_id
+                details = self.futures_api.get_order(
+                    self.exchange_symbol, order_id=order_id
                 )
                 if details is None:
                     raise BinbotErrors(
@@ -624,11 +615,11 @@ class ProtectiveOrders(KucoinBaseBalance):
                     )
                 known_filled_quantity = max(known_filled_quantity, details.filled_size)
                 if details.is_active:
-                    acknowledged = self.kucoin_futures_api.cancel_order(
-                        self.kucoin_symbol, order_id
+                    acknowledged = self.futures_api.cancel_order(
+                        self.exchange_symbol, order_id
                     )
-            details = self.kucoin_futures_api.get_order(
-                self.kucoin_symbol, order_id=order_id
+            details = self.futures_api.get_order(
+                self.exchange_symbol, order_id=order_id
             )
             if details is None:
                 if not acknowledged:
@@ -641,15 +632,15 @@ class ProtectiveOrders(KucoinBaseBalance):
                 # verify removal and check history for a fill racing the cancel.
                 if any(
                     order.order_id == order_id
-                    for order in self.kucoin_futures_api.list_protective_orders(
-                        self.kucoin_symbol
+                    for order in self.futures_api.list_protective_orders(
+                        self.exchange_symbol
                     )
                 ):
                     raise BinbotErrors(
                         "Conditional close cancellation is not confirmed; deferring replacement/exit"
                     )
-                filled_quantity, _, _ = self.kucoin_futures_api.get_order_execution(
-                    order_id, self.kucoin_symbol
+                filled_quantity, _, _ = self.futures_api.get_order_execution(
+                    order_id, self.exchange_symbol
                 )
             else:
                 if details.is_active:

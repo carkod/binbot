@@ -1,3 +1,4 @@
+from typing import Any, cast
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -89,12 +90,33 @@ def test_hyperliquid_balance_reports_its_unified_usdc_balance():
         "api.account.controller.hyperliquid_futures",
         return_value=_hyperliquid_client(),
     ):
-        balance = controller.get_balance()
+        balance = controller.get_balance_across_exchanges()
 
     assert balance.balances == {"USDC": 55.0}
     assert (balance.estimated_total_fiat, balance.fiat_available) == (55.0, 40.0)
     assert balance.fiat_currency == "USDC"
     assert [item.exchange_id for item in balance.exchanges] == [ExchangeId.HYPERLIQUID]
+
+
+def test_the_trading_balance_reads_only_the_configured_exchange():
+    """Grid margin checks call get_balance once per level: a KuCoin check
+    must not wait on a Hyperliquid read it does not use."""
+    controller = cast(Any, _controller(ExchangeId.KUCOIN))
+    controller.get_kucoin_balances_by_type = MagicMock(
+        return_value=SimpleNamespace(
+            balances={"futures": {"USDC": 30.0}},
+            estimated_total_fiat=30.0,
+            fiat_available=25.0,
+        )
+    )
+    controller.get_total_deposit = MagicMock(return_value=0.0)
+
+    with patch("api.account.controller.hyperliquid_futures") as hyperliquid:
+        balance = controller.get_balance()
+
+    hyperliquid.assert_not_called()
+    assert balance.fiat_available == 25.0
+    assert balance.exchanges == []
 
 
 def test_the_balance_lists_hyperliquid_next_to_the_configured_exchange():

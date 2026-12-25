@@ -19,12 +19,12 @@ from pybinbot import (
 from api.databases.crud.bot_crud import BotTableCrud
 from api.databases.tables.signals_table import SignalsTable
 from api.databases.utils import get_db_session
-from api.exchange_apis.kucoin.futures.liquidity import load_futures_order_book
+from api.deals.futures.liquidity import load_futures_order_book
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
     TOP_GAINER_FAILURE_REVERSAL_ALGO,
 )
-from api.exchange_apis.kucoin.futures.utils import (
+from api.deals.futures.utils import (
     ENTRY_ATR_WINDOW,
     closed_candle_atr,
     normalize_entry_klines,
@@ -39,7 +39,7 @@ class EntryLiquidityError(BinbotErrors):
 
 class EntryPricing:
     """
-    Entry limit pricing and pre-entry gates for one entry attempt of a KuCoin
+    Entry limit pricing and pre-entry gates for one entry attempt of a
     futures bot: candle-anchored limits, top-gainer retest validation,
     displacement bands and order-book liquidity checks.
 
@@ -79,15 +79,15 @@ class EntryPricing:
     def __init__(
         self,
         bot: BotModel,
-        kucoin_futures_api: FuturesExchange,
-        kucoin_symbol: str,
+        futures_api: FuturesExchange,
+        exchange_symbol: str,
         contract_spec: ContractSpec,
         tick_size: float,
         controller: BotTableCrud,
     ) -> None:
         self.active_bot = bot
-        self.kucoin_futures_api = kucoin_futures_api
-        self.kucoin_symbol = kucoin_symbol
+        self.futures_api = futures_api
+        self.exchange_symbol = exchange_symbol
         self.contract_spec = contract_spec
         self.tick_size = tick_size
         self.controller = controller
@@ -288,8 +288,8 @@ class EntryPricing:
             self.active_bot.candlestick_interval
         ).to_kucoin_interval()
         try:
-            klines = self.kucoin_futures_api.get_ui_klines(
-                symbol=self.kucoin_symbol,
+            klines = self.futures_api.get_ui_klines(
+                symbol=self.exchange_symbol,
                 interval=interval,
                 limit=max(ENTRY_ATR_WINDOW + 3, self.ENTRY_TREND_WINDOW + 1),
             )
@@ -433,7 +433,7 @@ class EntryPricing:
         for attempt in range(self.ENTRY_BOOK_MAX_ATTEMPTS):
             try:
                 order_book = load_futures_order_book(
-                    self.kucoin_futures_api, self.kucoin_symbol
+                    self.futures_api, self.exchange_symbol
                 )
                 if order_book.data_age_ms > self.ENTRY_BOOK_MAX_DATA_AGE_MS:
                     raise ValueError(

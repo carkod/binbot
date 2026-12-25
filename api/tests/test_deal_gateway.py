@@ -5,7 +5,7 @@ from pybinbot import ExchangeId, MarketType, Position
 
 from api.deals.gateway import deal_class
 from api.exchange_apis.kucoin.deals.short_deal import KucoinShortDeal
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 
 
 def bot(market_type: MarketType, position: Position = Position.long):
@@ -15,11 +15,11 @@ def bot(market_type: MarketType, position: Position = Position.long):
 @pytest.mark.parametrize(
     ("exchange_id", "market_type", "position", "expected"),
     [
-        (ExchangeId.KUCOIN, MarketType.FUTURES, Position.long, KucoinPositionDeal),
-        (ExchangeId.KUCOIN, MarketType.FUTURES, Position.short, KucoinPositionDeal),
+        (ExchangeId.KUCOIN, MarketType.FUTURES, Position.long, FuturesPositionDeal),
+        (ExchangeId.KUCOIN, MarketType.FUTURES, Position.short, FuturesPositionDeal),
         (ExchangeId.KUCOIN, MarketType.MARGIN, Position.short, KucoinShortDeal),
         # Autotrade settings store the enum value, not the member.
-        ("kucoin", MarketType.FUTURES, Position.long, KucoinPositionDeal),
+        ("kucoin", MarketType.FUTURES, Position.long, FuturesPositionDeal),
     ],
 )
 def test_kucoin_bots_use_kucoin_deals(exchange_id, market_type, position, expected):
@@ -49,7 +49,7 @@ def test_binance_deals_are_not_supported(market_type, position):
 def test_hyperliquid_futures_run_the_exchange_neutral_futures_deal(position):
     assert (
         deal_class(ExchangeId.HYPERLIQUID, bot(MarketType.FUTURES, position))
-        is KucoinPositionDeal
+        is FuturesPositionDeal
     )
 
 

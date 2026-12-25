@@ -27,7 +27,7 @@ from tests.fixtures.contract_spec import kucoin_contract
 from api.databases.crud.bot_crud import BotTableCrud
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.recovery_bot_table import RecoveryBotTable
-from api.exchange_apis.kucoin.futures.futures_deal import KucoinPositionDeal
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from streaming.futures_position import FuturesPosition
 from streaming.base import BaseStreaming
 from streaming.lifecycle import Lifecycle
@@ -35,7 +35,7 @@ from tests.test_kucoin_futures_stop_loss import _exchange_order, _position
 
 
 def execution(*, position=Position.long):
-    engine = cast(Any, object.__new__(KucoinPositionDeal))
+    engine = cast(Any, object.__new__(FuturesPositionDeal))
     engine.active_bot = BotModel(
         pair="TESTUSDTM",
         market_type=MarketType.FUTURES,
@@ -47,11 +47,11 @@ def execution(*, position=Position.long):
     engine.active_bot.deal.current_position_qty = 101
     engine.active_bot.deal.opening_price = 100
     engine.price_precision = 4
-    engine.kucoin_symbol = "TESTUSDTM"
+    engine.exchange_symbol = "TESTUSDTM"
     engine.contract_spec = kucoin_contract(0.0001)
     engine.tick_size = 0.0001
     engine.controller = Mock()
-    engine.kucoin_futures_api = Mock()
+    engine.futures_api = Mock()
     engine.matching_exchange_fill_timestamp = lambda order, **kwargs: kwargs.get(
         "fallback_timestamp", 0
     )
@@ -110,7 +110,7 @@ def test_conditional_close_persists_identity_before_submission_and_never_doubles
             deal_type=DealType.stop_loss,
         )
 
-    engine.kucoin_futures_api.place_futures_stop_limit_order.side_effect = submit
+    engine.futures_api.place_futures_stop_limit_order.side_effect = submit
     order = engine.place_conditional_close(
         98 if position == Position.long else 102, 101, DealType.stop_loss
     )
@@ -123,20 +123,20 @@ def test_conditional_close_persists_identity_before_submission_and_never_doubles
 
 def test_lost_conditional_acknowledgement_is_adopted_without_second_submission():
     engine = execution()
-    engine.kucoin_futures_api.place_futures_stop_limit_order.side_effect = TimeoutError(
+    engine.futures_api.place_futures_stop_limit_order.side_effect = TimeoutError(
         "lost response"
     )
     with pytest.raises(TimeoutError):
         engine.place_conditional_close(98, 101, DealType.stop_loss)
     saved = engine.active_bot.model_dump()
     engine.active_bot = BotModel.model_validate(saved)
-    engine.kucoin_futures_api.get_order.return_value = _exchange_order(
+    engine.futures_api.get_order.return_value = _exchange_order(
         "accepted-1", symbol="TESTUSDTM", size=101, created_at=10
     )
     order = engine.place_conditional_close(98, 101, DealType.stop_loss)
     assert order.order_id == "accepted-1"
-    assert engine.kucoin_futures_api.place_futures_stop_limit_order.call_count == 1
-    engine.kucoin_futures_api.get_order.assert_called_once_with(
+    assert engine.futures_api.place_futures_stop_limit_order.call_count == 1
+    engine.futures_api.get_order.assert_called_once_with(
         "TESTUSDTM", client_oid=order.client_oid
     )
 
@@ -223,12 +223,12 @@ def test_child_creation_failure_rolls_back_source_completion(
 
 
 def reconciler(engine, details: ExchangeOrder):
-    engine.kucoin_futures_api.get_order.return_value = details
-    engine.kucoin_futures_api.get_position.return_value = None
+    engine.futures_api.get_order.return_value = details
+    engine.futures_api.get_position.return_value = None
     fp = cast(Any, object.__new__(FuturesPosition))
     fp.execution = engine
     fp.base_streaming = SimpleNamespace(
-        kucoin_futures_api=engine.kucoin_futures_api,
+        futures_api=engine.futures_api,
         exchange=ExchangeId.KUCOIN,
         interval=SimpleNamespace(get_ms=lambda: 900000),
     )
@@ -282,7 +282,7 @@ def test_flat_position_with_missing_execution_price_stays_tracked_until_history_
         )
     ]
     details = _filled_close(0)
-    engine.kucoin_futures_api.get_order_execution.side_effect = [
+    engine.futures_api.get_order_execution.side_effect = [
         (101, 0, 0),
         (101, 97.9, 55),
     ]
@@ -353,16 +353,16 @@ def test_complete_native_fill_rechecks_lagging_position_before_handoff():
     ]
     details = _filled_close(98)
     fp = reconciler(engine, details)
-    engine.kucoin_futures_api.get_position.side_effect = [
+    engine.futures_api.get_position.side_effect = [
         _position(101, symbol="TESTUSDTM"),
         None,
     ]
     fp.order_updates()
     assert engine.active_bot.deal.closing_qty == 0
     assert engine.awaiting_close_confirmation()
-    engine.kucoin_futures_api.place_futures_stop_limit_order.assert_not_called()
-    engine.kucoin_futures_api.place_futures_limit_order.assert_not_called()
-    engine.kucoin_futures_api.place_futures_market_order.assert_not_called()
+    engine.futures_api.place_futures_stop_limit_order.assert_not_called()
+    engine.futures_api.place_futures_limit_order.assert_not_called()
+    engine.futures_api.place_futures_market_order.assert_not_called()
     fp.order_updates()
     assert engine.active_bot.deal.closing_qty == 101
     assert engine.active_bot.deal.closing_price == 98
@@ -408,12 +408,12 @@ def test_persisted_full_fill_respects_recovery_policy_after_worker_restart(
         engine.controller = crud
         details = _filled_close(fill_price)
         fp = reconciler(engine, details)
-        engine.kucoin_futures_api.get_order_execution.return_value = (
+        engine.futures_api.get_order_execution.return_value = (
             101,
             fill_price,
             50,
         )
-        engine.kucoin_futures_api.get_position.return_value = None
+        engine.futures_api.get_position.return_value = None
         update_order = crud.update_order
 
         def commit_order_then_stop(order):
@@ -438,7 +438,7 @@ def test_persisted_full_fill_respects_recovery_policy_after_worker_restart(
         )
         if fill_price == 0:
             assert engine.active_bot.deal.closing_price == 0
-            engine.kucoin_futures_api.get_order_execution.return_value = (101, 98, 50)
+            engine.futures_api.get_order_execution.return_value = (101, 98, 50)
             fp.order_updates()
         assert engine.active_bot.deal.closing_price == 98
 
@@ -505,7 +505,7 @@ def test_repeated_cumulative_partial_close_does_not_reduce_remaining_quantity_tw
     fp = reconciler(engine, details)
     # The exchange position is the truth for the remaining contracts.
     live = {"contracts": 61}
-    engine.kucoin_futures_api.get_position.side_effect = lambda symbol: _position(
+    engine.futures_api.get_position.side_effect = lambda symbol: _position(
         live["contracts"], symbol=symbol
     )
     fp.order_updates()
@@ -533,7 +533,7 @@ def test_unacknowledged_conditional_retry_preserves_client_oid_and_original_trig
     monkeypatch,
 ):
     engine = execution()
-    engine.kucoin_futures_api.place_futures_stop_limit_order.side_effect = TimeoutError(
+    engine.futures_api.place_futures_stop_limit_order.side_effect = TimeoutError(
         "no acknowledgement"
     )
     with pytest.raises(TimeoutError):
@@ -542,13 +542,11 @@ def test_unacknowledged_conditional_retry_preserves_client_oid_and_original_trig
     original_id = intent.client_oid
     intent.not_found_count = 2
     intent.not_found_since_ms = 1
-    monkeypatch.setattr(
-        "api.exchange_apis.kucoin.futures.protective_orders.time", lambda: 100
-    )
+    monkeypatch.setattr("api.deals.futures.protective_orders.time", lambda: 100)
     # KuCoin still does not know the client ID.
-    engine.kucoin_futures_api.get_order.return_value = None
-    engine.kucoin_futures_api.place_futures_stop_limit_order.side_effect = None
-    engine.kucoin_futures_api.place_futures_stop_limit_order.return_value = OrderBase(
+    engine.futures_api.get_order.return_value = None
+    engine.futures_api.place_futures_stop_limit_order.side_effect = None
+    engine.futures_api.place_futures_stop_limit_order.return_value = OrderBase(
         order_id="retried",
         order_type="market",
         order_side="sell",
@@ -560,7 +558,7 @@ def test_unacknowledged_conditional_retry_preserves_client_oid_and_original_trig
         deal_type=DealType.stop_loss,
     )
     engine.place_conditional_close(95, 42, DealType.stop_loss)
-    req = engine.kucoin_futures_api.place_futures_stop_limit_order.call_args.kwargs
+    req = engine.futures_api.place_futures_stop_limit_order.call_args.kwargs
     assert req["client_oid"] == original_id
     assert req["stop_price"] == 98
     assert req["size"] == 101

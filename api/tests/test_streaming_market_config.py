@@ -20,7 +20,7 @@ def configured_streaming(monkeypatch, fiat):
         "Config",
         "TelegramDelivery",
         "KucoinApi",
-        "KucoinFutures",
+        "futures_exchange",
         "SwingProtectionFeed",
         "SymbolsCrud",
     ):
@@ -63,8 +63,46 @@ def test_streaming_rejects_binance_configuration_before_loading_exchange_data(
         "streaming.base.AutotradeCrud.get_settings", lambda self: settings
     )
 
-    with pytest.raises(NotImplementedError, match="Binance streaming"):
+    with pytest.raises(NotImplementedError, match="(?i)binance"):
         entrypoint()
+
+
+def test_cvd_collection_is_not_implemented_for_hyperliquid(monkeypatch):
+    settings = AutotradeTable(exchange_id=ExchangeId.HYPERLIQUID)
+    monkeypatch.setattr(
+        "streaming.base.AutotradeCrud.get_settings", lambda self: settings
+    )
+
+    with pytest.raises(NotImplementedError, match="CVD .* hyperliquid"):
+        load_contracts()
+
+
+@pytest.mark.parametrize("fiat", ["USDC"])
+def test_hyperliquid_streaming_trades_and_benchmarks_on_hyperliquid(monkeypatch, fiat):
+    settings = AutotradeTable(exchange_id=ExchangeId.HYPERLIQUID, fiat=fiat)
+    monkeypatch.setattr(
+        "streaming.base.AutotradeCrud.get_settings", lambda self: settings
+    )
+    hyperliquid = Mock()
+    factory = Mock(return_value=hyperliquid)
+    for name in ("Config", "TelegramDelivery", "KucoinApi", "SymbolsCrud"):
+        monkeypatch.setattr(f"streaming.base.{name}", Mock())
+    monkeypatch.setattr("streaming.base.futures_exchange", factory)
+    monkeypatch.setattr("streaming.base.SwingProtectionFeed", Mock())
+    bots = Mock()
+    bots.get_active_pairs.return_value = []
+    monkeypatch.setattr("streaming.base.BotTableCrud", Mock(return_value=bots))
+    grids = Mock()
+    grids.get_active_symbols.return_value = []
+    monkeypatch.setattr("streaming.base.GridLadderCrud", Mock(return_value=grids))
+
+    streaming = BaseStreaming()
+
+    assert factory.call_args.args[0] == ExchangeId.HYPERLIQUID
+    assert streaming.futures_api is hyperliquid
+    # BTC candles come from Hyperliquid's own BTC contract.
+    assert streaming.benchmark_api is hyperliquid
+    assert streaming.benchmark_symbol == "BTC"
 
 
 @pytest.mark.parametrize(
@@ -81,6 +119,7 @@ def test_position_analytics_reads_kucoin_benchmark_in_configured_fiat(
 ):
     market = cast(Any, PositionMarket.__new__(PositionMarket))
     market.symbol = f"SOL{fiat}"
+    market.market_symbol = f"SOL{fiat}M"
     start = 1_790_000_000_000
     rows = [
         [start + i * 900_000, 100, 102, 99, 101, 10, start + (i + 1) * 900_000]
@@ -92,12 +131,14 @@ def test_position_analytics_reads_kucoin_benchmark_in_configured_fiat(
     # KuCoin spot adapters include quote turnover after the OHLCV fields.
     benchmark.get_ui_klines.return_value = [row + [1010] for row in rows]
     configured_streaming.kucoin_api = benchmark
+    configured_streaming.benchmark_api = benchmark
     market.base_streaming = configured_streaming
 
     market.dataframe_ops(interval=KucoinKlineIntervals.FIVE_MINUTES)
 
+    # Candles are read under the exchange's own name for the contract.
     market.api.get_ui_klines.assert_called_once_with(
-        symbol=f"SOL{fiat}", interval="5min"
+        symbol=f"SOL{fiat}M", interval="5min"
     )
     benchmark.get_ui_klines.assert_called_once_with(
         symbol=benchmark_symbol, interval="5min"
