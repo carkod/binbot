@@ -1,5 +1,6 @@
 import type { StandardResponse } from "../utils/api.types";
 import { readApiResponse } from "../utils/api";
+import { ExchangeId } from "../utils/enums";
 import { userApiSlice } from "./userApiSlice";
 
 export interface SymbolRequestPayload {
@@ -25,6 +26,8 @@ export interface SymbolRequestPayload {
 // From symbol_table.py
 export interface ISymbol {
   id: string;
+  /** The exchange's own name for the pair. */
+  symbol: string;
   reason: string;
   created_at: number;
   updated_at: number;
@@ -75,6 +78,14 @@ export const symbolsApiSlice = userApiSlice.injectEndpoints({
       transformResponse: (response: StandardResponse) =>
         readApiResponse(response),
     }),
+    getHyperliquidName: build.query<string, string>({
+      query: (pair) => ({
+        url: `${import.meta.env.VITE_SYMBOL}/${pair}`,
+        params: { exchange_id: ExchangeId.HYPERLIQUID },
+      }),
+      transformResponse: (response: StandardResponse) =>
+        readApiResponse<ISymbol>(response).symbol,
+    }),
     deleteSymbol: build.mutation<void, string>({
       query: (id) => ({
         url: `${import.meta.env.VITE_SYMBOL}/${id}`,
@@ -102,5 +113,6 @@ export const {
   useGetSymbolsQuery,
   useUpdateSymbolMutation,
   useDeleteSymbolMutation,
+  useGetHyperliquidNameQuery,
   useLazyGetOneSymbolQuery,
 } = symbolsApiSlice;

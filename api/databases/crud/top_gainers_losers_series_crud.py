@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable, cast
+from typing import Any, Iterable, Sequence, cast
 
 from kucoin_universal_sdk.generate.futures.market.model_get_all_symbols_data import (
     GetAllSymbolsData,
@@ -16,17 +16,28 @@ from api.databases.tables.top_gainers_losers_series_table import (
     TopGainersLosersSeriesTable,
 )
 from api.databases.utils import get_db_session
+from api.exchange_apis.hyperliquid.tickers import (
+    HyperliquidTicker,
+    hyperliquid_tickers,
+)
 from api.exchange_apis.kucoin.futures.market_activity import ClosedCandleActivity
 from api.tools.config import Config
+
+
+def futures_source(exchange_id: ExchangeId) -> str:
+    """The `source` of futures samples while binbot trades on this exchange."""
+    if exchange_id == ExchangeId.HYPERLIQUID:
+        return "hyperliquid_futures"
+    return "kucoin_futures"
 
 
 class TopGainersLosersSeriesCrud:
     """
     CRUD operations for `top_gainers_losers_series` — half-hourly snapshots of the
-    biggest 24h KuCoin futures movers, kept to identify strategy patterns.
+    biggest 24h futures movers, kept to identify strategy patterns. Samples and
+    reads follow the autotrade exchange; each exchange has its own `source`.
     """
 
-    SOURCE = "kucoin_futures"
     HISTORY_RETENTION_DAYS = 365
     # Keep full-contract snapshots for the dashboard's seven-day price trend.
     PRICE_HISTORY_HOURS = 168
@@ -34,8 +45,14 @@ class TopGainersLosersSeriesCrud:
     def __init__(self, session: Session | None = None):
         self._external_session = session
 
+    def _source(self) -> str:
+        settings = AutotradeCrud(session=self._external_session).get_settings()
+        return futures_source(ExchangeId(settings.exchange_id))
+
     @staticmethod
-    def _has_active_market(contract: GetAllSymbolsData, fiat: str) -> bool:
+    def _has_active_market(
+        contract: GetAllSymbolsData | HyperliquidTicker, fiat: str
+    ) -> bool:
         """
         Only rank live perpetual contracts settled in the configured fiat
         currency and with recent trading.
@@ -60,19 +77,20 @@ class TopGainersLosersSeriesCrud:
     def record_futures_prices(
         cls,
         session: Session,
-        contracts: Iterable[GetAllSymbolsData],
+        contracts: Iterable[GetAllSymbolsData | HyperliquidTicker],
         recorded_at: datetime,
+        source: str,
         activity: dict[str, ClosedCandleActivity] | None = None,
     ) -> None:
         """
-        Retain recent contract prices from an already fetched KuCoin response.
+        Retain recent contract prices from an already fetched response.
         `activity` holds each symbol's closed 15m candle and open interest,
         keyed by column name.
         """
         activity = activity or {}
         session.add_all(
             FuturesPriceSampleTable(
-                source=cls.SOURCE,
+                source=source,
                 recorded_at=recorded_at,
                 symbol=contract.symbol,
                 last_price=float(contract.last_trade_price),
@@ -91,25 +109,32 @@ class TopGainersLosersSeriesCrud:
 
     def ingest(self, top: int = 10) -> list[TopGainersLosersSeriesTable]:
         """
-        Pull the current 24h ticker ranking from KuCoin futures and persist the
+        Pull the exchange's current 24h futures ticker ranking and persist the
         top N gainers and top N losers as one row each. Called at :00 and :30 UTC
         by the cron. Exchange clients are built here rather than in
         __init__ so the read path (query_series, used by the public,
         unauthenticated GET endpoint) never needs KuCoin credentials.
         """
-        config = Config()
-        kucoin_futures_api = KucoinFutures(
-            key=config.kucoin_key,
-            secret=config.kucoin_secret,
-            passphrase=config.kucoin_passphrase,
-        )
-        response = kucoin_futures_api.futures_market_api.get_all_symbols()
-        fiat = AutotradeCrud(session=self._external_session).get_fiat()
+        settings = AutotradeCrud(session=self._external_session).get_settings()
+        source = futures_source(ExchangeId(settings.exchange_id))
+        contracts: Sequence[GetAllSymbolsData | HyperliquidTicker]
+        if settings.exchange_id == ExchangeId.HYPERLIQUID:
+            with get_db_session(self._external_session) as session:
+                contracts = hyperliquid_tickers(session)
+        else:
+            config = Config()
+            kucoin_futures_api = KucoinFutures(
+                key=config.kucoin_key,
+                secret=config.kucoin_secret,
+                passphrase=config.kucoin_passphrase,
+            )
+            response = kucoin_futures_api.futures_market_api.get_all_symbols()
+            contracts = response.data or []
         ranked = sorted(
             (
                 contract
-                for contract in response.data or []
-                if self._has_active_market(contract, fiat)
+                for contract in contracts
+                if self._has_active_market(contract, settings.fiat)
             ),
             key=lambda contract: float(contract.price_chg_pct),
             reverse=True,
@@ -117,7 +142,7 @@ class TopGainersLosersSeriesCrud:
         recorded_at = datetime.now(timezone.utc)
         rows = [
             TopGainersLosersSeriesTable(
-                source=self.SOURCE,
+                source=source,
                 recorded_at=recorded_at,
                 side="gainer",
                 rank=rank,
@@ -130,7 +155,7 @@ class TopGainersLosersSeriesCrud:
         ]
         rows += [
             TopGainersLosersSeriesTable(
-                source=self.SOURCE,
+                source=source,
                 recorded_at=recorded_at,
                 side="loser",
                 rank=rank,
@@ -143,7 +168,7 @@ class TopGainersLosersSeriesCrud:
         ]
         with get_db_session(self._external_session) as session:
             session.add_all(rows)
-            self.record_futures_prices(session, ranked, recorded_at)
+            self.record_futures_prices(session, ranked, recorded_at, source)
             session.flush()
             created = [TopGainersLosersSeriesTable(**row.model_dump()) for row in rows]
             if self._external_session is not None:
@@ -151,12 +176,14 @@ class TopGainersLosersSeriesCrud:
         return created
 
     def query_series(
-        self, limit: int = 168, source: str = SOURCE
+        self, limit: int = 168, source: str | None = None
     ) -> list[dict[str, Any]]:
         """
         Return up to `limit` most recent snapshots, newest first, each
-        with its top gainers and top losers ordered by rank.
+        with its top gainers and top losers ordered by rank. `source` is the
+        autotrade exchange's by default.
         """
+        source = source or self._source()
         with get_db_session(self._external_session) as session:
             distinct_timestamps = session.exec(
                 select(TopGainersLosersSeriesTable.recorded_at)
@@ -211,18 +238,24 @@ class TopGainersLosersSeriesCrud:
     def query_aggregate_series(
         cls, session: Session, limit: int = 672
     ) -> list[dict[str, Any]]:
-        """Gain/loss magnitude at 15-minute KuCoin futures breadth snapshots."""
+        """Gain/loss magnitude at 15-minute futures breadth snapshots."""
+        source = cls(session)._source()
+        exchange_id = (
+            ExchangeId.HYPERLIQUID
+            if source == futures_source(ExchangeId.HYPERLIQUID)
+            else ExchangeId.KUCOIN
+        )
         prices = cast(Table, getattr(FuturesPriceSampleTable, "__table__"))
         symbol_exchanges = cast(Table, getattr(SymbolExchangeTable, "__table__"))
         breadth = cast(Table, getattr(MarketBreadthTable, "__table__"))
         registered_symbols = sa_select(symbol_exchanges.c.symbol_id).where(
-            symbol_exchanges.c.exchange_id == ExchangeId.KUCOIN
+            symbol_exchanges.c.exchange_id == exchange_id
         )
         # The breadth cron stores full futures price snapshots every 15 minutes.
         # Its timestamps exclude the separate half-hourly top-gainers fetches.
         recent_timestamps = (
             sa_select(breadth.c.timestamp)
-            .where(breadth.c.source == ExchangeId.KUCOIN.value)
+            .where(breadth.c.source == exchange_id.value)
             .order_by(breadth.c.timestamp.desc())
             .limit(limit)
             .subquery()
@@ -261,7 +294,7 @@ class TopGainersLosersSeriesCrud:
                     prices.c.recorded_at == recent_timestamps.c.timestamp,
                 )
                 .where(
-                    prices.c.source == cls.SOURCE,
+                    prices.c.source == source,
                     prices.c.symbol.in_(registered_symbols),
                 )
                 .group_by(prices.c.recorded_at)
@@ -285,9 +318,10 @@ class TopGainersLosersSeriesCrud:
 
     def query_fastest_movers(self, limit: int = 10) -> dict[str, Any]:
         """Rank actual one-hour price moves across the stored futures universe."""
+        source = self._source()
         with get_db_session(self._external_session) as session:
             statement = select(FuturesPriceSampleTable.recorded_at).where(
-                FuturesPriceSampleTable.source == self.SOURCE
+                FuturesPriceSampleTable.source == source
             )
             timestamps = session.exec(
                 statement.distinct()
@@ -295,7 +329,7 @@ class TopGainersLosersSeriesCrud:
                 .limit(30)
             ).all()
             result: dict[str, Any] = {
-                "source": self.SOURCE,
+                "source": source,
                 "recorded_at": None,
                 "comparison_at": None,
                 "gainers": [],
@@ -346,7 +380,7 @@ class TopGainersLosersSeriesCrud:
             ]
             rows = session.exec(
                 select(FuturesPriceSampleTable).where(
-                    FuturesPriceSampleTable.source == self.SOURCE,
+                    FuturesPriceSampleTable.source == source,
                     col(FuturesPriceSampleTable.recorded_at).in_(selected_timestamps),
                 )
             ).all()

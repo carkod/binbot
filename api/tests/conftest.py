@@ -115,7 +115,7 @@ def create_test_tables():
             take_profit=2.3,
             max_request=500,
             max_active_autotrade_bots=1,
-            exchange_id=ExchangeId.BINANCE,
+            exchange_id=ExchangeId.KUCOIN,
             grid_max_active_ladders=2,
             enable_grid_ladders=True,
         )

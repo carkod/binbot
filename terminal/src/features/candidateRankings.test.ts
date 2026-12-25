@@ -25,5 +25,16 @@ describe("candidate symbols", () => {
         AS_OF,
       ),
     ).toEqual(["XBTUSDTM"]);
+
+    const hyperliquid = {
+      ...symbol,
+      id: "XBTUSDCM",
+      exchange_id: "hyperliquid",
+      quote_asset: "USDC",
+    };
+
+    expect(eligibleCandidateSymbols([hyperliquid], AS_OF)).toEqual([
+      "XBTUSDCM",
+    ]);
   });
 });

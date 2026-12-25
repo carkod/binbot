@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.encoders import jsonable_encoder
 from sqlmodel import Session
 
+from api.databases.crud.autotrade_crud import AutotradeCrud
+from api.tools.utils import submission_lock
 from api.account.controller import ConsolidatedAccounts
 from api.databases.crud.bot_crud import BotTableCrud
 from api.databases.crud.grid_ladder_crud import GridLadderCrud
@@ -305,23 +307,29 @@ def post_grid_ladder(
     calculated = _calculate_grid_plan(payload, session)
 
     reserved_margin = sum(level.margin_required for level in calculated.levels)
-    ladder = grid_ladder_crud.create(
-        signal_id=payload.signal_id,
-        symbol=payload.symbol,
-        fiat=payload.fiat,
-        exchange=payload.exchange,
-        market_type=payload.market_type,
-        algorithm_name=payload.algorithm_name,
-        range_low=payload.range_low,
-        range_high=payload.range_high,
-        grid_step=calculated.grid_step,
-        level_count=payload.level_count,
-        total_margin=payload.total_margin,
-        reserved_margin=reserved_margin,
-        breakout_low=payload.breakout_low,
-        breakout_high=payload.breakout_high,
-        context=payload.context,
-    )
+    # A pending ladder blocks an exchange change, so create it under the lock
+    # that the change takes, and only for the configured exchange.
+    with submission_lock(session):
+        mismatch = AutotradeCrud(session).venue_mismatch(payload.exchange)
+        if mismatch:
+            raise HTTPException(status_code=400, detail=mismatch)
+        ladder = grid_ladder_crud.create(
+            signal_id=payload.signal_id,
+            symbol=payload.symbol,
+            fiat=payload.fiat,
+            exchange=payload.exchange,
+            market_type=payload.market_type,
+            algorithm_name=payload.algorithm_name,
+            range_low=payload.range_low,
+            range_high=payload.range_high,
+            grid_step=calculated.grid_step,
+            level_count=payload.level_count,
+            total_margin=payload.total_margin,
+            reserved_margin=reserved_margin,
+            breakout_low=payload.breakout_low,
+            breakout_high=payload.breakout_high,
+            context=payload.context,
+        )
     grid_ladder_crud.create_levels(
         ladder.id,
         [

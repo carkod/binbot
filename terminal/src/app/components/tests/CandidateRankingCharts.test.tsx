@@ -154,6 +154,7 @@ describe("dashboard candidate charts", () => {
     expect(chartData(1).y).toEqual(["OIONLYUSDTM", "G6USDTM"]);
     expect(chartData(1).x).toEqual([4, -2]);
     expect(useFuturesMarketActivityQuery).toHaveBeenCalledWith(undefined, {
+      skip: false,
       pollingInterval: 300_000,
     });
     expect(useGetSymbolsQuery).toHaveBeenCalledWith(
@@ -254,6 +255,25 @@ describe("dashboard candidate charts", () => {
     ).toHaveLength(2);
   });
 
+  it("says the activity rankings are KuCoin only on Hyperliquid", () => {
+    vi.mocked(useGetSymbolsQuery).mockReturnValue({
+      data: [{ id: "XBTUSDCM", exchange_id: "hyperliquid" }],
+      isLoading: false,
+    } as unknown as ReturnType<typeof useGetSymbolsQuery>);
+    render(
+      <MemoryRouter>
+        <CandidateRankingCharts fastestMovers={snapshot()} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText(/available for KuCoin only/)).toBeInTheDocument();
+    expect(screen.queryByText("Relative turnover")).not.toBeInTheDocument();
+    expect(useFuturesMarketActivityQuery).toHaveBeenLastCalledWith(
+      undefined,
+      expect.objectContaining({ skip: true }),
+    );
+  });
+
   it("reports an empty eligible universe", () => {
     vi.mocked(useGetSymbolsQuery).mockReturnValue({
       data: [],
@@ -264,9 +284,7 @@ describe("dashboard candidate charts", () => {
         <CandidateRankingCharts fastestMovers={undefined} />
       </MemoryRouter>,
     );
-    expect(
-      screen.getAllByText("No eligible KuCoin USDT futures symbols."),
-    ).toHaveLength(2);
+    expect(screen.getAllByText("No eligible futures symbols.")).toHaveLength(2);
     expect(
       within(screen.getAllByRole("alert")[2]).getByText(
         /Waiting for the hourly movers feed/,

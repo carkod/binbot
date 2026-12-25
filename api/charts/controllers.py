@@ -1,17 +1,24 @@
 import logging
 from datetime import datetime, timezone
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from api.charts.models import MarketBreadthSample
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.crud.market_breadth_crud import MarketBreadthCrud
-from api.databases.crud.top_gainers_losers_series_crud import TopGainersLosersSeriesCrud
+from api.databases.crud.top_gainers_losers_series_crud import (
+    TopGainersLosersSeriesCrud,
+    futures_source,
+)
 from api.databases.tables.market_breadth_table import MarketBreadthTable
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
 from api.databases.utils import independent_session
+from api.exchange_apis.hyperliquid.tickers import (
+    HyperliquidTicker,
+    hyperliquid_tickers,
+)
 from api.exchange_apis.kucoin.futures.market_activity import (
     INTERVAL_MS,
     ClosedCandleActivity,
@@ -48,7 +55,7 @@ class MarketDominationController:
     def _normalize_market_breadth_ticker(
         self, item: Any, fallback_timestamp: datetime | None = None
     ) -> dict[str, Any] | None:
-        if self.exchange == ExchangeId.KUCOIN:
+        if self.exchange in (ExchangeId.KUCOIN, ExchangeId.HYPERLIQUID):
             try:
                 status = getattr(item.status, "value", item.status)
                 is_active_usdt_perpetual = (
@@ -163,7 +170,10 @@ class MarketDominationController:
         by the cron. On KuCoin it also stores, for each registered contract,
         the candle that closed at that boundary and the open interest.
         """
-        active_contracts: list[GetAllSymbolsData] = []
+        # The cron keeps this instance, so read an exchange change here.
+        self.autotrade_settings = self.autotrade_db.get_settings()
+        self.exchange = ExchangeId(self.autotrade_settings.exchange_id)
+        active_contracts: Sequence[GetAllSymbolsData | HyperliquidTicker] = []
         activity: dict[str, ClosedCandleActivity] = {}
         if self.exchange == ExchangeId.KUCOIN:
             response = self.kucoin_futures_api.futures_market_api.get_all_symbols()
@@ -189,6 +199,9 @@ class MarketDominationController:
                 ),
                 boundary_ms,
             )
+        elif self.exchange == ExchangeId.HYPERLIQUID:
+            market_tickers = active_contracts = hyperliquid_tickers(self.session)
+            fallback_timestamp = utc_now()
         else:
             ticker_data = self.binance_api.ticker_24()
             market_tickers = ticker_data or []
@@ -212,11 +225,12 @@ class MarketDominationController:
         )
         self.session.add(row)
         try:
-            if self.exchange == ExchangeId.KUCOIN:
+            if self.exchange in (ExchangeId.KUCOIN, ExchangeId.HYPERLIQUID):
                 TopGainersLosersSeriesCrud.record_futures_prices(
                     self.session,
                     active_contracts,
                     market_breadth_sample.timestamp,
+                    futures_source(self.exchange),
                     activity,
                 )
             self.session.commit()

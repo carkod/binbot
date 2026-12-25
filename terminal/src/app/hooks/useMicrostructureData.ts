@@ -4,7 +4,9 @@ import type { useOrderBookHistory } from "./useOrderBookHistory";
 
 interface MicrostructureData {
   symbol: string;
-  selectSymbol: (symbol: string) => void;
+  /** Hyperliquid's name for the symbol; empty for a KuCoin symbol. */
+  hyperliquidName: string;
+  selectSymbol: (symbol: string, hyperliquidName?: string) => void;
   liquidity: ReturnType<typeof useFuturesLiquidityQuery>;
   orderBookHistory: ReturnType<typeof useOrderBookHistory>;
 }

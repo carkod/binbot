@@ -157,7 +157,7 @@ def test_futures_price_samples_keep_seven_days_of_full_market_history():
     )
     session.commit()
 
-    TopGainersLosersSeriesCrud.record_futures_prices(session, [], now)
+    TopGainersLosersSeriesCrud.record_futures_prices(session, [], now, "kucoin_futures")
     session.commit()
 
     assert {

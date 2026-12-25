@@ -8,6 +8,7 @@ from pybinbot import (
     DealType,
     EntryMode,
     OrderBase,
+    OrderRejected,
     OrderModel,
     OrderSide,
     OrderStatus,
@@ -35,6 +36,7 @@ from api.tools.constants import (
 )
 from api.tools.price_grid import protective_stop_price, take_profit_price, to_decimal
 from api.tools.utils import submission_guard
+from api.databases.crud.autotrade_crud import AutotradeCrud
 
 
 class FuturesPositionDeal(OrderExecution):
@@ -179,7 +181,7 @@ class FuturesPositionDeal(OrderExecution):
             # Handle conditional limit entry separately
             return ConditionalEntry(self).submit()
 
-        with submission_guard(self.active_bot.id) as (bot, _):
+        with submission_guard(self.active_bot.id) as (bot, session):
             self.active_bot = bot
             if (
                 bot.entry_mode != EntryMode.immediate
@@ -193,6 +195,9 @@ class FuturesPositionDeal(OrderExecution):
                     return bot
                 order, contracts, entry_limit_price = restored
             else:
+                mismatch = AutotradeCrud(session).venue_mismatch(bot.exchange_id)
+                if mismatch:
+                    raise BinbotErrors(mismatch)
                 if bot.fiat_order_size <= 0:
                     raise BinbotErrors("Fiat order size must be set.")
                 available_balance = self.compute_available_balance()
@@ -384,24 +389,38 @@ class FuturesPositionDeal(OrderExecution):
     def submit_entry_order(
         self, contracts: float, price: float, *, post_only: bool
     ) -> OrderBase:
-        """Persist a client identity before sending any order to the exchange."""
+        """Persist a client identity before sending any order to the exchange.
+
+        The identity is kept when the outcome is unknown, so the order is
+        looked up and never sent twice. A refusal placed nothing, so the
+        identity is cleared: a conditional entry retries until it expires,
+        and an immediate entry returns to its earlier status.
+        """
         client_oid = str(uuid4())
+        previous_status = self.active_bot.status
         self.active_bot.status = Status.pending
         self.active_bot.deal.entry_client_oid = client_oid
         self.controller.save(self.active_bot)
-        return self.futures_api.place_futures_limit_order(
-            symbol=self.exchange_symbol,
-            side=OrderSide.sell
-            if self.active_bot.position == Position.short
-            else OrderSide.buy,
-            size=contracts,
-            leverage=self.active_bot.futures_leverage,
-            price=price,
-            time_in_force=TimeInForce.gtc,
-            post_only=post_only,
-            reduce_only=False,
-            client_oid=client_oid,
-        )
+        try:
+            return self.futures_api.place_futures_limit_order(
+                symbol=self.exchange_symbol,
+                side=OrderSide.sell
+                if self.active_bot.position == Position.short
+                else OrderSide.buy,
+                size=contracts,
+                leverage=self.active_bot.futures_leverage,
+                price=price,
+                time_in_force=TimeInForce.gtc,
+                post_only=post_only,
+                reduce_only=False,
+                client_oid=client_oid,
+            )
+        except OrderRejected:
+            self.active_bot.deal.entry_client_oid = None
+            if self.active_bot.entry_mode == EntryMode.immediate:
+                self.active_bot.status = previous_status
+            self.controller.save(self.active_bot)
+            raise
 
     def record_entry_order(
         self,

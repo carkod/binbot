@@ -53,7 +53,12 @@ describeBlock("BalanceAnalysis risk beta", () => {
       rtlScreen.getByText("Symbol risk beta (BTC)"),
     ).toBeInTheDocument();
     expectValue(rtlScreen.getByText("0.46")).toBeInTheDocument();
-    expectValue(useRiskBeta).toHaveBeenCalledWith("ETHUSDT", MarketType.SPOT);
+    expectValue(useRiskBeta).toHaveBeenCalledWith(
+      "ETHUSDT",
+      MarketType.SPOT,
+      undefined,
+      undefined,
+    );
   });
 
   testCase("shows beta for the selected futures symbol", () => {
@@ -71,6 +76,8 @@ describeBlock("BalanceAnalysis risk beta", () => {
     expectValue(useRiskBeta).toHaveBeenCalledWith(
       "HAEDALUSDTM",
       MarketType.FUTURES,
+      undefined,
+      undefined,
     );
   });
 
@@ -110,6 +117,8 @@ describeBlock("BalanceAnalysis risk beta", () => {
     expectValue(useRiskBeta).toHaveBeenLastCalledWith(
       "ETHUSDT",
       MarketType.SPOT,
+      undefined,
+      undefined,
     );
 
     act(() => {
@@ -121,6 +130,8 @@ describeBlock("BalanceAnalysis risk beta", () => {
     expectValue(useRiskBeta).toHaveBeenLastCalledWith(
       "HAEDALUSDTM",
       MarketType.FUTURES,
+      undefined,
+      undefined,
     );
 
     act(() => {
@@ -130,6 +141,8 @@ describeBlock("BalanceAnalysis risk beta", () => {
     expectValue(useRiskBeta).toHaveBeenLastCalledWith(
       "ETHUSDTM",
       MarketType.FUTURES,
+      undefined,
+      undefined,
     );
   });
 });

@@ -8,6 +8,12 @@ import {
   type KucoinOrderBook,
   type ObiSnapshot,
 } from "./kucoinLiquidity";
+import {
+  hyperliquidLiquidity,
+  hyperliquidRankings,
+  mergeHyperliquidTrades,
+  streamHyperliquidTrades,
+} from "./hyperliquidMarket";
 import type { KucoinMarketTrade } from "./kucoinTrades";
 
 export interface KucoinFuturesTicker24 {
@@ -120,6 +126,22 @@ export const transformBtcSpotWeek = (
     close: latest.map(({ close }) => close),
   };
 };
+
+async function queryHyperliquid<T>(read: () => Promise<T>) {
+  try {
+    return { data: await read() };
+  } catch (error) {
+    return {
+      error: {
+        status: "CUSTOM_ERROR" as const,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Invalid Hyperliquid market data",
+      },
+    };
+  }
+}
 
 /** KuCoin spot API, which returns up to 1,500 candles a request. */
 const kucoinSpotBaseQuery = fetchBaseQuery({
@@ -321,6 +343,35 @@ export const kucoinApiSlice = createApi({
         }));
       },
     }),
+    hyperliquidLiquidity: build.query<ObiSnapshot, string>({
+      queryFn: (name) => queryHyperliquid(() => hyperliquidLiquidity(name)),
+    }),
+    hyperliquidRankings: build.query<
+      { symbol: string; priceChangePercent: string }[],
+      void
+    >({
+      queryFn: () => queryHyperliquid(hyperliquidRankings),
+    }),
+    hyperliquidTrades: build.query<KucoinMarketTrade[], string>({
+      // The stream fills this list; its first message has the latest trades.
+      queryFn: () => ({ data: [] }),
+      keepUnusedDataFor: 0,
+      async onCacheEntryAdded(
+        name,
+        { updateCachedData, cacheDataLoaded, cacheEntryRemoved },
+      ) {
+        await cacheDataLoaded;
+
+        const stop = streamHyperliquidTrades(name, (trades) =>
+          updateCachedData((current) =>
+            mergeHyperliquidTrades(current, trades, Date.now()),
+          ),
+        );
+
+        await cacheEntryRemoved;
+        stop();
+      },
+    }),
     futuresContract: build.query<KucoinFuturesContract, string>({
       query: (symbol) => ({
         url: `/contracts/${symbol}`,
@@ -340,4 +391,7 @@ export const {
   useFuturesRankingsQuery,
   useFuturesContractQuery,
   useFuturesTradesQuery,
+  useHyperliquidLiquidityQuery,
+  useHyperliquidRankingsQuery,
+  useHyperliquidTradesQuery,
 } = kucoinApiSlice;

@@ -27,13 +27,23 @@ export interface KucoinOrderBook {
 // Visible depth is a snapshot, not a prediction of direction or future fills.
 const MAX_SPREAD_RATIO = 0.001;
 
-const DEPTH_BAND_RATIO = 0.005;
+export const DEPTH_BAND_RATIO = 0.005;
 
 const MIN_SIDE_NOTIONAL_USDT = 10_000;
 
 export const OBI_WINDOW_MS = 15 * 60 * 1000;
 
 export const OBI_POLL_INTERVAL_MS = 15_000;
+
+export const liquidityLabel = (
+  spreadRatio: number,
+  bidDepth: number,
+  askDepth: number,
+): LiquidityLabel =>
+  spreadRatio <= MAX_SPREAD_RATIO &&
+  Math.min(bidDepth, askDepth) >= MIN_SIDE_NOTIONAL_USDT
+    ? "High liquidity"
+    : "Low liquidity";
 
 export const analyzeKucoinOrderBook = (
   book: KucoinOrderBook,
@@ -89,11 +99,7 @@ export const analyzeKucoinOrderBook = (
   const totalDepth = bidDepth + askDepth;
 
   return {
-    liquidity:
-      spreadRatio <= MAX_SPREAD_RATIO &&
-      Math.min(bidDepth, askDepth) >= MIN_SIDE_NOTIONAL_USDT
-        ? "High liquidity"
-        : "Low liquidity",
+    liquidity: liquidityLabel(spreadRatio, bidDepth, askDepth),
     obi: totalDepth > 0 ? (bidDepth - askDepth) / totalDepth : null,
     spreadRatio,
     bidDepth,

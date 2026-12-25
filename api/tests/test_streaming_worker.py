@@ -5,7 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
+from pybinbot import ExchangeId
 
+from api.databases.tables.autotrade_table import AutotradeTable
 from streaming import main
 
 
@@ -65,6 +67,7 @@ def test_quiet_position_sweeps_refresh_health_and_shutdown_interrupts_sleep(
 
     stop = Event()
     base = Mock(active_bot_pairs=[])
+    base.settings_changed.return_value = False
     base.get_all_active_pairs.side_effect = stop.set
     monkeypatch.setattr(position_manager, "BaseStreaming", Mock(return_value=base))
     heartbeat = Mock()
@@ -74,6 +77,50 @@ def test_quiet_position_sweeps_refresh_health_and_shutdown_interrupts_sleep(
 
     base.get_all_active_pairs.assert_called_once()
     heartbeat.assert_called_once()
+
+
+def test_an_exchange_switch_rebuilds_the_clients_before_new_bots(monkeypatch):
+    from streaming import position_manager
+
+    stop = Event()
+    kucoin = Mock(active_bot_pairs=[])
+    kucoin.settings_changed.return_value = True
+    hyperliquid = Mock(active_bot_pairs=[])
+    hyperliquid.settings_changed.return_value = False
+    hyperliquid.get_all_active_pairs.side_effect = stop.set
+    monkeypatch.setattr(
+        position_manager, "BaseStreaming", Mock(side_effect=[kucoin, hyperliquid])
+    )
+    monkeypatch.setattr(main, "touch_heartbeat", Mock())
+    monkeypatch.setattr(main, "SWEEP_INTERVAL_SECONDS", 0)
+
+    main.run_positions(stop)
+
+    kucoin.get_all_active_pairs.assert_not_called()
+    kucoin.swing_protection_feed.close.assert_called_once()
+    hyperliquid.get_all_active_pairs.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "exchange, fiat, changed",
+    [
+        ("kucoin", "USDT", False),
+        ("hyperliquid", "USDC", True),
+        ("kucoin", "USDC", True),
+    ],
+)
+def test_settings_changed_compares_the_exchange_and_fiat(exchange, fiat, changed):
+    from streaming.base import BaseStreaming
+
+    base = object.__new__(BaseStreaming)
+    base.exchange = ExchangeId.KUCOIN
+    base.autotrade_settings = AutotradeTable(exchange_id=ExchangeId.KUCOIN, fiat="USDT")
+    base.autotrade_crud = Mock()
+    base.autotrade_crud.get_settings.return_value = AutotradeTable(
+        exchange_id=ExchangeId(exchange), fiat=fiat
+    )
+
+    assert base.settings_changed() is changed
 
 
 def run_failing_sweeps(
@@ -87,6 +134,7 @@ def run_failing_sweeps(
     bot = SimpleNamespace(id="bot-1", name="agent")
     base = Mock(active_bot_pairs=["STRKUSDTM", "KOMAUSDTM"])
     base.get_current_bot.return_value = bot
+    base.settings_changed.return_value = False
     base.config.frontend_domain = "https://terminal.example/"
     if telegram_down:
         base.telegram_delivery.send_once.side_effect = OSError("network down")

@@ -74,6 +74,15 @@ class BaseStreaming:
 
         self.active_bot_pairs: list = self.get_all_active_pairs()
 
+    def settings_changed(self) -> bool:
+        """The exchange or fiat differs from the one these clients were built
+        for, so they would manage new bots on the wrong exchange."""
+        settings = self.autotrade_crud.get_settings()
+        return (ExchangeId(settings.exchange_id), settings.fiat) != (
+            self.exchange,
+            self.autotrade_settings.fiat,
+        )
+
     def get_all_active_pairs(self) -> list:
         """
         Reused by children classes

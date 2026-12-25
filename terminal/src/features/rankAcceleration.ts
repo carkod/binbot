@@ -2,6 +2,8 @@ import type { FastestMover, FastestMoversSnapshot } from "./marketApiSlice";
 
 export const RANK_HISTORY_KEY = "binbot:candidate-ranks:v1";
 
+const RANK_SOURCES = ["kucoin_futures", "hyperliquid_futures"];
+
 export const MAX_RANK_GAP_MS = 30 * 60 * 1000;
 
 export interface RankCandidate extends FastestMover {
@@ -23,7 +25,7 @@ export function validRankSnapshot(
   const comparison = Date.parse(snapshot.comparison_at);
 
   return (
-    snapshot.source === "kucoin_futures" &&
+    RANK_SOURCES.includes(snapshot.source) &&
     Number.isFinite(at) &&
     at - comparison >= 50 * 60 * 1000 &&
     at - comparison <= 70 * 60 * 1000 &&
@@ -51,7 +53,8 @@ export function observeRanks(
   if (!validRankSnapshot(snapshot) || at > now || now - at > MAX_RANK_GAP_MS)
     return history;
 
-  const latest = history.at(-1);
+  // Ranks on another exchange are not an earlier position in this list.
+  const latest = history.findLast((row) => row.source === snapshot.source);
 
   if (latest && Date.parse(latest.recorded_at) >= at) return history;
 

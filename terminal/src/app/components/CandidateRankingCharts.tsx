@@ -24,7 +24,11 @@ import {
   rankCandidates,
 } from "../../features/rankAcceleration";
 import { useGetSymbolsQuery } from "../../features/symbolsApiSlice";
-import { BinanceKlineIntervals, MarketType } from "../../utils/enums";
+import {
+  BinanceKlineIntervals,
+  ExchangeId,
+  MarketType,
+} from "../../utils/enums";
 import { chartRevealVariants } from "../../utils/motion";
 import { formatTimestamp } from "../../utils/time";
 import { useRankAcceleration } from "../hooks/useRankAcceleration";
@@ -197,12 +201,16 @@ export default function CandidateRankingCharts({
 
   // The market breadth cron stores each closed 15m candle a few minutes
   // after its boundary.
+  // Binbot collects closed-candle turnover and open interest from KuCoin only.
+  const hasActivity = symbols?.[0]?.exchange_id !== ExchangeId.HYPERLIQUID;
+
   const {
     data: activity,
     isLoading,
     isFetching,
     isError,
   } = useFuturesMarketActivityQuery(undefined, {
+    skip: !hasActivity,
     pollingInterval: 5 * 60 * 1000,
   });
 
@@ -234,7 +242,7 @@ export default function CandidateRankingCharts({
     : isError
       ? "Market activity could not be loaded. The next refresh will retry."
       : symbols && !eligible.length
-        ? "No eligible KuCoin USDT futures symbols."
+        ? "No eligible futures symbols."
         : activity && !activity.as_of
           ? "Waiting for the first stored 15m candle."
           : activity?.as_of &&
@@ -306,37 +314,48 @@ export default function CandidateRankingCharts({
 
   return (
     <>
-      <SimpleGrid cols={{ base: 1, lg: 2 }}>
-        <RankingChart
-          title="Relative turnover"
-          axis="Turnover / own 24h baseline (×)"
-          description="Latest completed 15m USDT turnover divided by the mean of the preceding 96 candles. Green/red shows that candle’s price direction. Confirm a break or retest."
-          rows={turnoverRows}
-          loading={loadingSymbols || isLoading}
-          message={sourceMessage}
-          footer={coverage(turnoverActivity.length)}
-        />
-        <RankingChart
-          title="Open-interest acceleration"
-          axis="Change in OI growth (percentage points)"
-          description="OI growth minus the preceding equal window’s growth. Green/red shows increasing/decreasing OI, not trade direction. Use price and flow to assess direction."
-          rows={oiRows}
-          loading={loadingSymbols || isLoading}
-          controls={
-            <SegmentedControl
-              aria-label="Open-interest window"
-              value={oiWindow}
-              onChange={(value) => setOiWindow(value as OpenInterestWindow)}
-              data={[
-                { label: "15m", value: BinanceKlineIntervals.FIFTEEN_MINUTES },
-                { label: "1h", value: BinanceKlineIntervals.ONE_HOUR },
-              ]}
-            />
-          }
-          message={sourceMessage}
-          footer={coverage(openInterestActivity.length)}
-        />
-      </SimpleGrid>
+      {!hasActivity && (
+        <Text c="dimmed" mb="md">
+          Relative turnover and open-interest rankings are available for KuCoin
+          only.
+        </Text>
+      )}
+      {hasActivity && (
+        <SimpleGrid cols={{ base: 1, lg: 2 }}>
+          <RankingChart
+            title="Relative turnover"
+            axis="Turnover / own 24h baseline (×)"
+            description="Latest completed 15m USDT turnover divided by the mean of the preceding 96 candles. Green/red shows that candle’s price direction. Confirm a break or retest."
+            rows={turnoverRows}
+            loading={loadingSymbols || isLoading}
+            message={sourceMessage}
+            footer={coverage(turnoverActivity.length)}
+          />
+          <RankingChart
+            title="Open-interest acceleration"
+            axis="Change in OI growth (percentage points)"
+            description="OI growth minus the preceding equal window’s growth. Green/red shows increasing/decreasing OI, not trade direction. Use price and flow to assess direction."
+            rows={oiRows}
+            loading={loadingSymbols || isLoading}
+            controls={
+              <SegmentedControl
+                aria-label="Open-interest window"
+                value={oiWindow}
+                onChange={(value) => setOiWindow(value as OpenInterestWindow)}
+                data={[
+                  {
+                    label: "15m",
+                    value: BinanceKlineIntervals.FIFTEEN_MINUTES,
+                  },
+                  { label: "1h", value: BinanceKlineIntervals.ONE_HOUR },
+                ]}
+              />
+            }
+            message={sourceMessage}
+            footer={coverage(openInterestActivity.length)}
+          />
+        </SimpleGrid>
+      )}
       <RankingChart
         title="Ranks 6–10 and rank acceleration"
         axis={

@@ -4,12 +4,14 @@ import { vi } from "vitest";
 import {
   useFuturesContractQuery,
   useFuturesTradesQuery,
+  useHyperliquidTradesQuery,
 } from "../../../features/kucoinApiSlice";
 import { render, screen as testingScreen } from "../../../utils/render";
 import SymbolRecentTapeCard from "../SymbolRecentTapeCard";
 
 vi.mock("../../../features/kucoinApiSlice", () => ({
   useFuturesTradesQuery: vi.fn(),
+  useHyperliquidTradesQuery: vi.fn(() => ({})),
   useFuturesContractQuery: vi.fn(),
 }));
 vi.mock("../LivePlotlyChart", () => ({
@@ -45,6 +47,32 @@ const respond = (
 };
 
 describe("SymbolRecentTapeCard", () => {
+  it("values Hyperliquid trades in USDC from coin sizes", () => {
+    respond(undefined, {}, { currentData: undefined });
+    vi.mocked(useHyperliquidTradesQuery).mockReturnValue({
+      currentData: [
+        {
+          tradeId: "a",
+          side: "buy",
+          price: 100,
+          size: 3,
+          timestamp: Date.now(),
+        },
+      ],
+    } as unknown as ReturnType<typeof useHyperliquidTradesQuery>);
+    render(
+      <SymbolRecentTapeCard symbol="XBTUSDCM" hyperliquidName="BTC" enabled />,
+    );
+
+    expect(
+      testingScreen.getAllByText("300")[0].parentElement,
+    ).toHaveTextContent("Buy: 300 USDC");
+    expect(useFuturesTradesQuery).toHaveBeenLastCalledWith(
+      "XBTUSDCM",
+      expect.objectContaining({ skip: true }),
+    );
+  });
+
   it("summarizes taker buy and sell notional from the last 5 minutes only", () => {
     const now = Date.now();
 

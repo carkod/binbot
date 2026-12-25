@@ -76,7 +76,7 @@ def get_futures_market_activity(
 @charts_blueprint.get(
     "/gainers-losers-aggregate",
     tags=["charts"],
-    summary="Registered KuCoin futures gain and loss magnitude from stored samples",
+    summary="Registered futures gain and loss magnitude from stored samples",
     response_model=GainersLosersAggregateResponse,
 )
 def get_gainers_losers_aggregate(
@@ -99,7 +99,7 @@ def get_gainers_losers_aggregate(
 @charts_blueprint.get(
     "/fastest_movers",
     tags=["charts"],
-    summary="Fastest one-hour KuCoin futures movers from stored market snapshots",
+    summary="Fastest one-hour futures movers from stored market snapshots",
     response_model=FastestMoversResponse,
 )
 def get_fastest_movers(

@@ -7,22 +7,23 @@ from api.databases.tables.grid_ladder_table import GridLadderTable
 from api.databases.utils import get_db_session
 from api.exchange_apis.hyperliquid.account import check_exchange_credentials
 from api.tools.config import ConfigurationError
+from api.tools.utils import submission_lock
+from contextlib import nullcontext
 from sqlmodel import Session, col, select
 from pybinbot import (
     AutotradeSettingsSchema,
     AutotradeSettingsDocument,
     BinbotErrors,
     ExchangeId,
+    FiatCurrency,
     GridLadderStatus,
     HyperliquidErrors,
     Status,
 )
 
-# Exchanges that binbot can trade on. Hyperliquid and OKX symbols are ingested,
-# but their deals, streaming and account code are not finished, and the
-# settings column's database enum does not have them yet. Add an exchange
-# here, with that enum migration, in the phase that enables its trading.
-AUTOTRADE_EXCHANGES = (ExchangeId.KUCOIN,)
+# Exchanges that binbot can trade on. OKX symbols are ingested, but its deals
+# are not finished and the settings column's database enum does not have it.
+AUTOTRADE_EXCHANGES = (ExchangeId.KUCOIN, ExchangeId.HYPERLIQUID)
 OPEN_BOT_STATUSES = (Status.active, Status.pending)
 OPEN_LADDER_STATUSES = (
     GridLadderStatus.pending,
@@ -88,17 +89,34 @@ class AutotradeCrud:
             assert settings is not None, (
                 f"No autotrade settings found for id {self.document_id}"
             )
-            if "exchange_id" in update_data and ExchangeId(
+            if update_data.keys() & {"exchange_id", "fiat"}:
+                self.check_settlement_currency(
+                    ExchangeId(update_data.get("exchange_id", settings.exchange_id)),
+                    update_data.get("fiat", settings.fiat),
+                )
+            switching = "exchange_id" in update_data and ExchangeId(
                 update_data["exchange_id"]
-            ) != ExchangeId(settings.exchange_id):
-                self.check_no_open_positions(s)
+            ) != ExchangeId(settings.exchange_id)
+            if switching:
+                # A slow exchange request: made before the lock is taken.
                 self.check_credentials(ExchangeId(update_data["exchange_id"]))
-            settings.sqlmodel_update(update_data)
-            s.add(settings)
-            s.commit()
+            # No entry can be submitted between the check and the commit.
+            with submission_lock(s) if switching else nullcontext():
+                if switching:
+                    self.check_no_open_positions(s)
+                settings.sqlmodel_update(update_data)
+                s.add(settings)
+                s.commit()
             s.refresh(settings)
             s.expunge(settings)
             return settings
+
+    @staticmethod
+    def check_settlement_currency(exchange_id: ExchangeId, fiat: str) -> None:
+        """Hyperliquid margin and funds are USDC only, so no bot could be
+        funded or sized with another fiat."""
+        if exchange_id == ExchangeId.HYPERLIQUID and fiat != FiatCurrency.USDC:
+            raise BinbotErrors("Hyperliquid trades in USDC; set the fiat to USDC")
 
     @staticmethod
     def check_no_open_positions(session: Session) -> None:
@@ -134,6 +152,21 @@ class AutotradeCrud:
                 f"Cannot switch to {exchange_id.value}: its credentials cannot "
                 f"trade ({error})"
             ) from error
+
+    def venue_mismatch(self, bot_exchange_id: ExchangeId) -> str | None:
+        """Why a bot cannot trade now: it was created for another exchange.
+
+        Its pair, orders and position belong to that exchange, and binbot
+        connects only to the configured one.
+        """
+        configured = ExchangeId(self.get_settings().exchange_id)
+        if ExchangeId(bot_exchange_id) == configured:
+            return None
+        return (
+            f"This bot was created for {ExchangeId(bot_exchange_id).display_name}, "
+            f"but the exchange is now {configured.display_name}. Create a new bot, "
+            "or switch the exchange back."
+        )
 
     def get_fiat(self):
         data = self.get_settings()

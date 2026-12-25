@@ -208,6 +208,56 @@ describeBlock("selected symbol beta", () => {
     },
   );
 
+  testCase("compares a Hyperliquid pair with Hyperliquid's BTC", async () => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => ({
+      ok: true,
+      json: async () => {
+        const { coin } = JSON.parse(String(init.body)).req;
+
+        return futuresRows(coin === "kPEPE" ? 2 : 1).map(
+          ([timestamp, , , , close]) => ({ t: timestamp, c: String(close) }),
+        );
+      },
+    }));
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result, rerender } = renderHook(
+      ({ name }) => useRiskBeta("1000PEPEUSDCM", MarketType.FUTURES, name),
+      { initialProps: { name: "" } },
+    );
+
+    expectValue(fetchMock).not.toHaveBeenCalled();
+    rerender({ name: "kPEPE" });
+    await waitFor(() => expectValue(result.current.isLoading).toBe(false));
+    expectValue(result.current.beta).toBeCloseTo(2, 10);
+    expectValue(fetchMock.mock.calls[0][0]).toBe(
+      "https://api.hyperliquid.xyz/info",
+    );
+  });
+
+  testCase("reads a saved KuCoin bot's candles after a switch", async () => {
+    useGetSettingsQuery.mockReturnValue({
+      data: { exchange_id: ExchangeId.HYPERLIQUID, fiat: "USDC" },
+      isLoading: false,
+    });
+
+    const fetchMock = vi.fn(async (_url: string) => ({
+      ok: true,
+      json: async () => ({ data: futuresRows(1) }),
+    }));
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHook(() =>
+      useRiskBeta("ETHUSDTM", MarketType.FUTURES, undefined, ExchangeId.KUCOIN),
+    );
+
+    await waitFor(() => expectValue(result.current.isLoading).toBe(false));
+    expectValue(result.current.beta).toBeCloseTo(1, 10);
+    expectValue(fetchMock.mock.calls[0][0]).toContain("XBTUSDTM");
+  });
+
   testCase("uses the selected KuCoin spot pair's quote currency", async () => {
     const fetchMock = vi.fn(async (url: string) => ({
       ok: true,

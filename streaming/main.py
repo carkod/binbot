@@ -88,7 +88,13 @@ def run_positions(stop: Event) -> None:
 
             if stop.is_set():
                 return
-            bs.get_all_active_pairs()
+            # Before new pairs are read, so no bot is handled by old clients.
+            if bs.settings_changed():
+                log.warning("Exchange or fiat changed; rebuilding the clients")
+                bs.swing_protection_feed.close()
+                bs = BaseStreaming()
+            else:
+                bs.get_all_active_pairs()
             touch_heartbeat()
             stop.wait(
                 max(0.0, SWEEP_INTERVAL_SECONDS - (monotonic() - sweep_started_at))

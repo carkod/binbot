@@ -72,6 +72,34 @@ describe("Autotrade page", () => {
     expect(rtlScreen.getByLabelText("Select Exchange")).toHaveValue("kucoin");
   });
 
+  it("offers only exchanges binbot trades on and moves the fiat with them", async () => {
+    const user = userEvent.setup();
+
+    renderAutotradePage({ fiat: "USDT" });
+
+    const options = (label: string | RegExp) =>
+      Array.from(
+        (rtlScreen.getByLabelText(label) as HTMLSelectElement).options,
+        ({ value }) => value,
+      );
+
+    expect(options("Select Exchange")).toEqual(["kucoin", "hyperliquid"]);
+    expect(options(/Fiat currency/)).toEqual(["USDT", "USDC"]);
+
+    await user.selectOptions(
+      rtlScreen.getByLabelText("Select Exchange"),
+      "hyperliquid",
+    );
+    await waitFor(() => expect(options(/Fiat currency/)).toEqual(["USDC"]));
+    await user.click(rtlScreen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ exchange_id: "hyperliquid", fiat: "USDC" }),
+      ),
+    );
+  });
+
   it("renders without crashing", () => {
     renderAutotradePage();
 
