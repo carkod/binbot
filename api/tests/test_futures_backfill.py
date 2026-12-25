@@ -242,3 +242,33 @@ def test_backfill_retries_ambiguous_client_only_stop_before_classifying_its_fill
     assert bot.deal.closing_qty == 10
     assert bot.deal.closing_price == 98
     assert bot.status == (Status.completed if name == "agent" else Status.active)
+
+
+def test_backfilled_stop_is_confirmed_when_hyperliquid_reports_the_id_as_hex():
+    """Binbot saves a dashed UUID; Hyperliquid reports 0x and the 32 digits."""
+    saved_id = "0c2b8f2e-6a54-4f4a-9d8e-1b7a3c5d9e01"
+    reported_id = "0x0c2b8f2e6a544f4a9d8e1b7a3c5d9e01"
+    deal = _take_profit_deal()
+    bot = deal.active_bot
+    bot.recovery_params = RecoveryParams()
+    bot.deal.current_position_qty = 10
+    bot.deal.conditional_close_order = ConditionalCloseOrder(
+        client_oid=saved_id, requested_qty=10, stop_price=98
+    )
+    deal.controller = Mock()
+    deal.cleanup_native_protection_after_close = Mock(return_value=True)
+    api = deal.kucoin_futures_api
+    api.list_fills = Mock(return_value=[fill("native-stop", "stop-fill", 10, 98)])
+    api.get_order.by_client_oid = Mock(
+        return_value=_exchange_order(
+            "native-stop", client_oid=reported_id, symbol="BEATUSDTM"
+        )
+    )
+
+    deal.backfill_position_from_fills()
+
+    # One lookup is enough: the ids name the same order.
+    assert api.get_order.by_client_oid.call_count == 1
+    assert bot.deal.conditional_close_order.order_id == "native-stop"
+    assert bot.orders[0].deal_type == DealType.stop_loss
+    assert bot.deal.closing_qty == 10

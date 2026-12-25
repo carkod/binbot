@@ -31,7 +31,7 @@ from pybinbot.models.deal import ConditionalCloseOrder
 from api.databases.crud.bot_crud import BotTableCrud
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.tables.bot_table import BotTable
-from api.exchange_apis.futures_exchange import futures_exchange
+from api.exchange_apis.futures_exchange import futures_exchange, same_client_oid
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
 
 
@@ -250,7 +250,7 @@ class ProtectiveOrders(KucoinBaseBalance):
                     )
                     if (
                         details is None
-                        or details.client_oid != intent.client_oid
+                        or not same_client_oid(details.client_oid, intent.client_oid)
                         or details.symbol != self.kucoin_symbol
                     ):
                         raise BinbotErrors(

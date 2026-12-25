@@ -754,21 +754,21 @@ class BaseLifecycle(ABC):
         market_exit: bool = False,
     ) -> float:
         symbol_row = self._symbol_row(ladder.symbol)
-        # Still KuCoin's own contract call: the exchange-neutral ContractSpec
-        # has no maker fee rate, and grid entries and take profits are maker
-        # orders.
-        contract = self.base_streaming.kucoin_futures_api.get_symbol_info(
+        contract = self.base_streaming.kucoin_futures_api.get_contract_spec(
             symbol_row.get_futures_symbol()
         )
-        multiplier = float(contract.multiplier or 1)
+        multiplier = contract.multiplier
         entry_price = float(level.filled_entry_price or level.price)
         qty = float(level.filled_entry_qty or level.contracts)
         direction = 1 if level.side == "buy" else -1
         gross_pnl = (exit_price - entry_price) * qty * multiplier * direction
-        taker_fee_rate = float(getattr(contract, "taker_fee_rate", 0) or 0)
-        raw_maker_fee_rate = getattr(contract, "maker_fee_rate", None)
+        taker_fee_rate = contract.taker_fee_rate or 0
+        # Grid entries and take profits rest as maker orders. Without a
+        # published maker fee, charge the taker fee.
         maker_fee_rate = (
-            taker_fee_rate if raw_maker_fee_rate is None else float(raw_maker_fee_rate)
+            taker_fee_rate
+            if contract.maker_fee_rate is None
+            else contract.maker_fee_rate
         )
         entry_fee = entry_price * qty * multiplier * maker_fee_rate
         exit_fee_rate = taker_fee_rate if market_exit else maker_fee_rate

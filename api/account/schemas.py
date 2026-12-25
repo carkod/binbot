@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from pybinbot import StandardResponse
+from pybinbot import ExchangeId, StandardResponse
 from typing import Dict
 
 
@@ -30,6 +30,15 @@ class KucoinBalance(BaseBalance):
     balances: Dict[str, Dict[str, float]]
 
 
+class ExchangeBalance(BaseBalance):
+    """The funds on one exchange, in that exchange's own fiat currency."""
+
+    exchange_id: ExchangeId
+    balances: Dict[str, float] = Field(
+        default={}, description="Dictionary of asset balances 'USDC': 120.5"
+    )
+
+
 class BalanceSchema(BaseBalance):
     """
     Blueprint of the bots payload
@@ -42,6 +51,15 @@ class BalanceSchema(BaseBalance):
     total_deposit: float = Field(
         default=0,
         description="Aggregated total deposits from KuCoin Futures deposit history",
+    )
+    exchanges: list[ExchangeBalance] = Field(
+        default=[],
+        description=(
+            "Funds on each exchange with credentials, the configured exchange "
+            "first. The fields above describe the configured exchange only: "
+            "deposits are known for KuCoin alone, so totals across exchanges "
+            "would break the net balance series."
+        ),
     )
 
 

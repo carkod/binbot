@@ -1,4 +1,6 @@
-from api.account.schemas import BalanceSchema, KucoinBalance
+import logging
+
+from api.account.schemas import BalanceSchema, ExchangeBalance, KucoinBalance
 from api.databases.crud.balances_crud import BalancesCrud
 from api.exchange_apis.binance.assets import Assets
 from pybinbot import ExchangeId, round_numbers, KucoinApi, KucoinFutures
@@ -11,7 +13,8 @@ from kucoin_universal_sdk.generate.account.account import (
 )
 from typing import Dict
 from enum import Enum
-from api.tools.config import Config
+from api.exchange_apis.hyperliquid.account import hyperliquid_futures
+from api.tools.config import Config, ConfigurationError
 
 
 class ConsolidatedAccounts:
@@ -146,7 +149,8 @@ class ConsolidatedAccounts:
     def get_total_deposit(self) -> float:
         if self.autotrade_settings.exchange_id != ExchangeId.KUCOIN:
             raise NotImplementedError(
-                "Total deposit aggregation is only implemented for KuCoin."
+                "Total deposit aggregation is only implemented for KuCoin; "
+                "Hyperliquid deposits cannot be read from the exchange."
             )
 
         bank_transfers = self._get_bank_transfer_entries()
@@ -168,6 +172,7 @@ class ConsolidatedAccounts:
         total_balances: Dict[str, float] = dict()
         estimated_total_fiat = 0.0
         fiat_available = 0.0
+        fiat_currency = self.autotrade_settings.fiat
         if self.autotrade_settings.exchange_id == ExchangeId.KUCOIN:
             kucoin_balance = self.get_kucoin_balances_by_type()
             for _, balances in kucoin_balance.balances.items():
@@ -176,6 +181,13 @@ class ConsolidatedAccounts:
 
             estimated_total_fiat = kucoin_balance.estimated_total_fiat
             fiat_available = kucoin_balance.fiat_available
+
+        elif self.autotrade_settings.exchange_id == ExchangeId.HYPERLIQUID:
+            hyperliquid_balance = self.get_hyperliquid_balance()
+            total_balances = hyperliquid_balance.balances
+            estimated_total_fiat = hyperliquid_balance.estimated_total_fiat
+            fiat_available = hyperliquid_balance.fiat_available
+            fiat_currency = hyperliquid_balance.fiat_currency
 
         else:
             binance_balances = self.binance_assets.get_raw_balance()
@@ -212,15 +224,56 @@ class ConsolidatedAccounts:
         result.balances = total_balances
         result.estimated_total_fiat = estimated_total_fiat
         result.fiat_available = fiat_available
-        result.fiat_currency = self.autotrade_settings.fiat
+        result.fiat_currency = fiat_currency
         if self.autotrade_settings.exchange_id == ExchangeId.KUCOIN:
             result.total_deposit = self.get_total_deposit()
         else:
             result.total_deposit = 0.0
+        result.exchanges = self.exchange_balances(
+            ExchangeBalance(
+                exchange_id=self.autotrade_settings.exchange_id,
+                balances=total_balances,
+                estimated_total_fiat=estimated_total_fiat,
+                fiat_available=fiat_available,
+                fiat_currency=fiat_currency,
+            )
+        )
 
         return result
 
+    def get_hyperliquid_balance(self) -> ExchangeBalance:
+        """The funds on Hyperliquid: one unified USDC balance for the main
+        DEX and HIP-3 DEXs. Hyperliquid collateral is USDC."""
+        balance = hyperliquid_futures(self.config).get_balance("USDC")
+        return ExchangeBalance(
+            exchange_id=ExchangeId.HYPERLIQUID,
+            balances={"USDC": balance.equity},
+            estimated_total_fiat=balance.equity,
+            fiat_available=balance.available,
+            fiat_currency="USDC",
+        )
+
+    def exchange_balances(self, configured: ExchangeBalance) -> list[ExchangeBalance]:
+        """The configured exchange first, then every other exchange with
+        credentials. An exchange that cannot be read is left out, so one
+        outage does not hide the balance of the others."""
+        exchanges = [configured]
+        if configured.exchange_id != ExchangeId.HYPERLIQUID:
+            try:
+                exchanges.append(self.get_hyperliquid_balance())
+            except ConfigurationError:
+                # No Hyperliquid credentials: the exchange is not in use.
+                pass
+            except Exception as error:
+                logging.warning("Could not read the Hyperliquid balance: %s", error)
+        return exchanges
+
     def store_balance(self):
+        if self.autotrade_settings.exchange_id == ExchangeId.HYPERLIQUID:
+            raise NotImplementedError(
+                "The stored balance series is net of deposits, and Hyperliquid "
+                "deposits cannot be read from the exchange."
+            )
         if self.autotrade_settings.exchange_id == ExchangeId.KUCOIN:
             kucoin_balances = self.get_balance()
             net_estimated_total_fiat = (
@@ -241,6 +294,11 @@ class ConsolidatedAccounts:
 
         Kucoin doesn't punish us for using the endpoint too much so no need to bypass
         """
+        if self.autotrade_settings.exchange_id == ExchangeId.HYPERLIQUID:
+            raise NotImplementedError(
+                "Moving funds on Hyperliquid needs the main wallet; do it in the "
+                "Hyperliquid app."
+            )
         if self.autotrade_settings.exchange_id == ExchangeId.KUCOIN:
             kucoin_balance = KucoinBaseBalance()
             kucoin_balance.clean_assets()

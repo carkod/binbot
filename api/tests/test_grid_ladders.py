@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 from pybinbot import (
+    ContractSpec,
     OrderBookSnapshot,
     DealType,
     ExchangeId,
@@ -322,11 +323,14 @@ class FakeFuturesApi:
     def get_mark_price(self, symbol: str) -> float:
         return self.position_mark_price or 100
 
-    def get_symbol_info(self, symbol: str):
-        # KuCoin's own contract payload: grid PnL still reads its maker fee
-        # rate, which the exchange-neutral ContractSpec does not carry.
-        return SimpleNamespace(
+    def get_contract_spec(self, symbol: str) -> ContractSpec:
+        return ContractSpec(
+            symbol=symbol,
+            settle_currency="USDC",
             multiplier=1,
+            lot_size=1,
+            min_size=1,
+            tick_size=0.01,
             maker_fee_rate=self.maker_fee_rate,
             taker_fee_rate=self.taker_fee_rate,
         )

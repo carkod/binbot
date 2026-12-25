@@ -1,9 +1,13 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from api.account.controller import ConsolidatedAccounts
+from api.account.schemas import ExchangeBalance
 from api.databases.tables.autotrade_table import AutotradeTable
-from pybinbot import ExchangeId
+from api.tools.config import ConfigurationError
+from pybinbot import ExchangeId, HyperliquidErrors
 
 
 def test_initialization_releases_settings_read_transaction():
@@ -60,3 +64,91 @@ def test_get_total_deposit_includes_paginated_crypto_and_bank_transfer_entries()
         page_size=ConsolidatedAccounts.PAGINATION_PAGE_SIZE,
     )
     controller.kucoin_api.get_ticker_price.assert_not_called()
+
+
+def _controller(exchange_id: ExchangeId) -> ConsolidatedAccounts:
+    controller = ConsolidatedAccounts.__new__(ConsolidatedAccounts)
+    controller.config = MagicMock()
+    controller.fiat = "USDC"
+    controller.autotrade_settings = AutotradeTable(exchange_id=exchange_id, fiat="USDC")
+    return controller
+
+
+def _hyperliquid_client(available: float = 40.0, equity: float = 55.0) -> MagicMock:
+    client = MagicMock()
+    client.get_balance.return_value = SimpleNamespace(
+        available=available, equity=equity
+    )
+    return client
+
+
+def test_hyperliquid_balance_reports_its_unified_usdc_balance():
+    controller = _controller(ExchangeId.HYPERLIQUID)
+
+    with patch(
+        "api.account.controller.hyperliquid_futures",
+        return_value=_hyperliquid_client(),
+    ):
+        balance = controller.get_balance()
+
+    assert balance.balances == {"USDC": 55.0}
+    assert (balance.estimated_total_fiat, balance.fiat_available) == (55.0, 40.0)
+    assert balance.fiat_currency == "USDC"
+    assert [item.exchange_id for item in balance.exchanges] == [ExchangeId.HYPERLIQUID]
+
+
+def test_the_balance_lists_hyperliquid_next_to_the_configured_exchange():
+    controller = _controller(ExchangeId.KUCOIN)
+    configured = ExchangeBalance(
+        exchange_id=ExchangeId.KUCOIN,
+        estimated_total_fiat=100,
+        fiat_available=20,
+        fiat_currency="USDT",
+    )
+
+    with patch(
+        "api.account.controller.hyperliquid_futures",
+        return_value=_hyperliquid_client(),
+    ):
+        exchanges = controller.exchange_balances(configured)
+
+    assert [item.exchange_id for item in exchanges] == [
+        ExchangeId.KUCOIN,
+        ExchangeId.HYPERLIQUID,
+    ]
+    assert exchanges[1].estimated_total_fiat == 55.0
+    assert exchanges[1].fiat_currency == "USDC"
+
+
+def test_an_exchange_without_credentials_is_left_out_of_the_balance():
+    controller = _controller(ExchangeId.KUCOIN)
+    configured = ExchangeBalance(exchange_id=ExchangeId.KUCOIN)
+
+    with patch(
+        "api.account.controller.hyperliquid_futures",
+        side_effect=ConfigurationError("HYPERLIQUID_WALLET is not set"),
+    ):
+        exchanges = controller.exchange_balances(configured)
+
+    assert exchanges == [configured]
+
+
+def test_an_exchange_outage_does_not_hide_the_configured_balance():
+    controller = _controller(ExchangeId.KUCOIN)
+    configured = ExchangeBalance(exchange_id=ExchangeId.KUCOIN)
+
+    with patch(
+        "api.account.controller.hyperliquid_futures",
+        side_effect=HyperliquidErrors("down", "user_state", 503),
+    ):
+        exchanges = controller.exchange_balances(configured)
+
+    assert exchanges == [configured]
+
+
+@pytest.mark.parametrize("action", ["store_balance", "clean_balance_assets"])
+def test_hyperliquid_balance_actions_that_need_deposits_or_fund_moves_raise(action):
+    controller = _controller(ExchangeId.HYPERLIQUID)
+
+    with pytest.raises(NotImplementedError):
+        getattr(controller, action)()
