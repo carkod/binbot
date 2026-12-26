@@ -314,7 +314,6 @@ def post_grid_ladder(
         if mismatch:
             raise HTTPException(status_code=400, detail=mismatch)
         ladder = grid_ladder_crud.create(
-            signal_id=payload.signal_id,
             symbol=payload.symbol,
             fiat=payload.fiat,
             exchange=payload.exchange,

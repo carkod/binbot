@@ -1,9 +1,8 @@
 from time import sleep, time
 
-from typing import Any, NoReturn
+from typing import NoReturn
 
 from pybinbot import (
-    ema,
     BinanceKlineIntervals,
     BinbotErrors,
     BotModel,
@@ -18,8 +17,6 @@ from pybinbot import (
 )
 
 from api.databases.crud.bot_crud import BotTableCrud
-from api.databases.tables.signals_table import SignalsTable
-from api.databases.utils import get_db_session
 from api.deals.futures.liquidity import load_futures_order_book
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
@@ -45,8 +42,7 @@ class EntryPricing:
     displacement bands and order-book liquidity checks.
 
     Create one per attempt. body_capped_entry_limit_price() records the
-    candle reference that prepare_entry_limit_price() then checks against,
-    and ``post_only`` tells the caller how to submit the prepared limit.
+    candle reference that prepare_entry_limit_price() then checks against.
     """
 
     ENTRY_TREND_WINDOW = 50
@@ -64,10 +60,6 @@ class EntryPricing:
     TOP_GAINER_RETEST_MAX_DISCOUNT_PCT = 1.0
     TOP_GAINER_RETEST_SPREAD_MULTIPLIER = 2.0
     TOP_GAINER_RETEST_MIN_TICKS = 2
-    TOP_GAINER_PULLBACK_GRACE_PCT = 0.20
-    TOP_GAINER_PULLBACK_MAX_DISPLACEMENT_PCT = 1.0
-    TOP_GAINER_ENTRY_MIN_MICRO_REGIME_STRENGTH = 0.52
-    TOP_GAINER_ENTRY_MAX_UPPER_WICK_FRACTION = 0.30
     ENTRY_BOOK_MAX_ATTEMPTS = 3
     ENTRY_BOOK_RETRY_SECONDS = 1.0
     # Thin books can go many seconds between quote updates without being
@@ -98,191 +90,6 @@ class EntryPricing:
         self._entry_reference_price: float | None = None
         self._entry_allowance_pct: float | None = None
         self._top_gainer_volatility_discount_pct: float | None = None
-        self._entry_completed_candles: list = []
-        self._entry_current_candle: list | None = None
-        self._entry_signal_loaded = False
-        self._entry_signal_context: dict[str, Any] | None = None
-        self._entry_signal_indicators: dict[str, Any] | None = None
-        self.post_only = False
-
-    def _top_gainer_signal_data(
-        self,
-    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
-        if self._entry_signal_loaded:
-            context = self._entry_signal_context
-            indicators = self._entry_signal_indicators
-            if context is None or indicators is None:
-                return None
-            return context, indicators
-
-        self._entry_signal_loaded = True
-        self._entry_signal_context = None
-        self._entry_signal_indicators = None
-        if self.active_bot.signal_id is None:
-            return None
-
-        try:
-            with get_db_session() as session:
-                signal = session.get(SignalsTable, self.active_bot.signal_id)
-                if signal is None:
-                    return None
-                self._entry_signal_context = signal.context
-                self._entry_signal_indicators = signal.indicators
-        except Exception as exc:
-            self.active_bot.add_log(
-                f"Top-gainer signal metadata unavailable for entry validation ({exc})."
-            )
-            return None
-
-        return self._entry_signal_context, self._entry_signal_indicators
-
-    def _is_sustained_top_gainer_signal(self) -> bool:
-        if (
-            self.active_bot.name != TOP_GAINER_EARLY_MOMENTUM_ALGO
-            or self.active_bot.position != Position.long
-        ):
-            return False
-        signal_data = self._top_gainer_signal_data()
-        if signal_data is None:
-            return False
-        _, indicators = signal_data
-        return indicators.get("route_reason") == "sustained_top_gainer_long"
-
-    def _top_gainer_shallow_pullback_validation(
-        self,
-        execution_price: float,
-    ) -> tuple[bool, str, float]:
-        reference_price = self._entry_reference_price
-        allowance_pct = self._entry_allowance_pct
-        if (
-            self.active_bot.name != TOP_GAINER_EARLY_MOMENTUM_ALGO
-            or self.active_bot.position != Position.long
-            or reference_price is None
-            or allowance_pct is None
-            or execution_price >= reference_price
-        ):
-            return False, "not a top-gainer downward pullback", 0
-
-        displacement_pct = (reference_price - execution_price) / reference_price * 100
-        soft_limit_pct = min(
-            allowance_pct + self.TOP_GAINER_PULLBACK_GRACE_PCT,
-            self.TOP_GAINER_PULLBACK_MAX_DISPLACEMENT_PCT,
-        )
-        if (
-            displacement_pct <= allowance_pct + 1e-9
-            or displacement_pct > soft_limit_pct + 1e-9
-        ):
-            return False, "outside the shallow-pullback grace band", soft_limit_pct
-
-        signal_data = self._top_gainer_signal_data()
-        if signal_data is None:
-            return False, "the originating signal is unavailable", soft_limit_pct
-        signal_context, _ = signal_data
-        symbol_features = (signal_context.get("symbol_features") or {}).get(
-            self.active_bot.pair
-        )
-        if not isinstance(symbol_features, dict):
-            return (
-                False,
-                "the signal has no symbol micro-regime context",
-                soft_limit_pct,
-            )
-
-        try:
-            micro_regime = symbol_features.get("micro_regime")
-            micro_regime_strength = float(
-                symbol_features.get("micro_regime_strength") or 0
-            )
-            micro_regime_transition = symbol_features.get("micro_regime_transition")
-            completed_candles = self._entry_completed_candles
-            current_candle = self._entry_current_candle
-            if (
-                current_candle is None
-                or len(completed_candles) < self.ENTRY_TREND_WINDOW
-            ):
-                return False, "live candle history is incomplete", soft_limit_pct
-
-            closes = [
-                float(candle[4])
-                for candle in completed_candles[-self.ENTRY_TREND_WINDOW :]
-            ]
-            current_open = float(current_candle[1])
-            current_high = float(current_candle[2])
-            current_low = float(current_candle[3])
-            current_close = float(current_candle[4])
-            closes.append(current_close)
-        except TypeError, ValueError:
-            return False, "live pullback validation inputs are invalid", soft_limit_pct
-
-        if (
-            micro_regime != "TREND_UP"
-            or micro_regime_strength < self.TOP_GAINER_ENTRY_MIN_MICRO_REGIME_STRENGTH
-        ):
-            return (
-                False,
-                "signal micro-regime is not a strong TREND_UP",
-                soft_limit_pct,
-            )
-        if micro_regime_transition in {
-            "BREAKDOWN",
-            "ENTERED_TREND_DOWN",
-            "VOLATILITY_EXPANSION",
-        }:
-            return (
-                False,
-                f"signal transition {micro_regime_transition} is not long-safe",
-                soft_limit_pct,
-            )
-
-        ema20 = ema(closes, 20)[-1]
-        ema50 = ema(closes, 50)[-1]
-        if not current_close > ema20 > ema50:
-            return (
-                False,
-                "live price structure no longer confirms TREND_UP",
-                soft_limit_pct,
-            )
-        if current_close < current_open:
-            return False, "the live candle has reversed below its open", soft_limit_pct
-
-        candle_range = current_high - current_low
-        if candle_range <= 0:
-            return False, "the live candle range is invalid", soft_limit_pct
-        upper_wick_fraction = (
-            current_high - max(current_open, current_close)
-        ) / candle_range
-        if upper_wick_fraction > self.TOP_GAINER_ENTRY_MAX_UPPER_WICK_FRACTION:
-            return False, "the live upper wick indicates rejection", soft_limit_pct
-
-        return True, "live TREND_UP pullback remains valid", soft_limit_pct
-
-    def _entry_price_is_within_displacement_band(
-        self,
-        execution_price: float,
-        lower_reference_bound: float,
-        upper_reference_bound: float,
-    ) -> bool:
-        if lower_reference_bound <= execution_price <= upper_reference_bound:
-            return True
-
-        is_valid, validation_reason, soft_limit_pct = (
-            self._top_gainer_shallow_pullback_validation(execution_price)
-        )
-        if not is_valid:
-            return False
-
-        reference_price = self._entry_reference_price
-        allowance_pct = self._entry_allowance_pct
-        if reference_price is None or allowance_pct is None:
-            return False
-        displacement_pct = (reference_price - execution_price) / reference_price * 100
-        self.active_bot.add_log(
-            "Top-gainer shallow pullback accepted: "
-            f"price={execution_price:.8g}, displacement={displacement_pct:.2f}%, "
-            f"standard_limit={allowance_pct:.2f}%, "
-            f"soft_limit={soft_limit_pct:.2f}%; {validation_reason}."
-        )
-        return True
 
     @property
     def exchange_name(self) -> str:
@@ -315,9 +122,6 @@ class EntryPricing:
             raise BinbotErrors(
                 "Reliable current and completed candles are unavailable for futures entry."
             )
-
-        self._entry_completed_candles = completed_candles
-        self._entry_current_candle = current_candle
 
         previous_close = float(completed_candles[-1][4])
         current_open = float(current_candle[1])
@@ -434,7 +238,6 @@ class EntryPricing:
 
     def prepare_entry_limit_price(self, candidate_limit_price: float) -> float:
         """Prepare a bounded limit price; the entry lifecycle owns fill decisions."""
-        self.post_only = False
         for attempt in range(self.ENTRY_BOOK_MAX_ATTEMPTS):
             try:
                 order_book = load_futures_order_book(
@@ -579,17 +382,6 @@ class EntryPricing:
             candidate_limit_price = min(
                 upper_reference_bound, max(lower_reference_bound, best_bid)
             )
-        elif self._is_sustained_top_gainer_signal():
-            sustained_best_bid = floor_price_to_tick(best_bid, tick_size)
-            if (
-                sustained_best_bid > candidate_limit_price
-                and lower_reference_bound <= sustained_best_bid <= upper_reference_bound
-            ):
-                candidate_limit_price = sustained_best_bid
-                self.post_only = True
-                self.active_bot.add_log(
-                    f"Sustained top-gainer maker entry joined the current best bid: best_bid={sustained_best_bid}, permitted_band={lower_reference_bound}-{upper_reference_bound}."
-                )
 
         try:
             tick_size = float(self.contract_spec.tick_size)
@@ -604,9 +396,7 @@ class EntryPricing:
                 cause=error,
             )
 
-        if not self._entry_price_is_within_displacement_band(
-            candidate_limit_price, lower_reference_bound, upper_reference_bound
-        ):
+        if not lower_reference_bound <= candidate_limit_price <= upper_reference_bound:
             self.reject_entry_for_displacement(
                 f"Entry rejected: {self.exchange_name} futures limit price {candidate_limit_price:.8g} is outside the candle-reference band {lower_reference_bound:.8g}-{upper_reference_bound:.8g}."
             )

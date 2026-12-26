@@ -7,7 +7,7 @@ import FuturesBotDetail from "./pages/FuturesBotDetail";
 import GridLadderDetail from "./pages/GridLadderDetail";
 import GridLaddersPage from "./pages/GridLadders";
 import NotFound from "./pages/NotFound";
-import SignalsPage from "./pages/Signals";
+import StrategiesPage from "./pages/Strategies";
 import SymbolsPage from "./pages/Symbols";
 import UserFormPage from "./pages/UserForm";
 import UsersPage from "./pages/Users";
@@ -104,12 +104,12 @@ export const routes: AppRoute[] = [
     nav: true,
   },
   {
-    path: "signals",
-    link: "/signals",
-    icon: "fas fa-signal",
-    name: "Signals",
-    element: <SignalsPage />,
-    id: "signals",
+    path: "strategies",
+    link: "/strategies",
+    icon: "fas fa-trophy",
+    name: "Strategies",
+    element: <StrategiesPage />,
+    id: "strategies",
     nav: true,
   },
   {

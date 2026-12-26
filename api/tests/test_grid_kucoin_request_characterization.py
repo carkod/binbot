@@ -24,7 +24,6 @@ from api.databases.tables.grid_ladder_table import (
     GridLevelTable,
     GridOrderTable,
 )
-from api.databases.tables.signals_table import SignalsTable
 from api.databases.tables.symbol_table import SymbolTable
 from api.grid_ladders.lifecycle import GridLadderLifecycle
 from api.grid_ladders.routes import (
@@ -44,7 +43,6 @@ def clean_grid_tables(create_test_tables: Engine) -> Iterator[None]:
             session.exec(delete(GridOrderTable))
             session.exec(delete(GridLevelTable))
             session.exec(delete(GridLadderTable))
-            session.exec(delete(SignalsTable))
             session.commit()
 
     clean()

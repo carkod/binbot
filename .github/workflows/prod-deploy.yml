@@ -4,10 +4,15 @@ on:
   push:
     branches:
       - master
+  # Rollback: an older image cannot start on a database with newer Alembic
+  # revisions. Before you run this workflow with an old tag, downgrade on the
+  # server with the image that runs now, to the head of the old image:
+  #   docker compose run --rm --no-deps api .venv/bin/alembic downgrade <revision>
+  # A downgrade restores the schema, not deleted rows.
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Existing image tag to deploy without building (e.g. rollback). Leave empty to build and deploy the current commit"
+        description: "Existing image tag to deploy without building (e.g. rollback; downgrade the database first, see the comment in prod-deploy.yml). Leave empty to build and deploy the current commit"
         required: false
         default: ""
         type: string

@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from pytest import fixture, mark, raises
@@ -27,7 +26,6 @@ from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
 from api.databases.tables.grid_ladder_table import GridLadderTable
 from api.databases.tables.recovery_bot_table import RecoveryBotTable
-from api.databases.tables.signals_table import SignalsTable
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
 from uuid import UUID, uuid4
@@ -206,35 +204,6 @@ def test_get_algo_ranking_ordered_by_count(client: TestClient):
     content = response.json()
     profits = [item["bot_profit"] for item in content["detail"]]
     assert profits == sorted(profits, reverse=True)
-
-
-def test_create_bot_persists_signal_id(client: TestClient, create_test_tables):
-    signal_id = 9001
-    with Session(create_test_tables) as session:
-        session.add(
-            SignalsTable(
-                id=signal_id,
-                algorithm_name="test_bot",
-                symbol=mock_bot_data_superusdt["pair"],
-                generated_at=datetime.now(UTC),
-                direction="long",
-            )
-        )
-        session.commit()
-
-    response = client.post(
-        "/bot", json={**mock_bot_data_superusdt, "signal_id": signal_id}
-    )
-
-    assert response.status_code == 200
-    content = response.json()
-    # Check key fields instead of full equality due to UUID serialization
-    assert content["data"]["pair"] == mock_bot_data_superusdt["pair"]
-    assert content["data"]["fiat"] == mock_bot_data_superusdt["fiat"]
-    assert (
-        content["data"]["fiat_order_size"] == mock_bot_data_superusdt["fiat_order_size"]
-    )
-    assert content["data"]["signal_id"] == signal_id
 
 
 @mark.parametrize("submitted,expected", [(None, 3), (1, 1), (4, 4), (5, 5)])
@@ -909,16 +878,33 @@ def test_a_partial_edit_that_makes_the_bot_inconsistent_is_rejected(
     assert "entry_price" in str(response.json()["detail"])
 
 
+def test_a_client_that_still_sends_signal_id_can_create_and_edit(
+    client: TestClient,
+):
+    """pybinbot's bot model has the field, so clients can still send it."""
+    created = client.post(
+        "/bot", json={**mock_bot_data_superusdt, "signal_id": 9001}
+    ).json()
+    assert created["error"] == 0
+
+    bot_id = created["data"]["id"]
+    response = client.put(f"/bot/{bot_id}", json={"signal_id": 7, "name": "edited"})
+
+    assert response.status_code == 200
+    saved = client.get(f"/bot/{bot_id}").json()["data"]
+    assert (saved["name"], saved["signal_id"]) == ("edited", None)
+
+
 def test_a_partial_edit_can_clear_a_field_that_may_be_empty(
     client: TestClient, saved_futures_bot
 ):
     bot_id = saved_futures_bot["id"]
-    assert client.put(f"/bot/{bot_id}", json={"signal_id": 7}).status_code == 200
+    assert client.put(f"/bot/{bot_id}", json={"entry_price": 7}).status_code == 200
 
-    response = client.put(f"/bot/{bot_id}", json={"signal_id": None})
+    response = client.put(f"/bot/{bot_id}", json={"entry_price": None})
 
     assert response.status_code == 200
-    assert client.get(f"/bot/{bot_id}").json()["data"]["signal_id"] is None
+    assert client.get(f"/bot/{bot_id}").json()["data"]["entry_price"] is None
 
 
 # What streaming persists before it submits the entry order to the exchange.

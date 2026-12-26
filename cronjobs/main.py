@@ -4,7 +4,6 @@ from types import FrameType
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 from api.account.controller import ConsolidatedAccounts
-from api.databases.crud.signals_crud import SignalsCrud
 from api.databases.crud.top_gainers_losers_series_crud import (
     TopGainersLosersSeriesCrud,
 )
@@ -23,7 +22,6 @@ def create_scheduler() -> BlockingScheduler:
     consolidated_accounts = ConsolidatedAccounts(session=independent_session())
     market_domination = MarketDominationController()
     symbols_crud = SymbolDataEtl()
-    signals_crud = SignalsCrud()
     top_gainers_losers_series_crud = TopGainersLosersSeriesCrud(
         session=independent_session()
     )
@@ -56,15 +54,6 @@ def create_scheduler() -> BlockingScheduler:
         hour=9,
         minute=0,
         id="alert_hyperliquid_api_wallet_expiry",
-    )
-    scheduler.add_job(
-        func=signals_crud.delete_entries_older_than_14_days,
-        trigger="cron",
-        timezone=config.timezone,
-        day_of_week=6,
-        hour=1,
-        minute=5,
-        id="delete_old_signals",
     )
     scheduler.add_job(
         func=top_gainers_losers_series_crud.delete_entries_older_than_one_year,

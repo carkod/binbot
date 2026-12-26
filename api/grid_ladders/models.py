@@ -5,7 +5,6 @@ from pybinbot import ExchangeId, MarketType
 
 
 class GridLadderCreate(BaseModel):
-    signal_id: int | None = None
     symbol: str = Field(min_length=1)
     fiat: str = Field(default="USDC", min_length=1)
     exchange: ExchangeId = Field(default=ExchangeId.KUCOIN)
@@ -17,6 +16,8 @@ class GridLadderCreate(BaseModel):
     total_margin: float = Field(gt=0)
     breakout_low: float = Field(gt=0)
     breakout_high: float = Field(gt=0)
+    # A level is re-armed only while context["market_regime"] is RANGE or
+    # TRANSITIONAL. Without it, each level trades once.
     context: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("symbol", "fiat", mode="before")

@@ -74,9 +74,6 @@ def isolate_entry_submission(monkeypatch):
 ENTRY_SCRATCH_FIELDS = (
     "_entry_reference_price",
     "_entry_allowance_pct",
-    "_entry_signal_loaded",
-    "_entry_signal_context",
-    "_entry_signal_indicators",
 )
 
 
@@ -154,9 +151,6 @@ def make_sizing_deal(
     deal.controller = types.SimpleNamespace(save=lambda bot: bot)
     deal._entry_reference_price = 100.0
     deal._entry_allowance_pct = 1.5
-    deal._entry_signal_loaded = False
-    deal._entry_signal_context = None
-    deal._entry_signal_indicators = None
     return deal
 
 
@@ -681,49 +675,6 @@ def test_limit_entry_keeps_margin_sized_quantity_and_rechecks_required_margin(
     assert opened_bot.deal.base_order_size == 10
     assert opened_bot.status == Status.pending
     futures_api.get_order.assert_not_called()
-
-
-def test_sustained_top_gainer_base_order_is_submitted_post_only(monkeypatch):
-    order = OrderBase(
-        order_id="sustained-maker-entry",
-        order_type="limit",
-        pair="TESTUSDTM",
-        timestamp=1775008219262,
-        order_side="buy",
-        qty=0,
-        price=10,
-        status=OrderStatus.NEW,
-        time_in_force="GTC",
-        deal_type=DealType.base_order,
-    )
-    futures_api = types.SimpleNamespace(
-        DEFAULT_MULTIPLIER=1,
-        DEFAULT_LEVERAGE=1,
-        place_futures_limit_order=Mock(return_value=order),
-        get_mark_price=Mock(return_value=10),
-        get_order=Mock(return_value=exchange_order("sustained-maker-entry", size=1)),
-    )
-    deal = make_sizing_deal(fiat_order_size=10, multiplier=1)
-    deal.active_bot.position = Position.long
-    deal.active_bot.fiat = "USDT"
-    deal.fiat = "USDT"
-    deal.exchange_symbol = "TESTUSDTM"
-    deal.futures_api = futures_api
-    deal.controller = types.SimpleNamespace(
-        update_logs=lambda **kwargs: None,
-        save=lambda bot: bot,
-    )
-    deal.compute_available_balance = lambda: 100
-    stub_entry_pricing(monkeypatch, post_only=True)
-
-    FuturesPositionDeal.base_order(deal)
-
-    request = futures_api.place_futures_limit_order.call_args.kwargs
-    assert request["size"] == 1
-    assert request["price"] == 10
-    assert request["post_only"] is True
-    assert request["time_in_force"] == TimeInForce.gtc
-    assert request["reduce_only"] is False
 
 
 def test_base_order_defers_partial_fill_and_cancellation_to_lifecycle(monkeypatch):
@@ -1385,118 +1336,6 @@ def test_top_gainer_expected_fill_at_exact_retest_boundary_is_allowed(monkeypatc
 
     assert candidate_limit_price == 99.5
     assert entry_limit_price == 99.5
-
-
-def test_top_gainer_accepts_shallow_downward_displacement_during_valid_uptrend(
-    monkeypatch,
-):
-    deal = prepare_recovery_entry_deal(
-        monkeypatch,
-        position=Position.long,
-        previous_close=100.0,
-        current_open=100.1,
-        candle_range=2.0,
-    )
-    deal.active_bot.name = "top_gainer_early_momentum"
-    deal.active_bot.recovery_params = None
-    deal.body_capped_entry_limit_price()
-    deal._entry_signal_loaded = True
-    deal._entry_signal_context = {
-        "symbol_features": {
-            deal.active_bot.pair: {
-                "micro_regime": "TREND_UP",
-                "micro_regime_strength": 0.7,
-                "micro_regime_transition": None,
-            }
-        }
-    }
-    deal._entry_signal_indicators = {"route_reason": "confirmed_top_gainer_long"}
-    deal._entry_completed_candles = [
-        [index, close, close + 0.1, close - 0.1, close]
-        for index, close in enumerate(
-            95.0 + index * 0.1 for index in range(deal.ENTRY_TREND_WINDOW)
-        )
-    ]
-    deal._entry_current_candle = [0, 99.35, 99.42, 99.30, 99.40]
-    attach_order_book(
-        deal,
-        bids=[[99.39, 100]],
-        asks=[[99.40, 100]],
-    )
-
-    entry_limit_price = deal.prepare_entry_limit_price(99.5)
-
-    assert entry_limit_price == 99.5
-    assert not any("slippage" in line for line in deal.active_bot.logs)
-
-
-def test_top_gainer_shallow_pullback_grace_never_exceeds_one_percent(monkeypatch):
-    deal = prepare_recovery_entry_deal(
-        monkeypatch,
-        position=Position.long,
-        previous_close=100.0,
-        current_open=100.1,
-        candle_range=2.0,
-    )
-    deal.active_bot.name = "top_gainer_early_momentum"
-    deal.active_bot.recovery_params = None
-    deal.body_capped_entry_limit_price()
-    deal._entry_allowance_pct = 0.95
-    deal._entry_signal_loaded = True
-    deal._entry_signal_context = {
-        "symbol_features": {
-            deal.active_bot.pair: {
-                "micro_regime": "TREND_UP",
-                "micro_regime_strength": 0.7,
-                "micro_regime_transition": None,
-            }
-        }
-    }
-    deal._entry_signal_indicators = {"route_reason": "confirmed_top_gainer_long"}
-    deal._entry_completed_candles = [
-        [index, close, close + 0.1, close - 0.1, close]
-        for index, close in enumerate(
-            95.0 + index * 0.1 for index in range(deal.ENTRY_TREND_WINDOW)
-        )
-    ]
-    deal._entry_current_candle = [0, 99.35, 99.42, 99.30, 99.40]
-
-    at_cap, _, soft_limit_pct = deal._top_gainer_shallow_pullback_validation(99.0)
-    beyond_cap, _, _ = deal._top_gainer_shallow_pullback_validation(98.99)
-
-    assert at_cap
-    assert soft_limit_pct == 1.0
-    assert not beyond_cap
-
-
-def test_sustained_top_gainer_joins_best_bid_inside_candle_band(monkeypatch):
-    deal = prepare_recovery_entry_deal(
-        monkeypatch,
-        position=Position.long,
-        previous_close=100.0,
-        current_open=100.1,
-        candle_range=2.0,
-    )
-    deal.active_bot.name = "top_gainer_early_momentum"
-    deal.active_bot.recovery_params = None
-    provisional_limit_price = deal.body_capped_entry_limit_price()
-    deal._entry_signal_loaded = True
-    deal._entry_signal_context = {}
-    deal._entry_signal_indicators = {"route_reason": "sustained_top_gainer_long"}
-    attach_order_book(
-        deal,
-        bids=[[99.80, 100]],
-        asks=[[100.10, 100]],
-    )
-
-    entry_limit_price = deal.prepare_entry_limit_price(provisional_limit_price)
-
-    assert entry_limit_price == 99.8
-    assert deal.post_only
-    assert any(
-        "Sustained top-gainer maker entry joined the current best bid" in log
-        for log in deal.active_bot.logs
-    )
 
 
 def test_top_gainer_retest_uses_spread_when_it_exceeds_atr_component(monkeypatch):

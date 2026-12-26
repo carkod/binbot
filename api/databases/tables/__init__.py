@@ -9,7 +9,6 @@ from .account_balances import *  # noqa
 from .symbol_table import *  # noqa
 from .symbol_exchange_table import *  # noqa
 from .market_breadth_table import *  # noqa
-from .signals_table import *  # noqa
 from .grid_ladder_table import *  # noqa
 from .top_gainers_losers_series_table import *  # noqa
 from .futures_price_sample_table import *  # noqa
