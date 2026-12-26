@@ -1,4 +1,8 @@
+from importlib import import_module
+from pkgutil import iter_modules
+
 from alembic import context
+from api.databases import tables
 from api.databases.utils import engine
 from sqlmodel import SQLModel
 
@@ -17,20 +21,10 @@ config = context.config
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
 
-# Import all models to populate SQLModel metadata
-from api.databases.tables.autotrade_table import AutotradeTable  # noqa
-from api.databases.tables.deal_table import DealTable  # noqa
-from api.databases.tables.order_table import ExchangeOrderTable  # noqa
-from api.databases.tables.user_table import UserTable  # noqa
-from api.databases.tables.bot_table import BotTable  # noqa
-
-from api.databases.tables.account_balances import (  # noqa
-    BalancesTable,
-    ConsolidatedBalancesTable,
-)
-
-from api.databases.tables.cvd_table import CvdBucketTable  # noqa
-from api.databases.tables.weekly_report_table import WeeklyReportTable  # noqa
+# Import every table module to populate SQLModel metadata. A module left out
+# would make autogenerate propose dropping its table.
+for module in iter_modules(tables.__path__):
+    import_module(f"{tables.__name__}.{module.name}")
 
 target_metadata = SQLModel.metadata
 

@@ -1,40 +1,44 @@
 name: Alembic migrations
-env:
-  POSTGRES_USER: "postgres"
-  POSTGRES_PASSWORD: "postgres"
-  POSTGRES_DB: "postgres"
 on:
   pull_request:
     paths:
       - "api/databases/tables/**"
+      # A dependency upgrade can add members to the enums that columns store.
+      - "uv.lock"
 
 jobs:
-  check_files:
-    name: Check files
-    outputs:
-      run_job: ${{ steps.check_files.outputs.run_job }}
+  schema_change_has_revision:
+    name: Schema changes have a revision
     runs-on: ubuntu-latest
+    env:
+      SECRET_KEY: test
+      ENV: ci
     steps:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
         with:
+          # The pull request's merge commit and, as its first parent, the base.
           fetch-depth: 2
-      - name: Is there a new migration?
-        id: check_files
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+      - name: Setup Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version-file: "./.python-version"
+      - name: Describe the schema before and after
         run: |
-          echo "=============== list modified files ==============="
-          git diff --name-only HEAD^ HEAD
-
-          echo "========== check paths of modified files =========="
-          git diff --name-only HEAD^ HEAD > files.txt
-          run_job=true
-          while IFS= read -r file
-          do
-            echo "$file"
-            if [[ $file == api/databases/tables/* ]] && ! git diff --name-only HEAD^ HEAD | grep -q '^api/alembic/versions/'; then
-              echo "SQL database table models have been modified and no alembic revision was found. Please create a new revision."
-              run_job=false
-              exit 1
-            fi
-          done < files.txt
-          echo "run_job=$run_job" >> "$GITHUB_OUTPUT"
+          git worktree add ../base HEAD^
+          script="$PWD/.github/scripts/schema_snapshot.py"
+          # Each side runs with its own locked dependencies.
+          PYTHONPATH=. uv run --frozen python "$script" > ../head.json
+          (cd ../base && PYTHONPATH=. uv run --frozen python "$script" > ../base.json)
+      - name: Require a revision for a schema change
+        run: |
+          if diff -u ../base.json ../head.json; then
+            echo "The table schema did not change: no Alembic revision is needed."
+          elif [ -n "$(git diff --name-only --diff-filter=A HEAD^ HEAD -- api/alembic/versions)" ]; then
+            echo "The table schema changed, and the pull request adds a revision."
+          else
+            echo "::error::The table schema changed (see the diff above) but the pull request adds no file in api/alembic/versions."
+            exit 1
+          fi
