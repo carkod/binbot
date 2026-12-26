@@ -52,13 +52,37 @@ describe("estimated exit PnL", () => {
       },
     });
 
-    // Editing stop_loss cannot move a locked stop, so its preview is ignored.
-    for (const previewStopLossSettings of [false, true]) {
-      expect(
-        estimateBotExitPnl(bot, { previewStopLossSettings }).stopLoss,
-      ).toBeCloseTo(4, 8);
+    // Editing stop_loss, even to zero, cannot move a locked stop.
+    for (const stop_loss of [6.5, 0]) {
+      for (const previewStopLossSettings of [false, true]) {
+        expect(
+          estimateBotExitPnl({ ...bot, stop_loss }, { previewStopLossSettings })
+            .stopLoss,
+        ).toBeCloseTo(4, 8);
+      }
     }
   });
+
+  it.each([
+    [BotPosition.LONG, 98],
+    [BotPosition.SHORT, 102],
+  ])(
+    "has no stop estimate for an unarmed %s with a zero stop loss",
+    (position, stop) => {
+      const bot = makeBot({
+        position,
+        status: BotStatus.ACTIVE,
+        stop_loss: 0,
+        deal: {
+          ...singleBot.deal,
+          opening_price: 100,
+          stop_loss_price: stop,
+        },
+      });
+
+      expect(estimateBotExitPnl(bot).stopLoss).toBeNull();
+    },
+  );
 
   it("uses symbol leverage until the bot has an override", () => {
     expect(estimateBotExitPnl(makeBot(), { futuresLeverage: 2 })).toEqual({

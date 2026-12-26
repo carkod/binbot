@@ -69,8 +69,10 @@ export function estimateBotExitPnl(
   const stopBase = stopLossReferencePrice(bot, bot.deal?.current_price ?? 0);
 
   // An armed trail has locked its stop, which stop_loss no longer sets.
+  const trailingArmed = isTrailingArmed(bot);
+
   const stopPrice =
-    previewStopLossSettings && !isTrailingArmed(bot)
+    previewStopLossSettings && !trailingArmed
       ? stopBase * (1 - (direction * bot.stop_loss) / 100)
       : bot.deal?.stop_loss_price ||
         stopBase * (1 - (direction * bot.stop_loss) / 100);
@@ -82,7 +84,9 @@ export function estimateBotExitPnl(
 
   return {
     stopLoss:
-      bot.stop_loss > 0 && Number.isFinite(stopPrice) && stopPrice > 0
+      (trailingArmed || bot.stop_loss > 0) &&
+      Number.isFinite(stopPrice) &&
+      stopPrice > 0
         ? (stopPrice - entryPrice) * quantity * direction
         : null,
     takeProfit:
