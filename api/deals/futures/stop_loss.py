@@ -16,6 +16,7 @@ from api.deals.futures.protective_orders import ProtectiveOrders
 from api.deals.futures.utils import (
     TRAILING_STOP_REPLACE_COOLDOWN_MS,
     stop_loss_base_price,
+    trailing_armed,
     trailing_stop_replace_on_cooldown,
 )
 from api.tools.price_grid import protective_stop_price
@@ -71,6 +72,30 @@ class StopLoss(ProtectiveOrders):
 
         return True
 
+    def tighten_armed_trail(self) -> None:
+        """Apply the trailing deviation to an armed trail on a deal update.
+
+        The new stop is measured from the current price and used only when it
+        is closer to the market than the locked stop, which never loosens.
+        """
+        bot = self.active_bot
+        if not trailing_armed(bot):
+            return
+        locked_price = bot.deal.stop_loss_price
+
+        if bot.trailing and bot.trailing_deviation > 0:
+            candidate = protective_stop_price(
+                self.futures_api.get_ticker_price(self.exchange_symbol),
+                bot.trailing_deviation,
+                self._direction_multiplier(),
+                self.tick_size,
+            )
+            if self.should_replace_stop_loss_order(locked_price, candidate):
+                bot.deal.stop_loss_price = candidate
+                bot.add_log(f"Trailing stop tightened from {locked_price}.")
+
+        bot.add_log(f"Trailing stop stays armed at {bot.deal.stop_loss_price}.")
+
     def reconcile_exchange_sl(self, *, position_qty: float | None = None) -> None:
         """
         Reconcile the on-exchange emergency stop loss with what the bot
@@ -86,9 +111,9 @@ class StopLoss(ProtectiveOrders):
              move is material and the cooldown has elapsed.
 
         Skipped when:
-          - trailing has armed (trailing_stop_loss_price != 0); in that mode
-            the broad emergency stop has been replaced by the exchange-native
-            trailing stop and its dedicated reconciler owns further updates.
+          - trailing has armed (`trailing_armed`); in that mode the broad
+            emergency stop has been replaced by the exchange-native trailing
+            stop and its dedicated reconciler owns further updates.
         """
         intent = self.active_bot.deal.conditional_close_order
         if intent is not None and intent.order_id is None:
@@ -97,12 +122,12 @@ class StopLoss(ProtectiveOrders):
             )
             return
 
-        if self.active_bot.stop_loss <= 0:
-            return
         if self.awaiting_close_confirmation():
             return
-        if self.active_bot.deal.trailing_stop_loss_price != 0:
+        if trailing_armed(self.active_bot):
             self.reconcile_trailing_stop_loss(position_qty=position_qty)
+            return
+        if self.active_bot.stop_loss <= 0:
             return
 
         if (
@@ -377,7 +402,7 @@ class StopLoss(ProtectiveOrders):
 
     def last_trailing_stop_replace_ts_ms(self) -> int | None:
         _, ts, _ = self._bot_known_stop_order(
-            DealType.trailing_profit, self.active_bot.deal.trailing_stop_loss_price
+            DealType.trailing_profit, self.active_bot.deal.stop_loss_price
         )
         return ts
 
@@ -406,9 +431,9 @@ class StopLoss(ProtectiveOrders):
             position_qty = position.quantity
 
         qty = round_numbers(position_qty * repurchase_multiplier, 8)
-        intended_price = self.active_bot.deal.trailing_stop_loss_price
+        intended_price = self.active_bot.deal.stop_loss_price
         _, last_replace_ts_ms, trailing_order_id = self._bot_known_stop_order(
-            DealType.trailing_profit, self.active_bot.deal.trailing_stop_loss_price
+            DealType.trailing_profit, self.active_bot.deal.stop_loss_price
         )
         exchange_ok, exchange_price, exchange_qty = self._exchange_stop_loss_details(
             order_id=trailing_order_id
@@ -427,7 +452,7 @@ class StopLoss(ProtectiveOrders):
             direction = self._direction_multiplier()
             if (exchange_price - intended_price) * direction > 0:
                 intended_price = exchange_price
-                self.active_bot.deal.trailing_stop_loss_price = exchange_price
+                self.active_bot.deal.stop_loss_price = exchange_price
         if exchange_ok and not quantity_changed:
             if exchange_price is None and trailing_stop_replace_on_cooldown(
                 last_replace_ts_ms
@@ -441,7 +466,7 @@ class StopLoss(ProtectiveOrders):
             ):
                 direction = self._direction_multiplier()
                 if (exchange_price - intended_price) * direction > 0:
-                    self.active_bot.deal.trailing_stop_loss_price = exchange_price
+                    self.active_bot.deal.stop_loss_price = exchange_price
                     self.controller.save(self.active_bot)
                 return self.active_bot
 
@@ -458,7 +483,7 @@ class StopLoss(ProtectiveOrders):
         )
 
         order_data = self.place_conditional_close(
-            self.active_bot.deal.trailing_stop_loss_price, qty, DealType.trailing_profit
+            self.active_bot.deal.stop_loss_price, qty, DealType.trailing_profit
         )
         if order_data is None:
             return self.active_bot
@@ -487,12 +512,12 @@ class StopLoss(ProtectiveOrders):
         a stop order. The bot-side trailing price is the intended exit once
         trailing has armed.
         """
-        intended_price = self.active_bot.deal.trailing_stop_loss_price
-        if intended_price <= 0:
+        if not trailing_armed(self.active_bot):
             return
+        intended_price = self.active_bot.deal.stop_loss_price
 
         _, last_replace_ts_ms, trailing_order_id = self._bot_known_stop_order(
-            DealType.trailing_profit, self.active_bot.deal.trailing_stop_loss_price
+            DealType.trailing_profit, self.active_bot.deal.stop_loss_price
         )
         exchange_ok, exchange_price, exchange_qty = self._exchange_stop_loss_details(
             order_id=trailing_order_id

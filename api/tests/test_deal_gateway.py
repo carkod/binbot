@@ -4,7 +4,6 @@ import pytest
 from pybinbot import ExchangeId, MarketType, Position
 
 from api.deals.gateway import deal_class
-from api.exchange_apis.kucoin.deals.short_deal import KucoinShortDeal
 from api.deals.futures.futures_deal import FuturesPositionDeal
 
 
@@ -17,7 +16,6 @@ def bot(market_type: MarketType, position: Position = Position.long):
     [
         (ExchangeId.KUCOIN, MarketType.FUTURES, Position.long, FuturesPositionDeal),
         (ExchangeId.KUCOIN, MarketType.FUTURES, Position.short, FuturesPositionDeal),
-        (ExchangeId.KUCOIN, MarketType.MARGIN, Position.short, KucoinShortDeal),
         # Autotrade settings store the enum value, not the member.
         ("kucoin", MarketType.FUTURES, Position.long, FuturesPositionDeal),
     ],
@@ -26,9 +24,11 @@ def test_kucoin_bots_use_kucoin_deals(exchange_id, market_type, position, expect
     assert deal_class(exchange_id, bot(market_type, position)) is expected
 
 
-def test_kucoin_spot_long_is_not_implemented():
-    with pytest.raises(NotImplementedError, match="Spot trading"):
-        deal_class(ExchangeId.KUCOIN, bot(MarketType.SPOT, Position.long))
+@pytest.mark.parametrize("market_type", [MarketType.SPOT, MarketType.MARGIN])
+@pytest.mark.parametrize("position", list(Position))
+def test_kucoin_has_no_spot_or_margin_deals(market_type, position):
+    with pytest.raises(NotImplementedError, match="futures only"):
+        deal_class(ExchangeId.KUCOIN, bot(market_type, position))
 
 
 @pytest.mark.parametrize("market_type", list(MarketType))

@@ -27,6 +27,7 @@ from api.deals.futures.utils import (
     planned_invalidation_price,
     position_direction,
     stop_loss_base_price,
+    trailing_armed,
 )
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
@@ -469,7 +470,8 @@ class FuturesPositionDeal(OrderExecution):
                     self.active_bot.deal.opening_timestamp = order.timestamp
                     break
 
-        if self.active_bot.stop_loss > 0:
+        # An armed trail has locked its stop, which stop_loss no longer sets.
+        if self.active_bot.stop_loss > 0 and not trailing_armed(self.active_bot):
             self.active_bot.deal.stop_loss_price = protective_stop_price(
                 stop_loss_base_price(self.active_bot),
                 self.active_bot.stop_loss,
@@ -495,19 +497,19 @@ class FuturesPositionDeal(OrderExecution):
             and self.active_bot.trailing_deviation > 0
             and self.active_bot.trailing_profit > 0
         ):
-            entry_price = self.active_bot.deal.opening_price
-            trailing_profit_price = entry_price * (
+            # The next trigger is measured from the armed trail, or from the
+            # entry while the trail is not armed.
+            reference_price = (
+                self.active_bot.deal.stop_loss_price
+                if trailing_armed(self.active_bot)
+                else self.active_bot.deal.opening_price
+            )
+            trailing_profit_price = reference_price * (
                 1 + direction * (self.active_bot.trailing_profit / 100)
             )
             self.active_bot.deal.trailing_profit_price = floor_price_to_tick(
                 trailing_profit_price, self.tick_size
             )
-            # NOTE: trailing_stop_loss_price is intentionally preserved here.
-            # Resetting an armed trail every tick would bypass the
-            # trailing-armed guard in reconcile_exchange_sl(). The "Update Deal"
-            # flow that needs to disarm the trail does so explicitly in
-            # open_deal().
-
         return self.active_bot
 
     def open_deal(self) -> BotModel:
@@ -561,11 +563,12 @@ class FuturesPositionDeal(OrderExecution):
 
         # Entry is filled (opening_price > 0): activate / reactivate. This is the
         # one path for every parameter change: terminal or agent saves and
-        # streaming strategy updates. Disarm any stale trail, recompute derived
-        # prices, then bring the exchange stop loss and take profit in line.
-        self.active_bot.deal.trailing_stop_loss_price = 0
-        self.recompute_derived_prices()
+        # streaming strategy updates. An armed trail stays armed: recompute
+        # derived prices, then bring the exchange stop and take profit in line.
         try:
+            # Tighten first: the next trailing trigger is derived from the stop.
+            self.tighten_armed_trail()
+            self.recompute_derived_prices()
             self.reconcile_exchange_sl()
             self.reconcile_take_profit()
         finally:

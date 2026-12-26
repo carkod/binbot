@@ -1,13 +1,9 @@
-import types
-from typing import Any, cast
-
 import pytest
-from pybinbot import BotModel, DealModel, Position, Status
+from pybinbot import Position
 
-from api.exchange_apis.kucoin.deals.margin_deal import MarginDeal
 from api.tools.price_grid import protective_stop_price, take_profit_price
 from api.tests.test_kucoin_futures_stop_loss import _make_lifecycle
-from streaming.lifecycle import Lifecycle, calculate_trailing_stop_price
+from streaming.lifecycle import Lifecycle
 
 
 @pytest.mark.parametrize(
@@ -91,29 +87,7 @@ def test_initial_futures_stop_is_never_tighter_than_configured(position, expecte
 @pytest.mark.parametrize("direction,expected", [(-1, 1.0235), (1, 0.9765)])
 def test_trailing_stop_rounds_away_from_the_market(direction, expected):
     # 1.0 × (1 ± 2.3456%) = 1.023456 / 0.976544.
-    stop = calculate_trailing_stop_price(
-        current_price=1.0,
-        opening_price=0.5 if direction > 0 else 2.0,
-        trailing_deviation=2.3456,
-        direction=direction,
-        tick_size=0.0001,
-        floor_at_entry=False,
-    )
-    assert stop == expected
-
-
-@pytest.mark.parametrize("direction", [1, -1])
-def test_breakeven_trailing_stop_stays_exactly_at_entry(direction):
-    # The deviation would cross entry, so the stop is held at the entry price.
-    stop = calculate_trailing_stop_price(
-        current_price=1.25 if direction > 0 else 1.22,
-        opening_price=1.2345,
-        trailing_deviation=5,
-        direction=direction,
-        tick_size=0.0001,
-        floor_at_entry=True,
-    )
-    assert stop == 1.2345
+    assert protective_stop_price(1.0, 2.3456, direction, 0.0001) == expected
 
 
 def test_recovery_trailing_values_on_the_grid_are_not_bumped():
@@ -126,52 +100,6 @@ def test_recovery_trailing_values_on_the_grid_are_not_bumped():
 
     # ceil(1.1 * 100) / 100 returned 1.11 because 1.1 * 100 is 110.00000000000001.
     assert trailing_profit == 1.1
-
-
-def _margin_short(**deal_fields: float) -> Any:
-    deal = cast(Any, MarginDeal.__new__(MarginDeal))
-    deal.price_precision = 5
-    deal.controller = types.SimpleNamespace(save=lambda bot: bot)
-    deal.active_bot = BotModel(
-        pair="SOLUSDT",
-        position=Position.short,
-        stop_loss=2.0,
-        trailing=True,
-        trailing_profit=3.0,
-        trailing_deviation=1.5,
-        status=Status.active,
-        deal=DealModel(opening_price=1.23457, **deal_fields),
-    )
-    return deal
-
-
-def test_margin_short_stop_from_entry_and_percentage_is_exact():
-    deal = _margin_short()
-    deal.price_precision = 4
-    deal.active_bot.deal.opening_price = 0.14
-    deal.active_bot.stop_loss = 5.0
-    deal.active_bot.trailing_deviation = 5.0
-
-    deal.short_open_deal_trailing_parameters()
-    assert deal.active_bot.deal.stop_loss_price == 0.147
-
-    deal.active_bot.deal.stop_loss_price = 0
-    deal.short_update_deal_trailing_parameters()
-    assert deal.active_bot.deal.stop_loss_price == 0.147
-    assert deal.active_bot.deal.trailing_stop_loss_price == 0.147
-
-
-def test_margin_short_stops_round_up_onto_the_tick():
-    deal = _margin_short()
-    deal.short_open_deal_trailing_parameters()
-    # 1.23457 × 1.02 = 1.2592614 -> 1.25927.
-    assert deal.active_bot.deal.stop_loss_price == 1.25927
-
-    deal = _margin_short()
-    deal.short_update_deal_trailing_parameters()
-    assert deal.active_bot.deal.stop_loss_price == 1.25927
-    # 1.23457 × 1.015 = 1.25308855 -> 1.25309.
-    assert deal.active_bot.deal.trailing_stop_loss_price == 1.25309
 
 
 @pytest.mark.parametrize(
@@ -210,15 +138,7 @@ def test_recomputed_stop_from_entry_and_percentage_is_exact(position, expected):
 
 
 def test_trailing_stop_from_price_and_deviation_is_exact():
-    stop = calculate_trailing_stop_price(
-        current_price=0.14,
-        opening_price=0.2,
-        trailing_deviation=5.0,
-        direction=-1,
-        tick_size=0.0001,
-        floor_at_entry=False,
-    )
-    assert stop == 0.147
+    assert protective_stop_price(0.14, 5.0, -1, 0.0001) == 0.147
 
 
 def test_recovery_trailing_percentages_are_exact_when_they_dominate():

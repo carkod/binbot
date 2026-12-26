@@ -36,6 +36,20 @@ export function entryReferencePrice(bot: Bot, currentPrice: number): number {
 }
 
 /**
+ * True when deal.stop_loss_price is the trailing stop, as Binbot decides it: a
+ * stop loss sits on the loss side of the fill and a trail only arms in profit.
+ */
+export function isTrailingArmed(bot: Bot): boolean {
+  const fill = bot.deal?.opening_price ?? 0;
+
+  const stop = bot.deal?.stop_loss_price ?? 0;
+
+  const direction = bot.position === BotPosition.SHORT ? -1 : 1;
+
+  return fill > 0 && stop > 0 && (stop - fill) * direction > 0;
+}
+
+/**
  * Price the budgeted stop_loss percent is measured from, as Binbot measures it:
  * entry_price for a planned immediate entry, unless the fill is already beyond
  * that invalidation; otherwise the entry reference. take_profit and trailing

@@ -1,16 +1,15 @@
-from typing import Type, Union
+from typing import Type
 
-from pybinbot import BotModel, ExchangeId, MarketType, Position
+from pybinbot import BotModel, ExchangeId, MarketType
 
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.bot_table import BotTable
-from api.exchange_apis.kucoin.deals.short_deal import KucoinShortDeal
 from api.deals.futures.futures_deal import FuturesPositionDeal
 
-Deal = Union[KucoinShortDeal, FuturesPositionDeal]
 
-
-def deal_class(exchange_id: ExchangeId | str, bot: BotModel) -> Type[Deal]:
+def deal_class(
+    exchange_id: ExchangeId | str, bot: BotModel
+) -> Type[FuturesPositionDeal]:
     """The deal class for the configured exchange and the bot's market.
 
     Each exchange is listed explicitly, so one exchange never runs another
@@ -22,11 +21,7 @@ def deal_class(exchange_id: ExchangeId | str, bot: BotModel) -> Type[Deal]:
         case ExchangeId.KUCOIN:
             if bot.market_type == MarketType.FUTURES:
                 return FuturesPositionDeal
-            if bot.position == Position.short:
-                return KucoinShortDeal
-            raise NotImplementedError(
-                "Spot trading is not supported for Kucoin exchange"
-            )
+            raise NotImplementedError("Kucoin supports futures only")
         case ExchangeId.OKX:
             raise NotImplementedError("OKX deals are not implemented yet")
         case ExchangeId.HYPERLIQUID:
@@ -59,7 +54,7 @@ class DealGateway:
         self.autotrade_settings = AutotradeCrud().get_settings()
         self.bot = bot
         self.db_table = db_table
-        self.deal: Deal = deal_class(self.autotrade_settings.exchange_id, bot)(
+        self.deal = deal_class(self.autotrade_settings.exchange_id, bot)(
             bot, db_table=db_table
         )
 
@@ -80,20 +75,6 @@ class DealGateway:
         Abstract method for deactivation (which is pretty much closing all deals) during bot runtime
         """
         return self.deal.close_all(algorithmic_close=algorithmic_close)
-
-    def deal_exit_orchestration(
-        self, close_price: float, open_price: float
-    ) -> BotModel:
-        """
-        Abstract method for streaming deals during bot runtime
-        """
-        if isinstance(self.deal, FuturesPositionDeal):
-            raise NotImplementedError(
-                "KuCoin futures lifecycle orchestration belongs to streaming."
-            )
-        return self.deal.deal_exit_orchestration(
-            close_price=close_price, open_price=open_price
-        )
 
     def save(self, bot: BotModel) -> BotTable:
         """

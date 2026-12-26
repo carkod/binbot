@@ -1,5 +1,6 @@
 import {
   entryReferencePrice,
+  isTrailingArmed,
   stopLossReferencePrice,
 } from "../../utils/charting/editing";
 import { BotPosition, BotStatus, MarketType } from "../../utils/enums";
@@ -67,10 +68,14 @@ export function estimateBotExitPnl(
   // still measured from the entry reference (the fill once filled).
   const stopBase = stopLossReferencePrice(bot, bot.deal?.current_price ?? 0);
 
-  const stopPrice = previewStopLossSettings
-    ? stopBase * (1 - (direction * bot.stop_loss) / 100)
-    : bot.deal?.stop_loss_price ||
-      stopBase * (1 - (direction * bot.stop_loss) / 100);
+  // An armed trail has locked its stop, which stop_loss no longer sets.
+  const trailingArmed = isTrailingArmed(bot);
+
+  const stopPrice =
+    previewStopLossSettings && !trailingArmed
+      ? stopBase * (1 - (direction * bot.stop_loss) / 100)
+      : bot.deal?.stop_loss_price ||
+        stopBase * (1 - (direction * bot.stop_loss) / 100);
 
   const profitPrice = previewTrailingSettings
     ? entryPrice * (1 + (direction * profitPercentage) / 100)
@@ -79,7 +84,9 @@ export function estimateBotExitPnl(
 
   return {
     stopLoss:
-      bot.stop_loss > 0 && Number.isFinite(stopPrice) && stopPrice > 0
+      (trailingArmed || bot.stop_loss > 0) &&
+      Number.isFinite(stopPrice) &&
+      stopPrice > 0
         ? (stopPrice - entryPrice) * quantity * direction
         : null,
     takeProfit:

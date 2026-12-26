@@ -205,7 +205,7 @@ it.each([
         current_price: 110,
         opening_price: 100,
         trailing_profit_price: profitPrice,
-        trailing_stop_loss_price: profitPrice,
+        stop_loss_price: profitPrice,
       },
     });
 

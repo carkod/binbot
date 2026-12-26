@@ -26,17 +26,14 @@ class DealBase(SQLModel):
         default=0,
         description="derived from take_profit, while this price gets updated according to market, take_profit percentage doesn't",
     )
-    trailing_stop_loss_price: float = Field(
-        default=0,
-        description="take_profit but for trailing, to avoid confusion, trailing_profit_price always be > trailing_stop_loss_price, and it cannot be triggered unless it's above opening_price",
-    )
     trailing_profit_price: float = Field(default=0)
     stop_loss_price: float = Field(
         default=0,
         description=(
-            "Actual stop loss trigger price protecting the position, derived from "
-            "the budgeted bot.stop_loss: from entry_price for planned immediate "
-            "entries, otherwise from the fill (opening_price)."
+            "The only stop price protecting the position. It starts from the "
+            "budgeted bot.stop_loss (from entry_price for planned immediate "
+            "entries, otherwise from the fill) and becomes the trailing stop "
+            "once it moves past the fill into profit."
         ),
     )
 

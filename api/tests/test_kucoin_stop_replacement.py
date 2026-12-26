@@ -46,12 +46,13 @@ def replacement(request):
     engine.contract_spec = kucoin_contract(0.01)
     engine.tick_size = 0.01
     engine.symbol_info = SimpleNamespace(qty_precision=0)
-    engine.active_bot.deal.opening_price = 100
+    # The armed trail (99 long, 101 short) is past the fill, in profit.
+    engine.active_bot.deal.opening_price = 110 if position == Position.short else 90
     engine.active_bot.deal.opening_qty = 18
     engine.active_bot.deal.current_position_qty = 18
     old_price = 102 if position == Position.short else 98
     target = 101 if position == Position.short else 99
-    engine.active_bot.deal.trailing_stop_loss_price = target
+    engine.active_bot.deal.stop_loss_price = target
     engine.active_bot.deal.conditional_close_order = ConditionalCloseOrder(
         client_oid="old-client",
         requested_qty=18,
@@ -90,7 +91,7 @@ def replacement(request):
 
     def cancel(symbol, order_ids):
         assert order_ids == ["old-stop"]
-        assert snapshots[-1]["deal"]["trailing_stop_loss_price"] == target
+        assert snapshots[-1]["deal"]["stop_loss_price"] == target
         live.clear()
         return ["old-stop"]
 
@@ -134,7 +135,7 @@ def test_missing_cancelled_order_preserves_tighter_native_stop_without_recreatio
 
     assert engine.active_bot.orders[0].status == OrderStatus.CANCELED
     assert engine.active_bot.deal.conditional_close_order.order_id == "new-stop"
-    assert engine.active_bot.deal.trailing_stop_loss_price == target
+    assert engine.active_bot.deal.stop_loss_price == target
     submitted = api.place_futures_stop_limit_order.call_args.kwargs
     assert submitted["stop_price"] == target
     assert submitted["size"] == 18
@@ -163,6 +164,9 @@ def test_activation_replaces_stop_loss_before_submitting_fixed_take_profit(repla
     bot.stop_loss = 1
     bot.take_profit = 5
     bot.orders[0].deal_type = DealType.stop_loss
+    # The trail never armed, so the exchange order is a plain stop loss.
+    bot.deal.opening_price = 100
+    bot.deal.stop_loss_price = 0
     bot.deal.conditional_close_order.deal_type = DealType.stop_loss
     bot.orders.append(
         OrderModel(
@@ -268,7 +272,7 @@ def test_ambiguous_cancellation_cannot_submit_another_stop(replacement, outcome)
         engine.place_trailing_stop_loss()
     api.place_futures_stop_limit_order.assert_not_called()
     assert engine.active_bot.orders[0].status == OrderStatus.NEW
-    assert snapshots[0]["deal"]["trailing_stop_loss_price"] == target
+    assert snapshots[0]["deal"]["stop_loss_price"] == target
     if outcome == "unrelated_error":
         api.get_order_execution.assert_not_called()
 
@@ -283,7 +287,7 @@ def test_tighter_trailing_target_survives_failure_before_cancel_acknowledgement(
     with pytest.raises(TimeoutError):
         engine.place_trailing_stop_loss()
     restarted = BotModel.model_validate(snapshots[-1])
-    assert restarted.deal.trailing_stop_loss_price == target
+    assert restarted.deal.stop_loss_price == target
     assert restarted.orders[0].status == OrderStatus.NEW
     api.place_futures_stop_limit_order.assert_not_called()
     assert len(live) == 1

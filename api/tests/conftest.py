@@ -128,7 +128,6 @@ def create_test_tables():
                 base_order_size=15.0,
                 current_price=0.0,
                 take_profit_price=0.0,
-                trailing_stop_loss_price=0.0,
                 trailing_profit_price=0.0,
                 stop_loss_price=0.0,
                 total_interests=0.0,
@@ -147,7 +146,6 @@ def create_test_tables():
                 base_order_size=20.0,
                 current_price=0.0,
                 take_profit_price=0.0,
-                trailing_stop_loss_price=0.0,
                 trailing_profit_price=0.0,
                 stop_loss_price=0.0,
                 total_interests=0.0,
@@ -166,7 +164,6 @@ def create_test_tables():
                 base_order_size=25.0,
                 current_price=0.0,
                 take_profit_price=0.0,
-                trailing_stop_loss_price=0.0,
                 trailing_profit_price=0.0,
                 stop_loss_price=0.0,
                 total_interests=0.0,
@@ -185,7 +182,6 @@ def create_test_tables():
                 base_order_size=15.0,
                 current_price=0.0,
                 take_profit_price=0.0,
-                trailing_stop_loss_price=0.0,
                 trailing_profit_price=0.0,
                 stop_loss_price=0.0,
                 total_interests=0.0,
@@ -204,7 +200,6 @@ def create_test_tables():
                 base_order_size=15.0,
                 current_price=0.0,
                 take_profit_price=0.0,
-                trailing_stop_loss_price=0.0,
                 trailing_profit_price=0.0,
                 stop_loss_price=0.0,
                 total_interests=0.0,
@@ -353,39 +348,6 @@ def create_test_tables():
     )
 
     # Mock exchange API methods that are called during bot activation/deactivation
-    mock_buy_order_response = {
-        "symbol": "EPICUSDC",
-        "orderId": 123456789,
-        "price": "1.0",
-        "origQty": "20.0",
-        "status": "FILLED",
-        "type": "MARKET",
-        "side": "BUY",
-        "timeInForce": "GTC",
-        "transactTime": 1733973560249,
-        "fills": [
-            {
-                "price": "1.0",
-                "qty": "20.0",
-                "commission": "0.015",
-                "commissionAsset": "USDC",
-            }
-        ],
-    }
-
-    patcher7 = patch(
-        "api.exchange_apis.binance.deals.spot_deal.BinanceSpotDeal.buy_order",
-        return_value=mock_buy_order_response,
-    )
-    patcher8 = patch(
-        "api.exchange_apis.binance.deals.spot_deal.BinanceSpotDeal.sell_order",
-        return_value=mock_buy_order_response,
-    )
-    patcher9 = patch(
-        "api.exchange_apis.binance.deals.spot_deal.BinanceSpotDeal.delete_order",
-        return_value={"msg": "success"},
-    )
-
     # Mock get_server_time to return an object with proper response structure
     mock_server_time_response = Mock()
     mock_server_time_response.headers = {"x-mbx-used-weight-1m": "1"}
@@ -418,9 +380,6 @@ def create_test_tables():
 
     patcher1.start()
     patcher_charts.start()
-    patcher7.start()
-    patcher8.start()
-    patcher9.start()
     patcher10.start()
     patcher11.start()
     patcher12.start()
@@ -431,9 +390,6 @@ def create_test_tables():
     # Clean up
     patcher1.stop()
     patcher_charts.stop()
-    patcher7.stop()
-    patcher8.stop()
-    patcher9.stop()
     patcher10.stop()
     patcher11.stop()
     patcher12.stop()

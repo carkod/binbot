@@ -444,7 +444,7 @@ def test_a_trailing_stop_replaces_the_stop_and_then_ratchets(
     bot.trailing = True
     bot.trailing_profit = 2
     bot.trailing_deviation = 1
-    bot.deal.trailing_stop_loss_price = 101.0
+    bot.deal.stop_loss_price = 101.0
 
     deal.place_trailing_stop_loss()
 
@@ -454,7 +454,7 @@ def test_a_trailing_stop_replaces_the_stop_and_then_ratchets(
         stop_limit("oid-1", "sell", "down", "101.0", "100.49"),
     ]
     sdk.requests.clear()
-    bot.deal.trailing_stop_loss_price = 102.0
+    bot.deal.stop_loss_price = 102.0
 
     deal.reconcile_trailing_stop_loss()
 
