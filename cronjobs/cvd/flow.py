@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import math
 import time
 
-from api.databases.tables.cvd_table import SOURCE
+from api.databases.tables.cvd_table import KUCOIN_SOURCE
 
 LATE_SECONDS = 120
 MAX_SEEN_TRADES = 2_000_000
@@ -29,10 +29,11 @@ class Minute:
 class Flow:
     contracts: dict[str, float]
     started_ns: int
+    source: str = KUCOIN_SOURCE
     minutes: dict[int, Minute] = field(default_factory=dict)
     acknowledged: dict[str, float] = field(default_factory=dict)
     # Keep the symbol once per minute, rather than in every execution key.
-    # A Flow has one fixed SOURCE, so source needn't be repeated either.
+    # A Flow has one fixed source, so source needn't be repeated either.
     seen: dict[int, dict[str, set[str]]] = field(default_factory=dict)
     seen_count: int = field(default=0, init=False)
     rejected: int = 0
@@ -99,7 +100,8 @@ class Flow:
                 or not math.isfinite(contracts)
                 or price <= 0
                 or contracts <= 0
-                or not contracts.is_integer()
+                # KuCoin trades whole contracts; Hyperliquid, fractions of a coin.
+                or (self.source == KUCOIN_SOURCE and not contracts.is_integer())
             ):
                 raise ValueError("Invalid or out-of-window execution")
             minute = timestamp_ns // 60_000_000_000 * 60
@@ -135,11 +137,21 @@ class Flow:
         self.trades += 1
         return True
 
+    def accept(self, payload: dict, now: float) -> None:
+        """Add a live execution. A rejected one leaves its symbol's stored
+        minutes uncertain, so they are not labelled complete."""
+        rejected = self.rejected
+        self.trade(payload, now)
+        if self.rejected != rejected:
+            for state in self.minutes.values():
+                if payload["symbol"] in state.symbols:
+                    state.symbols[payload["symbol"]].covered = False
+
     def snapshot(self, now: float) -> list[dict]:
         updated_at = datetime.fromtimestamp(now, timezone.utc)
         return [
             {
-                "source": SOURCE,
+                "source": self.source,
                 "symbol": symbol,
                 "minute": minute,
                 "buy": bucket.buy,
@@ -185,11 +197,4 @@ def handle_message(
             flow.rejected += 1
             flow.disconnect(symbols, now)
             raise ValueError("Invalid execution envelope")
-        rejected = flow.rejected
-        flow.trade(payload, now)
-        if flow.rejected != rejected:
-            # Conservative uncertainty: rejected input must not leave the
-            # mutable minutes labelled complete.
-            for minute, state in flow.minutes.items():
-                if payload["symbol"] in state.symbols:
-                    state.symbols[payload["symbol"]].covered = False
+        flow.accept(payload, now)

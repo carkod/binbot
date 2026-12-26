@@ -229,12 +229,13 @@ def get_btc_chop(
 @charts_blueprint.get(
     "/cvd-symbol",
     tags=["charts"],
-    summary="Individual KuCoin Futures contract CVD from stored executions",
+    summary="Individual futures contract CVD from stored executions",
     description="""
     Read one contract's stored **one-minute UTC buckets**, oldest first, ending
     with the current minute. Reads the stored collector output, with no
-    exchange calls. Only USDTM futures contracts are supported; spot and other
-    settlement currencies return HTTP 404 (CVD data not available).
+    exchange calls. KuCoin USDTM and Hyperliquid USDCM futures are supported,
+    each from its own feed; other symbols return HTTP 404. USDC notionals
+    replace USDT for Hyperliquid, whose sizes are in coins.
     Historical inactive/delisted USDTM contracts remain readable
     until seven-day retention expires.
 
@@ -264,7 +265,7 @@ def get_cvd_symbol(
         min_length=1,
         max_length=64,
         pattern=r"^[A-Za-z0-9-]+$",
-        description="Case-insensitive KuCoin Futures contract ID, e.g. SOLUSDTM.",
+        description="Case-insensitive futures contract ID, e.g. SOLUSDTM or SOLUSDCM.",
     ),
     limit: int = Query(
         default=15, ge=1, le=10080, description="Number of one-minute UTC buckets."
@@ -275,11 +276,11 @@ def get_cvd_symbol(
     if (
         market_type != MarketType.FUTURES
         or not symbol.isalnum()
-        or not symbol.upper().endswith("USDTM")
+        or not symbol.upper().endswith(("USDTM", "USDCM"))
     ):
         raise HTTPException(
             status_code=404,
-            detail="CVD data not available: only KuCoin USDTM futures are supported",
+            detail="CVD data not available: only KuCoin USDTM and Hyperliquid USDCM futures are supported",
         )
     return query_cvd_symbol(session, symbol.upper(), limit, time())
 

@@ -9,13 +9,17 @@ from threading import Lock
 from time import monotonic
 
 from api.databases.crud.cvd_crud import save_cvd_checkpoint
-from cronjobs.cvd.contracts import load_contracts
+from api.databases.tables.cvd_table import HYPERLIQUID_SOURCE
+from cronjobs.cvd.contracts import Universe, load_contracts
 from cronjobs.cvd.flow import Flow, handle_message
+from cronjobs.cvd.hyperliquid import handle_trades, stream_trades
 from cronjobs.cvd.storage import owner_connection, restore
 from cronjobs.cvd.kucoin_futures import stream_executions
 
 log = logging.getLogger("cvd")
-SHARD_SIZE = 100  # Operational choice; Classic Futures currently has no topic cap.
+# Operational choice: KuCoin Classic Futures has no topic cap, and Hyperliquid
+# allows 1000 subscriptions from one address.
+SHARD_SIZE = 100
 CHECKPOINT_INTERVAL_SECONDS = 5
 
 
@@ -51,16 +55,32 @@ class CvdCollector:
                 self._loop.call_soon_threadsafe(self._stop.set)
 
 
+UNAVAILABLE_RECHECK_SECONDS = 900
+
+
 async def supervise_cvd(stop: asyncio.Event) -> None:
     """Restart collection failures while the other cronjobs continue."""
     failures = 0
+    unavailable = ""
     while not stop.is_set():
         started = monotonic()
         try:
             await run(stop)
             if stop.is_set():
                 return
-            raise RuntimeError("CVD collection exited unexpectedly")
+            # Only an exchange change ends a run: collect the new one now.
+            unavailable = ""
+            log.info("exchange changed; restarting CVD collection")
+        except NotImplementedError as error:
+            # Not a failure: the configured exchange has no CVD feed. Check
+            # again later, in case the exchange changes back.
+            if str(error) != unavailable:
+                unavailable = str(error)
+                log.info("%s; waiting for the exchange to change", unavailable)
+            try:
+                await asyncio.wait_for(stop.wait(), UNAVAILABLE_RECHECK_SECONDS)
+            except TimeoutError:
+                pass
         except Exception:
             failures = 1 if monotonic() - started >= 60 else min(failures + 1, 6)
             delay = min(60, 2**failures) + random.uniform(0, 1)
@@ -74,11 +94,12 @@ async def supervise_cvd(stop: asyncio.Event) -> None:
 async def run(stop: asyncio.Event) -> None:
     # Never allow SQLAlchemy to reconnect this owner connection after failure.
     async with owner_connection() as connection:
-        flow = Flow(await asyncio.to_thread(load_contracts), time.time_ns())
+        universe = await asyncio.to_thread(load_contracts)
+        flow = Flow(universe.multipliers, time.time_ns(), universe.source)
         await asyncio.to_thread(restore, connection, flow)
         tasks: list[asyncio.Task] = []
         next_refresh = time.time() + 900
-        pending_contracts = None
+        pending: Universe | None = None
         graceful = False
         try:
             while not stop.is_set():
@@ -87,22 +108,28 @@ async def run(stop: asyncio.Event) -> None:
                 flow.tick(now)
                 if now >= next_refresh:
                     try:
-                        pending_contracts = await asyncio.to_thread(load_contracts)
+                        pending = await asyncio.to_thread(load_contracts)
                         next_refresh = now + 900
+                    except NotImplementedError:
+                        # The exchange changed while collecting: save the
+                        # trades since the last checkpoint, then stop.
+                        graceful = True
+                        raise
                     except Exception:
                         log.exception("contract refresh failed")
                         next_refresh = now + 60
-                if (
-                    pending_contracts is not None
-                    and pending_contracts != flow.contracts
-                    and int(now) % 60 < 10
-                ):
+                if pending is not None and pending.source != universe.source:
+                    # Save this exchange's trades; the next run collects the other.
+                    graceful = True
+                    return
+                if pending is not None and pending != universe and int(now) % 60 < 10:
                     for task in tasks:
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
                     tasks = []
                     flow.disconnect(list(flow.contracts), now)
-                    flow.contracts = pending_contracts
+                    universe = pending
+                    flow.contracts = universe.multipliers
                     # Membership changes take effect at the NEXT UTC minute.
                     next_minute = int(now) // 60 * 60 + 60
                     log.info(
@@ -112,12 +139,19 @@ async def run(stop: asyncio.Event) -> None:
                     )
                 if not tasks and flow.contracts:
                     symbols = sorted(flow.contracts)
+                    if universe.source == HYPERLIQUID_SOURCE:
+                        stream = partial(stream_trades, names=universe.names)
+                        ids = {name: symbol for symbol, name in universe.names.items()}
+                        on_message = partial(handle_trades, flow, ids)
+                    else:
+                        stream = stream_executions
+                        on_message = partial(handle_message, flow)
                     tasks = [
                         asyncio.create_task(
-                            stream_executions(
+                            stream(
                                 symbols[i : i + SHARD_SIZE],
                                 stop,
-                                partial(handle_message, flow),
+                                on_message,
                                 flow.disconnect,
                             )
                         )

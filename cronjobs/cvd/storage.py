@@ -12,7 +12,7 @@ from cronjobs.cvd.flow import Bucket, Flow, LATE_SECONDS, Minute
 
 def restore(connection: Connection, flow: Flow) -> None:
     cutoff = flow.started_ns // 60_000_000_000 * 60 - LATE_SECONDS
-    for row in load_cvd_checkpoint(connection, cutoff):
+    for row in load_cvd_checkpoint(connection, flow.source, cutoff):
         flow.last_trade_ns = max(flow.last_trade_ns, row["last_trade_ns"])
         flow.replay_cutoffs[row["symbol"]] = max(
             flow.replay_cutoffs.get(row["symbol"], 0), row["last_trade_ns"]

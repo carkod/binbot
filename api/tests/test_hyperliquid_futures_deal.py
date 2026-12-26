@@ -365,3 +365,100 @@ def test_only_a_stop_past_the_fill_is_an_armed_trail(
     for stop, armed in ((0, False), (100 - direction, False), (100 + direction, True)):
         bot.deal.stop_loss_price = stop
         assert trailing_armed(bot) is armed
+
+
+def test_a_closed_bot_records_the_fees_of_its_own_fills(deal: Any) -> None:
+    """Hyperliquid positions report no commission."""
+    api = deal.futures_api
+    bot = deal.active_bot
+    bot.exchange_id = ExchangeId.HYPERLIQUID
+    bot.status = Status.active
+    bot.deal.current_position_qty = 0
+    bot.deal.closing_qty = 0.00101
+    for order_id, deal_type, side in (
+        ("10", DealType.base_order, "buy"),
+        ("11", DealType.stop_loss, "sell"),
+    ):
+        bot.orders.append(
+            OrderModel(
+                order_id=order_id,
+                order_type="limit",
+                time_in_force="GTC",
+                pair="BTC",
+                timestamp=100_000,
+                order_side=side,
+                qty=0.00101,
+                price=98000,
+                status=OrderStatus.FILLED,
+                deal_type=deal_type,
+            )
+        )
+    api.list_fills = Mock(
+        return_value=[
+            Fill(
+                order_id=order_id,
+                trade_id=trade_id,
+                symbol="BTC",
+                side=OrderSide.sell,
+                size=0.0005,
+                price=98000,
+                fee=fee,
+                time=100_001,
+            )
+            # The last fill belongs to another order on the same market.
+            for order_id, trade_id, fee in (
+                ("10", "1", 0.011),
+                ("11", "2", 0.012),
+                ("99", "3", 5.0),
+            )
+        ]
+    )
+
+    assert deal.finalize_close()
+
+    assert bot.status == Status.completed
+    assert bot.deal.total_commissions == pytest.approx(0.023)
+    api.list_fills.assert_called_once_with("BTC", start_at=40_000)
+
+
+def test_a_bot_stays_open_until_its_fees_are_read(deal: Any) -> None:
+    """A completed bot is never read again, so a failed lookup must be retried."""
+    api = deal.futures_api
+    bot = deal.active_bot
+    bot.exchange_id = ExchangeId.HYPERLIQUID
+    bot.status = Status.active
+    bot.deal.current_position_qty = 0
+    bot.deal.closing_qty = 0.00101
+    bot.orders.append(
+        OrderModel(
+            order_id="11",
+            order_type="limit",
+            time_in_force="GTC",
+            pair="BTC",
+            timestamp=100_000,
+            order_side="sell",
+            qty=0.00101,
+            price=98000,
+            status=OrderStatus.FILLED,
+            deal_type=DealType.stop_loss,
+        )
+    )
+    fill = Fill(
+        order_id="11",
+        trade_id="1",
+        symbol="BTC",
+        side=OrderSide.sell,
+        size=0.00101,
+        price=98000,
+        fee=0.012,
+        time=100_001,
+    )
+    api.list_fills = Mock(side_effect=[TimeoutError("timed out"), [fill]])
+
+    assert not deal.finalize_close()
+    assert bot.status == Status.active
+
+    assert deal.finalize_close()
+    assert bot.status == Status.completed
+    assert bot.deal.total_commissions == pytest.approx(0.012)
+    api.place_futures_stop_limit_order.assert_not_called()

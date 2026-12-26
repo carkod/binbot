@@ -88,6 +88,22 @@ describe("stored symbol CVD", () => {
     }
   });
 
+  it("shows a Hyperliquid perp's notionals in USDC", () => {
+    respond({
+      currentData: {
+        ...result,
+        source: "hyperliquid_futures",
+        symbol: "SOLUSDCM",
+      },
+    });
+
+    render(<SymbolCvdCard symbol="SOLUSDCM" enabled />);
+
+    expect(testingScreen.getByTestId("chart")).toHaveTextContent(
+      "Observed CVD (USDC)",
+    );
+  });
+
   it("loads central history with symbol polling and preserves exact hover values", () => {
     respond({ currentData: result });
     render(<SymbolCvdCard symbol="SOLUSDTM" enabled />);
@@ -139,7 +155,7 @@ describe("stored symbol CVD", () => {
     );
   });
 
-  it.each(["SOLUSDT", "SOL-USDT", "SOLUSDCM"])(
+  it.each(["SOLUSDT", "SOL-USDT", "SOLUSDC"])(
     "reports CVD availability for unsupported symbol %s",
     (symbol) => {
       respond({});

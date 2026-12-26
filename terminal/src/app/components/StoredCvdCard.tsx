@@ -24,6 +24,9 @@ const StoredCvdCard = ({
 
   const changeLabel = "Contract multiplier changed";
 
+  // Hyperliquid trades in USDC; KuCoin's collected contracts in USDT.
+  const currency = result?.source === "hyperliquid_futures" ? "USDC" : "USDT";
+
   const data = useMemo(() => {
     const points = result?.data ?? [];
 
@@ -73,14 +76,14 @@ const StoredCvdCard = ({
         ),
         text: chartPoints.map((point) =>
           point
-            ? `${point.timestamp}<br>Observed CVD: ${point.cvd ?? "Missing"} USDT<br>Buy: ${point.buy ?? "Missing"} USDT<br>Sell: ${point.sell ?? "Missing"} USDT<br>Covered / expected symbols: ${point.covered_symbols} / ${point.expected_symbols ?? "Unknown"}<br>${point.current ? "Current interval (partial)" : point.complete ? "Complete" : "Partial coverage"}${point.universe_changed ? ` · ${changeLabel}` : ""}`
+            ? `${point.timestamp}<br>Observed CVD: ${point.cvd ?? "Missing"} ${currency}<br>Buy: ${point.buy ?? "Missing"} ${currency}<br>Sell: ${point.sell ?? "Missing"} ${currency}<br>Covered / expected symbols: ${point.covered_symbols} / ${point.expected_symbols ?? "Unknown"}<br>${point.current ? "Current interval (partial)" : point.complete ? "Complete" : "Partial coverage"}${point.universe_changed ? ` · ${changeLabel}` : ""}`
             : "",
         ),
         hovertemplate: "%{text}<extra></extra>",
         name: subject,
       },
     ];
-  }, [result, subject, changeLabel]);
+  }, [result, subject, changeLabel, currency]);
 
   const layout = useMemo(
     () => ({
@@ -97,7 +100,7 @@ const StoredCvdCard = ({
       yaxis: {
         autorange: true,
         uirevision: false,
-        title: { text: "Observed CVD (USDT)", standoff: 24 },
+        title: { text: `Observed CVD (${currency})`, standoff: 24 },
         automargin: true,
         zeroline: true,
       },
@@ -112,7 +115,8 @@ const StoredCvdCard = ({
       <Box mb="sm">
         <Title order={5}>Cumulative Volume Delta</Title>
         <Text c="dimmed" mb={0}>
-          Aggressive buy minus sell USDT notional, weighted by traded size.
+          Aggressive buy minus sell {currency} notional, weighted by traded
+          size.
         </Text>
       </Box>
       <Box mih={layout.height}>
