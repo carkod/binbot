@@ -37,6 +37,29 @@ describe("estimated exit PnL", () => {
     },
   );
 
+  it.each([
+    [BotPosition.LONG, 104],
+    [BotPosition.SHORT, 96],
+  ])("values the locked %s stop as a profit", (position, locked) => {
+    const bot = makeBot({
+      position,
+      status: BotStatus.ACTIVE,
+      trailing: false,
+      deal: {
+        ...singleBot.deal,
+        opening_price: 100,
+        stop_loss_price: locked,
+      },
+    });
+
+    // Editing stop_loss cannot move a locked stop, so its preview is ignored.
+    for (const previewStopLossSettings of [false, true]) {
+      expect(
+        estimateBotExitPnl(bot, { previewStopLossSettings }).stopLoss,
+      ).toBeCloseTo(4, 8);
+    }
+  });
+
   it("uses symbol leverage until the bot has an override", () => {
     expect(estimateBotExitPnl(makeBot(), { futuresLeverage: 2 })).toEqual({
       stopLoss: expect.closeTo(-13, 8),

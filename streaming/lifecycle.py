@@ -33,6 +33,7 @@ from api.deals.futures.utils import (
     closed_candle_atr,
     should_refresh_trailing_stop_loss,
     stop_loss_base_price,
+    trailing_armed,
 )
 from api.tools.price_grid import (
     ceil_decimal,
@@ -51,24 +52,6 @@ from streaming.strategies.base import (
     LifecycleContext,
     LifecycleExitKind,
 )
-
-
-def calculate_trailing_stop_price(
-    *,
-    current_price: float,
-    opening_price: float,
-    trailing_deviation: float,
-    direction: int,
-    tick_size: float,
-    floor_at_entry: bool,
-) -> float:
-    return protective_stop_price(
-        current_price,
-        trailing_deviation,
-        direction,
-        tick_size,
-        floor_at=opening_price if floor_at_entry else None,
-    )
 
 
 class Lifecycle:
@@ -179,7 +162,7 @@ class Lifecycle:
         parameters_changed = bool(configuration_fields)
         stop_price_changed = (
             update.trailing_stop_price is not None
-            and update.trailing_stop_price != bot.deal.trailing_stop_loss_price
+            and update.trailing_stop_price != bot.deal.stop_loss_price
         )
         if not parameters_changed and not stop_price_changed:
             if signal.log_messages:
@@ -193,10 +176,17 @@ class Lifecycle:
             # Same path as a terminal or agent save: activate the deal again.
             self.execution.active_bot = self.execution.open_deal()
         if stop_price_changed and update.trailing_stop_price is not None:
-            self.execution.active_bot.deal.trailing_stop_loss_price = (
-                update.trailing_stop_price
-            )
-            self.execution.place_trailing_stop_loss()
+            deal = self.execution.active_bot.deal
+            # The activation above can leave a tighter stop than the strategy's.
+            if (
+                deal.stop_loss_price == 0
+                or (update.trailing_stop_price - deal.stop_loss_price)
+                * self.execution._direction_multiplier()
+                > 0
+            ):
+                deal.stop_loss_price = update.trailing_stop_price
+                self.execution.recompute_derived_prices()
+                self.execution.place_trailing_stop_loss()
         self.execution.controller.save(
             self.execution.active_bot,
             configuration_fields=configuration_fields,
@@ -479,6 +469,89 @@ class Lifecycle:
         self.execution.active_bot = BotModel.dump_from_table(created)
         return self.execution.active_bot
 
+    def execute_stop_loss(self, completed_candles: list) -> BotModel | None:
+        """Close at market when the native stop-limit missed.
+
+        Stop loss and trailing stop are exchange-native stop-limit orders. The
+        bot only acts when a closed candle settles beyond the limit price.
+        """
+        intent = self.execution.active_bot.deal.conditional_close_order
+        if (
+            intent is None
+            or not completed_candles
+            or not self.execution.stop_limit_missed(
+                float(completed_candles[-1][4]), int(completed_candles[-1][6])
+            )
+        ):
+            return None
+        self.execution.controller.update_logs(
+            f"Closed candle settled beyond the stop-limit price of the "
+            f"{intent.deal_type.value} stop at {intent.stop_price}; "
+            "closing the position at market.",
+            self.execution.active_bot,
+        )
+        return self.execution.close_all(deal_type=intent.deal_type, market_only=True)
+
+    def execute_trailing(self, current_price: float) -> None:
+        """Arm the trailing stop, then ratchet it as the price breaks the trigger.
+
+        A locked stop stays protected even after trailing is switched off.
+        """
+        self.execution.reconcile_trailing_stop_loss()
+
+        bot = self.execution.active_bot
+        if not bot.trailing or bot.deal.opening_price <= 0:
+            return
+
+        direction = self.execution._direction_multiplier()
+        precision = self.execution.price_precision
+        armed = trailing_armed(bot)
+        # The trigger is measured from the entry, then from each locked stop.
+        reference_price = bot.deal.stop_loss_price if armed else bot.deal.opening_price
+        trailing_price = round_numbers(
+            reference_price * (1 + direction * (bot.trailing_profit / 100)),
+            precision,
+        )
+        bot.deal.trailing_profit_price = trailing_price
+        if (current_price - trailing_price) * direction < 0:
+            return
+
+        new_stop = protective_stop_price(
+            current_price,
+            bot.trailing_deviation,
+            direction,
+            resolve_tick_size(self.execution.contract_spec.tick_size, precision),
+        )
+        old_stop = bot.deal.stop_loss_price
+        # Keep the next trailing trigger ahead of the current price move.
+        bot.deal.trailing_profit_price = round_numbers(
+            current_price * (1 + direction * (bot.trailing_profit / 100)),
+            precision,
+        )
+
+        # A trail only arms, or moves, to a stop that locks in a profit.
+        if (
+            new_stop - bot.deal.opening_price
+        ) * direction > 0 and should_refresh_trailing_stop_loss(
+            current_stop_price=old_stop if armed else 0,
+            new_stop_price=new_stop,
+            direction=direction,
+            last_replace_ts_ms=self.execution.last_trailing_stop_replace_ts_ms(),
+        ):
+            bot.deal.stop_loss_price = new_stop
+            self.execution.place_trailing_stop_loss()
+
+        bot = self.execution.active_bot
+        if bot.deal.stop_loss_price != old_stop:
+            bot.add_log(
+                f"Updated trailing stop to {bot.deal.stop_loss_price} on the exchange."
+            )
+        if bot.deal.trailing_profit_price != trailing_price:
+            bot.add_log(
+                f"Updated trailing_profit_price to {bot.deal.trailing_profit_price}."
+            )
+        self.execution.controller.save(bot)
+
     def exit(self, close_price: float) -> BotModel:
         """
         Exit logic for futures positions.
@@ -538,26 +611,9 @@ class Lifecycle:
                 now_ms=now_ms,
             )
 
-        # Stop loss and trailing stop are KuCoin-native stop-limit orders.
-        # The bot only acts when a closed candle settles beyond the limit
-        # price: the stop-limit missed and the position needs a market close.
-        intent = self.execution.active_bot.deal.conditional_close_order
-        if (
-            intent is not None
-            and completed_candles
-            and self.execution.stop_limit_missed(
-                float(completed_candles[-1][4]), int(completed_candles[-1][6])
-            )
-        ):
-            self.execution.controller.update_logs(
-                f"Closed candle settled beyond the stop-limit price of the "
-                f"{intent.deal_type.value} stop at {intent.stop_price}; "
-                "closing the position at market.",
-                self.execution.active_bot,
-            )
-            return self.execution.close_all(
-                deal_type=intent.deal_type, market_only=True
-            )
+        closed_bot = self.execute_stop_loss(completed_candles)
+        if closed_bot is not None:
+            return closed_bot
 
         position_name = getattr(
             self.execution.active_bot.position,
@@ -662,117 +718,12 @@ class Lifecycle:
                 ),
             )
 
-        # Trailing profit (price going down)
+        self.execute_trailing(current_price)
         if (
-            self.execution.active_bot.trailing
-            and self.execution.active_bot.deal.opening_price > 0
+            self.execution.active_bot.status == Status.completed
+            or self.execution.awaiting_close_confirmation()
         ):
-            if self.execution.active_bot.deal.trailing_stop_loss_price != 0:
-                self.execution.reconcile_trailing_stop_loss()
-
-            # First activation: derive the next trailing trigger from entry or the last trailing stop.
-            if self.execution.active_bot.deal.trailing_stop_loss_price == 0:
-                trailing_price = self.execution.active_bot.deal.opening_price * (
-                    1 + direction * (self.execution.active_bot.trailing_profit / 100)
-                )
-                trailing_price = round_numbers(
-                    trailing_price, self.execution.price_precision
-                )
-            else:
-                # Advance the trailing trigger in the profitable direction.
-                trailing_price = (
-                    self.execution.active_bot.deal.trailing_stop_loss_price
-                    * (
-                        1
-                        + direction * (self.execution.active_bot.trailing_profit / 100)
-                    )
-                )
-                trailing_price = round_numbers(
-                    trailing_price, self.execution.price_precision
-                )
-
-            self.execution.active_bot.deal.trailing_profit_price = round_numbers(
-                trailing_price, self.execution.price_precision
-            )
-            if (current_price - trailing_price) * direction >= 0:
-                new_take_profit = current_price * (
-                    1 + direction * ((self.execution.active_bot.trailing_profit) / 100)
-                )
-                update = evaluation.signal.parameter_update
-                new_trailing_stop_loss = calculate_trailing_stop_price(
-                    current_price=current_price,
-                    opening_price=self.execution.active_bot.deal.opening_price,
-                    trailing_deviation=self.execution.active_bot.trailing_deviation,
-                    direction=direction,
-                    tick_size=resolve_tick_size(
-                        self.execution.contract_spec.tick_size,
-                        self.execution.price_precision,
-                    ),
-                    floor_at_entry=(
-                        update.trailing_stop_floor_at_entry
-                        if update is not None
-                        else False
-                    ),
-                )
-
-                # Avoid duplicate logs
-                old_trailing_profit_price = (
-                    self.execution.active_bot.deal.trailing_profit_price
-                )
-                old_trailing_stop_loss = (
-                    self.execution.active_bot.deal.trailing_stop_loss_price
-                )
-
-                # Keep the next trailing trigger ahead of the current price move.
-                self.execution.active_bot.deal.trailing_profit_price = round_numbers(
-                    new_take_profit, self.execution.price_precision
-                )
-
-                # Bot is not able to break ceiling profit
-                # so time to close with net profit
-                stop_is_profitable = (
-                    new_trailing_stop_loss
-                    - self.execution.active_bot.deal.opening_price
-                ) * direction
-                floor_at_entry = (
-                    update.trailing_stop_floor_at_entry if update is not None else False
-                )
-                if (
-                    stop_is_profitable > 0
-                    or (floor_at_entry and stop_is_profitable == 0)
-                ) and should_refresh_trailing_stop_loss(
-                    current_stop_price=self.execution.active_bot.deal.trailing_stop_loss_price,
-                    new_stop_price=new_trailing_stop_loss,
-                    direction=direction,
-                    last_replace_ts_ms=self.execution.last_trailing_stop_replace_ts_ms(),
-                ):
-                    self.execution.active_bot.deal.trailing_stop_loss_price = (
-                        new_trailing_stop_loss
-                    )
-                    self.execution.place_trailing_stop_loss()
-
-                if (
-                    old_trailing_stop_loss
-                    != self.execution.active_bot.deal.trailing_stop_loss_price
-                ):
-                    self.execution.active_bot.add_log(
-                        f"Updated trailing_stop_loss_price to {self.execution.active_bot.deal.trailing_stop_loss_price} and set trailing stop loss (stop loss in Kucoin)"
-                    )
-
-                if (
-                    old_trailing_profit_price
-                    != self.execution.active_bot.deal.trailing_profit_price
-                ):
-                    self.execution.active_bot.add_log(
-                        f"Updated trailing_profit_price to {round_numbers(self.execution.active_bot.deal.trailing_profit_price, self.execution.price_precision)} and set trailing profit (profit in Kucoin)"
-                    )
-
-                self.execution.controller.save(self.execution.active_bot)
-                if (
-                    self.execution.active_bot.status == Status.completed
-                    or self.execution.awaiting_close_confirmation()
-                ):
-                    return self.execution.active_bot
+            return self.execution.active_bot
 
         exit_intent = evaluation.signal.exit_intent
         if (

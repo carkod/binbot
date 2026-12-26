@@ -275,7 +275,6 @@ class ApiDb:
             opening_timestamp=0,
             current_price=0,
             take_profit_price=0.02333,
-            trailing_stop_loss_price=0,
             trailing_profit_price=0,
             stop_loss_price=0,
             margin_loan_id=0,

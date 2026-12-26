@@ -203,7 +203,7 @@ def test_refined_trail_must_be_profitable_and_on_the_protective_side(stop):
 
 def test_refined_swing_never_loosens_an_existing_trail():
     context = _confirmed_lower_high_context()
-    context.bot.deal.trailing_stop_loss_price = 96.0
+    context.bot.deal.stop_loss_price = 96.0
     assert TopGainerShortLifecycleStrategy().signal(context).parameter_update is None
 
 
@@ -252,6 +252,8 @@ def test_top_gainer_short_places_refined_stop_through_native_exchange_path():
         active_bot=context.bot,
         open_deal=update,
         place_trailing_stop_loss=place,
+        recompute_derived_prices=Mock(),
+        _direction_multiplier=lambda: -1,
         controller=types.SimpleNamespace(save=save),
     )
     lifecycle._apply_strategy_signal(
@@ -259,7 +261,7 @@ def test_top_gainer_short_places_refined_stop_through_native_exchange_path():
             policy=TopGainerShortLifecycleStrategy.policy, signal=signal
         )
     )
-    assert context.bot.deal.trailing_stop_loss_price == 97.0
+    assert context.bot.deal.stop_loss_price == 97.0
     update.assert_called_once_with()
     place.assert_called_once_with()
     save.assert_called_once_with(

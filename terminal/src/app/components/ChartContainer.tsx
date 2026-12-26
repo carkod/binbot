@@ -128,6 +128,8 @@ const ChartContainer: FC<{
       const editable =
         bot.status !== BotStatus.COMPLETED &&
         Boolean(field) &&
+        // A locked stop has no deviation to edit once trailing is off.
+        (field !== "trailing_deviation" || bot.trailing) &&
         (line.id !== "base_order" || entryEditable);
 
       const percentageReference =

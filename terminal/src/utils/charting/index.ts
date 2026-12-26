@@ -1,5 +1,6 @@
 import spotTrading from "./spot-strategy.service";
 import marginTrading from "./margin-short.service";
+import { isTrailingArmed } from "./editing";
 import { type Bot } from "../../features/bots/botInitialState";
 import { type TimescaleMark } from "./index.d";
 import { BotPosition, BotStatus, EntryMode, DealType } from "../enums";
@@ -45,6 +46,24 @@ export function updateOrderLines(
       previewStopLossSettings,
       previewTrailingDeviationSettings,
     );
+  }
+
+  // An armed trail is the only stop, also after trailing is switched off.
+  if (isTrailingArmed(bot)) {
+    totalOrderLines = totalOrderLines.filter((line) => line.id !== "stop_loss");
+
+    if (!totalOrderLines.some((line) => line.id === "trailing_stop_loss")) {
+      totalOrderLines.push({
+        id: "trailing_stop_loss",
+        text: bot.trailing
+          ? `Trailing stop loss -${bot.trailing_deviation}%`
+          : "Locked stop loss",
+        tooltip: [bot.status, " The stop that protects the position"],
+        quantity: `${bot.deal.opening_qty} ${bot.quote_asset}`,
+        price: bot.deal.stop_loss_price,
+        color: dealColors.trailing_stop_loss,
+      });
+    }
   }
 
   if (bot.status === BotStatus.COMPLETED && bot.deal.closing_price > 0) {

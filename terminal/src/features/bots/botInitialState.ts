@@ -10,7 +10,6 @@ import {
 export interface Deal {
   base_order_size: number;
   current_price?: number;
-  trailing_stop_loss_price?: number;
   trailing_profit_price?: number;
   take_profit_price?: number;
   stop_loss_price?: number;
@@ -109,7 +108,6 @@ export const singleBot: Bot = {
   deal: {
     base_order_size: 0,
     current_price: 0,
-    trailing_stop_loss_price: 0,
     trailing_profit_price: 0,
     take_profit_price: 0,
     stop_loss_price: 0,

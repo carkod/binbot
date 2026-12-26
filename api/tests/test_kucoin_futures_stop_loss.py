@@ -126,13 +126,16 @@ def _done_order(
 def _make_deal(
     *,
     stop_loss: float = 2.0,
-    stop_loss_price: float = 98.0,
+    stop_loss_price: float | None = None,
     trailing_stop_loss_price: float = 0.0,
     recovery_source: bool = False,
     orders: list | None = None,
     position: Position = Position.long,
 ) -> Any:
     """Build a FuturesPositionDeal stub with no exchange / DB side effects."""
+    if stop_loss_price is None:
+        # A stop loss sits on the loss side of the 100.0 fill.
+        stop_loss_price = 102.0 if position == Position.short else 98.0
     deal = cast(Any, FuturesPositionDeal.__new__(FuturesPositionDeal))
     deal.price_precision = 2
     deal.exchange_symbol = "BEATUSDTM"
@@ -147,10 +150,13 @@ def _make_deal(
         if recovery_source
         else None,
         deal=DealModel(
-            opening_price=100.0,
+            # An armed trail sits past the fill, on the profit side.
+            opening_price=trailing_stop_loss_price
+            - 9 * (-1 if position == Position.short else 1)
+            if trailing_stop_loss_price
+            else 100.0,
             opening_qty=1,
-            stop_loss_price=stop_loss_price,
-            trailing_stop_loss_price=trailing_stop_loss_price,
+            stop_loss_price=trailing_stop_loss_price or stop_loss_price,
         ),
     )
     if orders is not None:
@@ -664,7 +670,7 @@ def test_place_trailing_stop_loss_adopts_tighter_exchange_stop_for_short():
     FuturesPositionDeal.place_trailing_stop_loss(deal)
 
     assert calls == []
-    assert deal.active_bot.deal.trailing_stop_loss_price == 97.0
+    assert deal.active_bot.deal.stop_loss_price == 97.0
 
 
 def test_place_trailing_stop_loss_cancels_only_tracked_trailing_order():
@@ -1432,7 +1438,7 @@ def test_trailing_stop_resizes_after_scale_in_even_during_replace_cooldown(posit
     assert placed[0]["price"] > 0
     # Quantity replacement preserves a tighter manually adjusted stop.
     assert placed[0]["stop_price"] == exchange_price
-    assert deal.active_bot.deal.trailing_stop_loss_price == exchange_price
+    assert deal.active_bot.deal.stop_loss_price == exchange_price
 
 
 @pytest.mark.parametrize("fill_price", [0, 104])

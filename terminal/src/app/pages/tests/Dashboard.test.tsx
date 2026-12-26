@@ -50,6 +50,13 @@ vi.mock("../../../features/balanceApiSlice", () => ({
   })),
 }));
 
+vi.mock("../../../features/autotradeApiSlice", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useGetSettingsQuery: vi.fn(() => ({
+    data: { exchange_id: "hyperliquid" },
+  })),
+}));
+
 vi.mock("../../../features/bots/botsApiSlice", () => ({
   useGetBotsQuery: vi.fn(() => ({
     data: {
@@ -159,7 +166,7 @@ describe("Dashboard page", () => {
     expect(market).toContainElement(rtlScreen.getByText("BitcoinPriceCard"));
     for (const name of ["Account overview", "Market analysis"]) {
       expect(
-        rtlScreen.getByRole("heading", { name, level: 2 }).parentElement,
+        rtlScreen.getByRole("heading", { name, level: 2 }).closest("section"),
       ).toHaveAttribute("aria-labelledby");
     }
   });
@@ -230,6 +237,15 @@ describe("Dashboard page", () => {
 
     expect(rtlScreen.getByText("PortfolioBenchmarkChart")).toBe(chart);
     expect(reveal).toHaveStyle({ opacity: "1", transform: "none" });
+  });
+
+  it("shows the autotrade exchange beside the account overview", () => {
+    renderDashboard();
+
+    expect(
+      rtlScreen.getByRole("heading", { name: "Account overview" })
+        .parentElement,
+    ).toHaveTextContent("hyperliquid");
   });
 
   it("renders loading spinners inside each card without a page overlay", () => {

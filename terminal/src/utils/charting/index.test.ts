@@ -25,7 +25,7 @@ function completedTrailingFuturesLong(): Bot {
       closing_price: 0.0103,
       closing_qty: 6,
       trailing_profit_price: 0.01214,
-      trailing_stop_loss_price: 0.0103,
+      stop_loss_price: 0.012,
     },
   };
 }
@@ -83,7 +83,7 @@ describe("chart order lines", () => {
         ...singleBot.deal!,
         opening_price: 100,
         trailing_profit_price: 103,
-        trailing_stop_loss_price: 101,
+        stop_loss_price: 101,
       },
     };
 
@@ -118,6 +118,36 @@ describe("chart order lines", () => {
       shortPreview.find((line) => line.id === "trailing_profit")?.text,
     ).toBe("Trail profit 5%");
   });
+
+  it.each([
+    [BotPosition.LONG, 104],
+    [BotPosition.SHORT, 96],
+  ])(
+    "shows the locked %s stop after trailing is switched off",
+    (position, locked) => {
+      const bot: Bot = {
+        ...singleBot,
+        market_type: MarketType.FUTURES,
+        position,
+        status: BotStatus.ACTIVE,
+        fiat_order_size: 25,
+        trailing: false,
+        stop_loss: 3,
+        deal: {
+          ...singleBot.deal!,
+          opening_price: 100,
+          stop_loss_price: locked,
+        },
+      };
+
+      const lines = updateOrderLines(bot, 100);
+
+      expect(lines.find((line) => line.id === "stop_loss")).toBeUndefined();
+      expect(
+        lines.find((line) => line.id === "trailing_stop_loss"),
+      ).toMatchObject({ text: "Locked stop loss", price: locked });
+    },
+  );
 
   it("omits cancelled orders from timescale marks", () => {
     const orders = ["CANCELED", "CANCELLED", "FILLED"].map((status) => ({
@@ -233,7 +263,7 @@ describe("chart order lines", () => {
       0.01214,
     );
     expect(lines.find((line) => line.id === "trailing_stop_loss")?.price).toBe(
-      0.0103,
+      0.012,
     );
   });
 
@@ -242,7 +272,7 @@ describe("chart order lines", () => {
 
     const unarmed: Bot = {
       ...bot,
-      deal: { ...bot.deal, trailing_stop_loss_price: 0 },
+      deal: { ...bot.deal, stop_loss_price: 0 },
     };
 
     const shortUnarmed: Bot = {

@@ -22,6 +22,7 @@ from pybinbot import (
     FuturesBalance,
     FuturesPosition,
     MarketType,
+    OrderBase,
     OrderModel,
     OrderSide,
     OrderStatus,
@@ -33,6 +34,7 @@ from pybinbot import (
 
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
 from api.deals.futures.futures_deal import FuturesPositionDeal
+from api.deals.futures.utils import trailing_armed
 
 # BTC on Hyperliquid: 5 size decimals, so one decimal of price.
 BTC = ContractSpec(
@@ -215,3 +217,151 @@ def test_a_position_that_hyperliquid_settles_completes_the_bot(deal: Any) -> Non
         (DealType.stop_loss, OrderStatus.CANCELED),
         (DealType.panic_close, OrderStatus.FILLED),
     ]
+
+
+def armed_deal(deal: Any, position: Position) -> tuple[Any, float]:
+    """A filled 100.0 entry whose trail has locked 4% of profit."""
+    short = position == Position.short
+    locked = 96.0 if short else 104.0
+    exit_side = OrderSide.buy if short else OrderSide.sell
+    api = deal.futures_api
+    bot = deal.active_bot
+    bot.position = position
+    bot.status = Status.active
+    bot.trailing = True
+    bot.trailing_profit = 3
+    bot.trailing_deviation = 2
+    bot.deal.opening_price = 100
+    bot.deal.current_position_qty = 0.5
+    bot.deal.stop_loss_price = locked
+    bot.orders = [
+        OrderModel(
+            order_id=order_id,
+            order_type="limit",
+            time_in_force="GTC",
+            pair="BTC",
+            timestamp=1,
+            order_side=side,
+            qty=0.5,
+            price=price,
+            stop_price=stop_price,
+            requested_qty=0.5,
+            status=status,
+            deal_type=deal_type,
+        )
+        for order_id, side, price, stop_price, status, deal_type in (
+            ("1", "buy", 100, 0, OrderStatus.FILLED, DealType.base_order),
+            (
+                "2",
+                exit_side.value,
+                0,
+                locked,
+                OrderStatus.NEW,
+                DealType.trailing_profit,
+            ),
+        )
+    ]
+    bot.orders[1].qty = 0
+    api.position = FuturesPosition(
+        symbol="BTC", side=position, quantity=0.5, entry_price=100
+    )
+    api.stops = [
+        ProtectiveOrder(
+            order_id="2",
+            symbol="BTC",
+            side=exit_side,
+            size=0.5,
+            trigger_price=locked,
+            trigger_direction=StopDirection.up if short else StopDirection.down,
+            reduce_only=True,
+        )
+    ]
+    # The price has not moved past the locked stop's 2% deviation.
+    api.get_ticker_price = Mock(return_value=95.0 if short else 105.0)
+    api.get_order = Mock(return_value=None)
+    api.get_order_execution = Mock(return_value=(0, 0, 0))
+
+    def cancel(symbol: str, order_ids: list[str]) -> list[str]:
+        api.stops = [stop for stop in api.stops if stop.order_id not in order_ids]
+        return order_ids
+
+    api.cancel_protective_orders = Mock(side_effect=cancel)
+    api.place_futures_stop_limit_order.return_value = OrderBase(
+        order_id="3",
+        order_type="limit",
+        time_in_force="GTC",
+        pair="BTC",
+        timestamp=2,
+        order_side=exit_side.value,
+        qty=0,
+        price=0,
+        status=OrderStatus.NEW,
+        deal_type=DealType.trailing_profit,
+    )
+    return api, locked
+
+
+@pytest.mark.parametrize("position", [Position.long, Position.short])
+@pytest.mark.parametrize("field, value", [("stop_loss", 5), ("trailing_deviation", 4)])
+def test_a_deal_update_keeps_the_locked_stop_on_the_exchange(
+    deal: Any, position: Position, field: str, value: float
+) -> None:
+    api, locked = armed_deal(deal, position)
+    setattr(deal.active_bot, field, value)
+
+    result = deal.open_deal()
+
+    assert result.deal.stop_loss_price == locked
+    api.cancel_protective_orders.assert_not_called()
+    api.place_futures_stop_limit_order.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "position, tightened", [(Position.long, 104.4), (Position.short, 95.5)]
+)
+def test_a_tighter_deviation_moves_the_locked_stop_on_the_exchange(
+    deal: Any, position: Position, tightened: float
+) -> None:
+    api, _ = armed_deal(deal, position)
+    deal.active_bot.trailing_deviation = 0.5
+
+    result = deal.open_deal()
+
+    assert result.deal.stop_loss_price == tightened
+    api.cancel_protective_orders.assert_called_once_with("BTC", ["2"])
+    placed = api.place_futures_stop_limit_order.call_args.kwargs
+    assert placed["stop_price"] == tightened
+    # The saved next trigger is 3% past the tightened stop, not the old one.
+    assert result.deal.trailing_profit_price == (
+        107.5 if position == Position.long else 92.6
+    )
+
+
+@pytest.mark.parametrize("position", [Position.long, Position.short])
+def test_switching_trailing_off_keeps_the_locked_stop(
+    deal: Any, position: Position
+) -> None:
+    api, locked = armed_deal(deal, position)
+    deal.active_bot.trailing = False
+    deal.active_bot.take_profit = 10
+
+    result = deal.open_deal()
+
+    assert result.deal.stop_loss_price == locked
+    api.cancel_protective_orders.assert_not_called()
+    # Only the fixed take profit is added.
+    api.place_futures_stop_limit_order.assert_called_once()
+
+
+@pytest.mark.parametrize("position", [Position.long, Position.short])
+def test_only_a_stop_past_the_fill_is_an_armed_trail(
+    deal: Any, position: Position
+) -> None:
+    direction = -1 if position == Position.short else 1
+    bot = deal.active_bot
+    bot.position = position
+    bot.deal.opening_price = 100
+
+    for stop, armed in ((0, False), (100 - direction, False), (100 + direction, True)):
+        bot.deal.stop_loss_price = stop
+        assert trailing_armed(bot) is armed

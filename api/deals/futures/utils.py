@@ -130,6 +130,22 @@ def stop_loss_base_price(bot: BotModel) -> float:
     return fill_price
 
 
+def trailing_armed(bot: BotModel) -> bool:
+    """True when `deal.stop_loss_price` is the trailing stop.
+
+    A budgeted stop loss is always on the loss side of the fill (see
+    `stop_loss_base_price`) and a trail only arms in profit, so the side of
+    the fill that the stop is on tells them apart.
+    """
+    deal = bot.deal
+    if deal.opening_price <= 0 or deal.stop_loss_price <= 0:
+        return False
+    profit = (deal.stop_loss_price - deal.opening_price) * position_direction(
+        bot.position
+    )
+    return profit > 0
+
+
 def trailing_stop_replace_on_cooldown(last_replace_ts_ms: int | None) -> bool:
     """The trailing stop was replaced too recently to replace it again."""
     if not last_replace_ts_ms or last_replace_ts_ms <= 0:

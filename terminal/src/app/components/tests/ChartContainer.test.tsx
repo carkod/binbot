@@ -76,7 +76,7 @@ it("updates active bot order lines on blur and when saved prices arrive", () => 
       opening_price: 100,
       current_price: 100,
       trailing_profit_price: 103,
-      trailing_stop_loss_price: 101,
+      stop_loss_price: 101,
     },
   };
 
@@ -118,7 +118,7 @@ it("updates active bot order lines on blur and when saved prices arrive", () => 
           deal: {
             ...bot.deal,
             trailing_profit_price: 105,
-            trailing_stop_loss_price: 0,
+            stop_loss_price: 0,
           },
         },
       }),

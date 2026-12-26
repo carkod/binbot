@@ -7,7 +7,6 @@ mock_deal_data = {
     "base_order_size": 15.0,
     "current_price": 0.0,
     "take_profit_price": 0.0,
-    "trailing_stop_loss_price": 0.0,
     "trailing_profit_price": 0.0,
     "stop_loss_price": 0.0,
     "total_interests": 0.0,

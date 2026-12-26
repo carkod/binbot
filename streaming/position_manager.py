@@ -6,7 +6,6 @@ from pybinbot import (
 
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.tables.bot_table import BotTable
-from api.deals.gateway import DealGateway
 from api.deals.futures.futures_deal import FuturesPositionDeal
 from streaming.apex_flow_closing import ApexFlowClose
 from streaming.base import BaseStreaming
@@ -47,28 +46,20 @@ class PositionManager:
 
         self.current_bot = self.base_streaming.get_current_bot(self.symbol)
         bot = self.current_bot
-        db_table = BotTable
 
-        if bot is None:
+        # Only futures bots have a lifecycle.
+        if bot is None or bot.market_type != MarketType.FUTURES:
             return
 
-        if bot.market_type == MarketType.FUTURES:
-            controller = self.base_streaming.bot_controller
-            execution = FuturesPositionDeal(
-                bot=bot,
-                db_table=db_table,
-                futures_api=self.base_streaming.futures_api,
-                controller=controller,
-                symbols_crud=self.base_streaming.symbols_crud,
-                interval_ms=self.base_streaming.interval.get_ms(),
-            )
-            Lifecycle(
-                execution=execution,
-                base_streaming=self.base_streaming,
-            ).process_tick()
-            return
-
-        DealGateway(
+        execution = FuturesPositionDeal(
             bot=bot,
-            db_table=db_table,
-        ).deal_exit_orchestration(0, 0)
+            db_table=BotTable,
+            futures_api=self.base_streaming.futures_api,
+            controller=self.base_streaming.bot_controller,
+            symbols_crud=self.base_streaming.symbols_crud,
+            interval_ms=self.base_streaming.interval.get_ms(),
+        )
+        Lifecycle(
+            execution=execution,
+            base_streaming=self.base_streaming,
+        ).process_tick()

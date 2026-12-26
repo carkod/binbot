@@ -1,14 +1,17 @@
 import {
+  Badge,
   Box,
   Card,
   Divider,
   Grid,
+  Group,
   SimpleGrid,
   Text,
   Title,
 } from "@mantine/core";
 import { motion } from "motion/react";
 import { type FC } from "react";
+import { useGetSettingsQuery } from "../../features/autotradeApiSlice";
 import {
   useGetBalanceQuery,
   useGetBenchmarkQuery,
@@ -33,6 +36,8 @@ import { useFilteredFuturesRankings } from "../hooks/useFilteredFuturesRankings"
 import { usePortfolioPnlDetails } from "../hooks/usePortfolioPnlDetails";
 
 export const DashboardPage: FC<{}> = () => {
+  const { data: autotradeSettings } = useGetSettingsQuery();
+
   const { data: accountData, isLoading: loadingEstimates } =
     useGetBalanceQuery();
 
@@ -78,16 +83,20 @@ export const DashboardPage: FC<{}> = () => {
         mb={48}
         component="section"
       >
-        <Title
-          id="account-overview-heading"
-          order={2}
-          mt={0}
-          mb={24}
-          c="dimmed"
-          size="h4"
-        >
-          Account overview
-        </Title>
+        <Group gap="sm" mb={24}>
+          <Title
+            id="account-overview-heading"
+            order={2}
+            m={0}
+            c="dimmed"
+            size="h4"
+          >
+            Account overview
+          </Title>
+          {autotradeSettings && (
+            <Badge variant="light">{autotradeSettings.exchange_id}</Badge>
+          )}
+        </Group>
         <Grid>
           <Grid.Col span={{ base: 12, lg: 3 }}>
             {loadingEstimates ? (

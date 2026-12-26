@@ -102,11 +102,7 @@ class TopGainerShortLifecycleStrategy(BaseLifecycleStrategy):
         if protection is None:
             return default_signal
         stop_price = protection.stop_price
-        current_stop = (
-            bot.deal.trailing_stop_loss_price
-            if bot.deal.trailing_stop_loss_price > 0
-            else bot.deal.stop_loss_price
-        )
+        current_stop = bot.deal.stop_loss_price
         if (
             stop_price <= context.current_price
             or stop_price >= bot.deal.opening_price
