@@ -9,7 +9,8 @@ const SymbolCvdCard = ({
   symbol: string;
   enabled: boolean;
 }) => {
-  const supportsCvd = symbol.toUpperCase().endsWith("USDTM");
+  // Binbot collects KuCoin USDT futures and Hyperliquid USDC perps.
+  const supportsCvd = /USD[TC]M$/.test(symbol.toUpperCase());
 
   const { currentData, isFetching, isError, error } = useCvdSymbolQuery(
     symbol,

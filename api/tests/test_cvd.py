@@ -1,10 +1,13 @@
 """Execution, coverage and persistence contracts for the central collector."""
 
+import asyncio
 import os
 from datetime import datetime, timezone
+from contextlib import asynccontextmanager
 from functools import partial
 from importlib import import_module
 from time import perf_counter
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from alembic.migration import MigrationContext
@@ -18,12 +21,18 @@ from sqlmodel import Session
 
 from api.charts.routes import charts_blueprint
 from api.databases.crud.cvd_crud import query_cvd_symbol
-from api.databases.tables.cvd_table import SOURCE, CvdBucketTable
+from api.databases.tables.cvd_table import (
+    HYPERLIQUID_SOURCE,
+    KUCOIN_SOURCE,
+    CvdBucketTable,
+)
 from api.databases.tables.autotrade_table import AutotradeTable
 from pybinbot import ExchangeId
 from api.databases.utils import get_session
-from cronjobs.cvd.contracts import discover_contracts, load_contracts
+from cronjobs.cvd import collector
+from cronjobs.cvd.contracts import Universe, discover_contracts, load_contracts
 from cronjobs.cvd.flow import Flow, handle_message
+from cronjobs.cvd.hyperliquid import handle_trades, stream_trades
 from api.databases.crud.cvd_crud import acquire_cvd_owner, save_cvd_checkpoint
 from cronjobs.cvd.storage import restore
 from cronjobs.cvd.kucoin_futures import stream_executions
@@ -286,9 +295,9 @@ def test_cvd_load_keeps_usdtm_subscriptions_independent_of_autotrade_quote(
         patch("cronjobs.cvd.contracts.public_request", return_value=contracts),
     ):
         connection = engine.connect.return_value.__enter__.return_value
-        connection.execute.return_value.scalars.return_value = {"SOLUSDTM", "SOLUSDCM"}
+        connection.execute.return_value = [("SOLUSDTM", None), ("SOLUSDCM", None)]
 
-        assert load_contracts() == {"SOLUSDTM": 0.1}
+        assert load_contracts().multipliers == {"SOLUSDTM": 0.1}
 
 
 @pytest.fixture
@@ -688,7 +697,7 @@ def save_symbol_minute(
     minute,
     *,
     symbol="SOLUSDTM",
-    source=SOURCE,
+    source=KUCOIN_SOURCE,
     buy=0,
     sell=0,
     covered=True,
@@ -750,7 +759,7 @@ def test_symbol_cvd_uses_own_notional_coverage_and_multiplier_history(cvd_engine
     assert current["cvd"] == 96 and current["current"] and current["gap"]
     assert not current["universe_changed"]
     assert result["reset_at"].timestamp() == START
-    assert result["source"] == SOURCE and result["symbol"] == "SOLUSDTM"
+    assert result["source"] == KUCOIN_SOURCE and result["symbol"] == "SOLUSDTM"
     assert result["partial"] and not result["stale"]
 
 
@@ -823,8 +832,6 @@ def test_symbol_api_validates_bounds_normalizes_symbol_and_returns_saved_data(
     [
         "symbol=SOLUSDT",
         "symbol=SOL-USDT",
-        "symbol=SOLUSDCM",
-        "symbol=XBTUSDCM",
         "symbol=SOLUSDTM&market_type=SPOT",
         "symbol=SOLUSDTM&market_type=MARGIN",
     ],
@@ -847,5 +854,278 @@ def test_symbol_cvd_reports_data_unavailable_for_unsupported_markets(cvd_engine,
     assert response.status_code == 404
     assert (
         response.json()["detail"]
-        == "CVD data not available: only KuCoin USDTM futures are supported"
+        == "CVD data not available: only KuCoin USDTM and Hyperliquid USDCM futures are supported"
     )
+
+
+def test_an_exchange_without_cvd_waits_quietly_instead_of_failing(monkeypatch, caplog):
+    stop = asyncio.Event()
+    attempts = []
+
+    async def unavailable(_stop):
+        attempts.append(1)
+        if len(attempts) == 3:
+            stop.set()
+        raise NotImplementedError("CVD collection is not implemented for hyperliquid")
+
+    monkeypatch.setattr(collector, "run", unavailable)
+    monkeypatch.setattr(collector, "UNAVAILABLE_RECHECK_SECONDS", 0.01)
+
+    with caplog.at_level("INFO"):
+        asyncio.run(collector.supervise_cvd(stop))
+
+    assert len(attempts) == 3
+    messages = [record for record in caplog.records if "CVD" in record.message]
+    assert [record.levelname for record in messages] == ["INFO"]
+
+
+def test_an_exchange_switch_saves_the_trades_since_the_last_checkpoint(monkeypatch):
+    clock = [START - 899]
+    flows: list[Flow] = []
+    stop = asyncio.Event()
+    saved: list[list[dict]] = []
+
+    @asynccontextmanager
+    async def owner_connection():
+        yield SimpleNamespace(invalidated=False)
+
+    def load_contracts():
+        if not saved:
+            return Universe(KUCOIN_SOURCE, {"SOLUSDTM": 0.1})
+        # A trade that arrives after the last checkpoint, then the switch.
+        assert flows[0].trade(execution(second=2), START + 3)
+        return Universe(HYPERLIQUID_SOURCE, {"XBTUSDCM": 1.0}, {"XBTUSDCM": "BTC"})
+
+    def save_checkpoint(_connection, snapshot, _now):
+        saved.append(snapshot)
+        clock[0] = START + 3
+        # Fail, rather than loop forever, if the run does not end.
+        if len(saved) > 5:
+            stop.set()
+
+    async def stream_executions(_symbols, _stop, on_message, _on_disconnect):
+        flows.append(on_message.args[0])
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(collector, "owner_connection", owner_connection)
+    monkeypatch.setattr(collector, "load_contracts", load_contracts)
+    monkeypatch.setattr(collector, "restore", lambda _connection, _flow: None)
+    monkeypatch.setattr(collector, "save_cvd_checkpoint", save_checkpoint)
+    monkeypatch.setattr(collector, "stream_executions", stream_executions)
+    monkeypatch.setattr(collector, "CHECKPOINT_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(
+        collector,
+        "time",
+        SimpleNamespace(
+            time=lambda: clock[0], time_ns=lambda: int(clock[0] * 1_000_000_000)
+        ),
+    )
+
+    asyncio.run(collector.run(stop))
+
+    assert len(saved) == 2
+    assert not any(row["buy"] or row["sell"] for row in saved[0])
+    assert any(row["buy"] or row["sell"] for row in saved[1])
+
+
+def hyperliquid_trade(tid: int, second: int, side: str = "B", coin: str = "kPEPE"):
+    return {
+        "coin": coin,
+        "side": side,
+        "px": "0.0039",
+        "sz": "1000.5",
+        "time": (START + second) * 1000,
+        "tid": tid,
+    }
+
+
+def test_hyperliquid_trades_count_coins_and_skip_the_replayed_history(monkeypatch):
+    symbol = "1000PEPEUSDCM"
+    flow = Flow({symbol: 1.0}, START * 1_000_000_000, HYPERLIQUID_SOURCE)
+    pending = {"kPEPE": (symbol, 0.0)}
+    monkeypatch.setattr("cronjobs.cvd.hyperliquid.time.time", lambda: START + 70)
+    handle = partial(handle_trades, flow, {"kPEPE": symbol})
+
+    handle(
+        {
+            "channel": "subscriptionResponse",
+            "data": {"subscription": {"type": "trades", "coin": "kPEPE"}},
+        },
+        pending,
+        [symbol],
+    )
+    # The first message replays trades from before the collector started.
+    handle(
+        {
+            "channel": "trades",
+            "data": [
+                hyperliquid_trade(1, -30),
+                hyperliquid_trade(2, 61),
+                hyperliquid_trade(3, 62, side="A"),
+                hyperliquid_trade(2, 61),
+            ],
+        },
+        pending,
+        [symbol],
+    )
+
+    assert not pending and symbol in flow.acknowledged
+    assert flow.rejected == 0
+    bucket = flow.minutes[START + 60].symbols[symbol]
+    # Fractional sizes, one trade each way, and the repeated trade once.
+    assert bucket.buy == pytest.approx(0.0039 * 1000.5)
+    assert bucket.sell == pytest.approx(0.0039 * 1000.5)
+    assert {row["source"] for row in flow.snapshot(START + 70)} == {HYPERLIQUID_SOURCE}
+
+
+def test_a_refused_hyperliquid_subscription_restarts_the_connection():
+    flow = Flow({"XBTUSDCM": 1.0}, START * 1_000_000_000, HYPERLIQUID_SOURCE)
+
+    with pytest.raises(ValueError, match="rejected"):
+        handle_trades(
+            flow, {}, {"channel": "error", "data": "Invalid subscription"}, {}, []
+        )
+
+
+def test_cvd_collects_the_listed_hyperliquid_perps_by_binbot_id(monkeypatch):
+    settings = AutotradeTable(exchange_id=ExchangeId.HYPERLIQUID, fiat="USDC")
+    monkeypatch.setattr(
+        "cronjobs.cvd.contracts.AutotradeCrud.get_settings", lambda self: settings
+    )
+    with (
+        patch("cronjobs.cvd.contracts.engine") as engine,
+        patch("cronjobs.cvd.contracts.HyperliquidFuturesPublic") as market,
+    ):
+        connection = engine.connect.return_value.__enter__.return_value
+        connection.execute.return_value = [
+            ("XBTUSDCM", "BTC"),
+            ("GONEUSDCM", "GONE"),
+        ]
+        market.return_value.get_asset_contexts.side_effect = lambda dex: (
+            {"BTC": {}} if dex == "" else {}
+        )
+
+        universe = load_contracts()
+
+    assert universe == Universe(
+        HYPERLIQUID_SOURCE, {"XBTUSDCM": 1.0}, {"XBTUSDCM": "BTC"}
+    )
+
+
+def test_hyperliquid_symbols_read_their_own_feed(cvd_engine):
+    flow = Flow({"XBTUSDCM": 1.0}, START * 1_000_000_000, HYPERLIQUID_SOURCE)
+    flow.acknowledged = {"XBTUSDCM": START - 1}
+    assert flow.trade(execution(symbol="XBTUSDCM"), START + 2)
+    with Session(cvd_engine) as session:
+        session.add_all(CvdBucketTable(**row) for row in flow.snapshot(START + 2))
+        session.commit()
+
+        result = query_cvd_symbol(session, "XBTUSDCM", 1, START + 2)
+
+    assert result["source"] == HYPERLIQUID_SOURCE
+    assert result["data"][0]["buy"] == pytest.approx(4 * 71.738)
+
+
+def test_a_silent_hyperliquid_socket_leaves_the_minute_it_went_quiet_partial(
+    monkeypatch,
+):
+    """The silence is noticed a minute late, after that minute has closed."""
+    clock = [START]
+    stop = asyncio.Event()
+    flow = Flow({"XBTUSDCM": 1.0}, START * 1_000_000_000, HYPERLIQUID_SOURCE)
+    flow.acknowledged = {"XBTUSDCM": START - 1}
+    flow.tick(START)
+
+    class SilentSocket:
+        messages = 0
+
+        async def send(self, _message):
+            pass
+
+        async def recv(self):
+            self.messages += 1
+            if self.messages == 1:
+                clock[0] = START + 40
+                return '{"channel": "pong"}'
+            # Nothing more arrives until the receive timeout.
+            # The collector keeps ticking while the socket is silent.
+            for second in range(START, START + 101, 5):
+                flow.tick(second)
+            clock[0] = START + 100
+            stop.set()
+            raise TimeoutError
+
+    @asynccontextmanager
+    async def connect(*_args, **_kwargs):
+        yield SilentSocket()
+
+    monkeypatch.setattr("cronjobs.cvd.hyperliquid.connect", connect)
+    monkeypatch.setattr(
+        "cronjobs.cvd.hyperliquid.time",
+        SimpleNamespace(time=lambda: clock[0], monotonic=perf_counter),
+    )
+
+    asyncio.run(
+        stream_trades(
+            ["XBTUSDCM"],
+            stop,
+            partial(handle_trades, flow, {"BTC": "XBTUSDCM"}),
+            flow.disconnect,
+            names={"XBTUSDCM": "BTC"},
+        )
+    )
+
+    rows = {row["minute"]: row for row in flow.snapshot(START + 300)}
+    assert rows[START]["finalized"]
+    assert not rows[START]["covered"]
+
+
+def test_a_disconnect_just_after_a_message_still_looks_back_thirty_seconds(
+    monkeypatch,
+):
+    """A pong after the minute rolls over says nothing about its late trades."""
+    clock = [START]
+    stop = asyncio.Event()
+    flow = Flow({"XBTUSDCM": 1.0}, START * 1_000_000_000, HYPERLIQUID_SOURCE)
+    flow.acknowledged = {"XBTUSDCM": START - 1}
+    flow.tick(START)
+
+    class DroppedSocket:
+        messages = 0
+
+        async def send(self, _message):
+            pass
+
+        async def recv(self):
+            self.messages += 1
+            if self.messages == 1:
+                for second in range(START, START + 69, 5):
+                    flow.tick(second)
+                clock[0] = START + 68
+                return '{"channel": "pong"}'
+            clock[0] = START + 70
+            stop.set()
+            raise ConnectionError("closed")
+
+    @asynccontextmanager
+    async def connect(*_args, **_kwargs):
+        yield DroppedSocket()
+
+    monkeypatch.setattr("cronjobs.cvd.hyperliquid.connect", connect)
+    monkeypatch.setattr(
+        "cronjobs.cvd.hyperliquid.time",
+        SimpleNamespace(time=lambda: clock[0], monotonic=perf_counter),
+    )
+
+    asyncio.run(
+        stream_trades(
+            ["XBTUSDCM"],
+            stop,
+            partial(handle_trades, flow, {"BTC": "XBTUSDCM"}),
+            flow.disconnect,
+            names={"XBTUSDCM": "BTC"},
+        )
+    )
+
+    rows = {row["minute"]: row for row in flow.snapshot(START + 300)}
+    assert not rows[START]["covered"]

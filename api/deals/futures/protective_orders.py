@@ -732,6 +732,33 @@ class ProtectiveOrders(KucoinBaseBalance):
             )
         )
 
+    def record_exchange_fees(self) -> bool:
+        """Set a Hyperliquid bot's commissions to the fees of its own fills.
+
+        Hyperliquid positions report no commission, unlike KuCoin's. Funding
+        payments are not fills, so they are not part of this total.
+
+        False when the fills could not be read. A completed bot is never read
+        again, so the caller must then keep the bot open and retry.
+        """
+        bot = self.active_bot
+        if getattr(bot, "exchange_id", None) != ExchangeId.HYPERLIQUID:
+            return True
+        order_ids = {str(order.order_id) for order in bot.orders}
+        # Fills are never older than the first order; allow for clock skew.
+        start_at = min(order.timestamp for order in bot.orders) - 60_000
+        try:
+            fills = self.futures_api.list_fills(
+                self.exchange_symbol, start_at=int(start_at)
+            )
+        except Exception:
+            logging.warning("Could not read fees of bot %s", bot.id, exc_info=True)
+            return False
+        bot.deal.total_commissions = sum(
+            fill.fee for fill in fills if fill.order_id in order_ids
+        )
+        return True
+
     def finalize_close(self) -> bool:
         """Finish exit accounting and protection cleanup before completing a bot.
 
@@ -766,7 +793,7 @@ class ProtectiveOrders(KucoinBaseBalance):
             sum(order.qty * order.price for order in closing_orders)
             / bot.deal.closing_qty
         )
-        if not cleanup_complete:
+        if not cleanup_complete or not self.record_exchange_fees():
             return False
         if not (
             self.recovery_source_enabled()

@@ -10,6 +10,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 
 from cronjobs import main
 from cronjobs.cvd import collector, storage
+from cronjobs.cvd.contracts import Universe
 
 
 def test_blocking_scheduler_runs_maintenance_during_collection_and_waits_for_final_flush(
@@ -136,7 +137,11 @@ async def test_embedded_collector_uses_worker_shutdown_and_flushes_final_checkpo
     async def stream(symbols, stop_event, on_message, on_disconnect):
         await stop_event.wait()
 
-    monkeypatch.setattr(collector, "load_contracts", lambda: {"SOLUSDTM": 0.1})
+    monkeypatch.setattr(
+        collector,
+        "load_contracts",
+        lambda: Universe("kucoin_futures", {"SOLUSDTM": 0.1}),
+    )
     monkeypatch.setattr(collector, "stream_executions", stream)
     monkeypatch.setattr(collector, "restore", Mock())
     monkeypatch.setattr(collector, "save_cvd_checkpoint", persist)
@@ -178,7 +183,11 @@ async def test_checkpoint_interval_counts_write_time_and_catches_up_after_a_slow
 
     monkeypatch.setattr(collector, "owner_connection", owner)
     monkeypatch.setattr(collector, "monotonic", lambda: elapsed[0])
-    monkeypatch.setattr(collector, "load_contracts", lambda: {"SOLUSDTM": 0.1})
+    monkeypatch.setattr(
+        collector,
+        "load_contracts",
+        lambda: Universe("kucoin_futures", {"SOLUSDTM": 0.1}),
+    )
     monkeypatch.setattr(collector, "restore", Mock())
     monkeypatch.setattr(collector, "save_cvd_checkpoint", persist)
     monkeypatch.setattr(collector, "stream_executions", stream)

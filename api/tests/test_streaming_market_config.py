@@ -67,13 +67,13 @@ def test_streaming_rejects_binance_configuration_before_loading_exchange_data(
         entrypoint()
 
 
-def test_cvd_collection_is_not_implemented_for_hyperliquid(monkeypatch):
-    settings = AutotradeTable(exchange_id=ExchangeId.HYPERLIQUID)
+def test_cvd_collection_is_not_implemented_for_okx(monkeypatch):
+    settings = AutotradeTable(exchange_id=ExchangeId.OKX)
     monkeypatch.setattr(
         "streaming.base.AutotradeCrud.get_settings", lambda self: settings
     )
 
-    with pytest.raises(NotImplementedError, match="CVD .* hyperliquid"):
+    with pytest.raises(NotImplementedError, match="CVD .* okx"):
         load_contracts()
 
 

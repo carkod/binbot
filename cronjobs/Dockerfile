@@ -8,4 +8,8 @@ COPY . /app/
 WORKDIR /app
 RUN uv sync --frozen --no-cache --compile-bytecode
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/app/.venv/bin/python", "-m", "cronjobs.main"]
+ENV PYTHONUNBUFFERED=1
+# Output goes to `docker logs` and to /app/error.log, which the production
+# compose file mounts from the host. The file starts empty with each container
+# start, which bounds it. `exec` keeps Python as PID 1, so it receives SIGTERM.
+ENTRYPOINT ["/bin/bash", "-c", "exec /app/.venv/bin/python -m cronjobs.main > >(tee /app/error.log) 2>&1"]

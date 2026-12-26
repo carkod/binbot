@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import RowMapping
 from sqlmodel import Session
 
-from api.databases.tables.cvd_table import SOURCE, CvdBucketTable
+from api.databases.tables.cvd_table import CvdBucketTable, cvd_source
 
 LOCK_ID = 731840217
 
@@ -20,13 +20,15 @@ def acquire_cvd_owner(connection: Connection) -> None:
     connection.commit()
 
 
-def load_cvd_checkpoint(connection: Connection, cutoff: int) -> list[RowMapping]:
+def load_cvd_checkpoint(
+    connection: Connection, source: str, cutoff: int
+) -> list[RowMapping]:
     buckets: Table = getattr(CvdBucketTable, "__table__")
     with connection.begin():
         return list(
             connection.execute(
                 select(buckets).where(
-                    buckets.c.source == SOURCE, buckets.c.minute >= cutoff
+                    buckets.c.source == source, buckets.c.minute >= cutoff
                 )
             ).mappings()
         )
@@ -77,11 +79,12 @@ def query_cvd_symbol(
     session: Session, symbol: str, limit: int, now: float
 ) -> dict[str, Any]:
     """One symbol's stored UTC minutes, independent of other markets' coverage."""
+    source = cvd_source(symbol)
     buckets: Table = getattr(CvdBucketTable, "__table__")
     end = int(now) // 60 * 60
     start = end - (limit - 1) * 60
     statement = select(buckets).where(
-        buckets.c.source == SOURCE, buckets.c.symbol == symbol
+        buckets.c.source == source, buckets.c.symbol == symbol
     )
     rows = {
         row["minute"]: row
@@ -132,7 +135,7 @@ def query_cvd_symbol(
             }
         )
     return {
-        "source": SOURCE,
+        "source": source,
         "symbol": symbol,
         "data": points if rows else [],
         "reset_at": datetime.fromtimestamp(start, timezone.utc),

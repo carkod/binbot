@@ -4,9 +4,7 @@ from uuid import uuid4, UUID
 
 
 class InquiryTable(SQLModel, table=True):
-    id: UUID = Field(
-        default_factory=uuid4, primary_key=True, index=True, nullable=False, unique=True
-    )
+    id: UUID = Field(default_factory=uuid4, primary_key=True, nullable=False)
     full_name: str = Field(nullable=False, max_length=256, min_length=1)
     email: str = Field(nullable=False, max_length=256, min_length=1)
     phone: str | None = Field(default=None, max_length=32, nullable=True)

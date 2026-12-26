@@ -5,7 +5,14 @@ from datetime import datetime
 from sqlalchemy import BigInteger, Column, DateTime, Float, Index
 from sqlmodel import Field, SQLModel
 
-SOURCE = "kucoin_futures"
+KUCOIN_SOURCE = "kucoin_futures"
+HYPERLIQUID_SOURCE = "hyperliquid_futures"
+
+
+def cvd_source(symbol: str) -> str:
+    """The feed that collects a contract: KuCoin USDT futures end in USDTM,
+    Hyperliquid perps in USDCM."""
+    return HYPERLIQUID_SOURCE if symbol.endswith("USDCM") else KUCOIN_SOURCE
 
 
 class CvdBucketTable(SQLModel, table=True):
