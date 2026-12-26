@@ -102,7 +102,7 @@ input[type="reset"] {
 .dashboard .card-loading {
   height: var(--dashboard-card-height);
 }
-.signals-ranking .card-loading {
+.strategy-ranking .card-loading {
   height: 400px;
 }
 .p-line-chart {

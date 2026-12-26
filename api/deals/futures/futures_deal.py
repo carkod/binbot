@@ -232,9 +232,7 @@ class FuturesPositionDeal(OrderExecution):
                 order = self.submit_entry_order(
                     sized_contracts,
                     entry_limit_price,
-                    post_only=pricing.post_only
-                    if bot.position == Position.long
-                    else False,
+                    post_only=False,
                 )
 
             pending_entry_minutes = 5

@@ -1,5 +1,4 @@
 from time import time
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -36,7 +35,6 @@ from api.databases.tables.grid_ladder_table import (
     GridLevelTable,
     GridOrderTable,
 )
-from api.databases.tables.signals_table import SignalsTable
 from api.grid_ladders.calculations import calculate_grid_levels
 from api.grid_ladders.capital import GridCapitalSettings
 from api.grid_ladders.lifecycle import GridLadderLifecycle
@@ -127,14 +125,12 @@ def clean_grid_ladders(create_test_tables):
         session.exec(delete(GridOrderTable))
         session.exec(delete(GridLevelTable))
         session.exec(delete(GridLadderTable))
-        session.exec(delete(SignalsTable))
         session.commit()
     yield
     with Session(create_test_tables) as session:
         session.exec(delete(GridOrderTable))
         session.exec(delete(GridLevelTable))
         session.exec(delete(GridLadderTable))
-        session.exec(delete(SignalsTable))
         session.commit()
 
 
@@ -684,34 +680,16 @@ def test_calculate_grid_ladder_disables_unaffordable_levels(client, monkeypatch)
     assert all(level["side"] == "neutral" for level in detail["levels"])
 
 
-def test_post_grid_ladder_persists_ladder_signal_and_levels(
-    client, monkeypatch, create_test_tables
-):
+def test_post_grid_ladder_persists_ladder_and_levels(client, monkeypatch):
     _patch_balance(monkeypatch, 10_000)
     _patch_contract_meta(monkeypatch)
-    signal_id = 9002
-    with Session(create_test_tables) as session:
-        session.add(
-            SignalsTable(
-                id=signal_id,
-                algorithm_name="fixed_grid",
-                symbol="ADAUSDC",
-                generated_at=datetime.now(UTC),
-                direction="grid",
-                signal_kind="grid_deploy",
-            )
-        )
-        session.commit()
-
     payload = _payload()
-    payload["signal_id"] = signal_id
 
     response = client.post("/grid-ladders", json=payload)
 
     assert response.status_code == 200
     body = response.json()
     ladder = body["detail"]
-    assert ladder["signal_id"] == signal_id
     assert ladder["symbol"] == "ADAUSDC"
     assert ladder["status"] == "pending"
     assert ladder["grid_step"] == 5
@@ -1174,8 +1152,11 @@ def test_grid_lifecycle_rearms_level_after_take_profit_fill(
     assert detail["realized_pnl"] == rearmed_level["realized_pnl"]
 
 
-def test_grid_lifecycle_skips_rearm_when_latest_market_regime_not_grid_allowed(
-    client, monkeypatch, create_test_tables
+@pytest.mark.parametrize(
+    ("regime", "label"), [("TREND_UP", "TREND_UP"), (None, "UNAVAILABLE")]
+)
+def test_grid_lifecycle_rearms_only_in_a_grid_allowed_market_regime(
+    client, monkeypatch, create_test_tables, regime, label
 ):
     _patch_balance(monkeypatch, 10_000)
     _patch_contract_meta(monkeypatch)
@@ -1201,16 +1182,8 @@ def test_grid_lifecycle_skips_rearm_when_latest_market_regime_not_grid_allowed(
         tp_order = next(
             order for order in ladder.orders if order.order_role == "take_profit"
         )
-        session.add(
-            SignalsTable(
-                algorithm_name="coinrule",
-                symbol="XBTUSDTM",
-                generated_at=datetime.now(UTC),
-                direction="buy",
-                current_regime="TREND_UP",
-                context={"market_regime": "TREND_UP"},
-            )
-        )
+        ladder.context = {**ladder.context, "market_regime": regime}
+        session.add(ladder)
         session.commit()
         fake_api.order_details[tp_order.exchange_order_id] = _order_details(
             status=OrderStatus.FILLED,
@@ -1232,105 +1205,10 @@ def test_grid_lifecycle_skips_rearm_when_latest_market_regime_not_grid_allowed(
     assert detail["used_margin"] == 0
     assert detail["realized_pnl"] == completed_level["realized_pnl"]
     assert any(
-        "Skipped rearm level 0: market_regime TREND_UP is not one of RANGE, TRANSITIONAL"
+        f"Skipped rearm level 0: market_regime {label} is not one of RANGE, TRANSITIONAL"
         in log
         for log in detail["logs"]
     )
-
-
-@pytest.mark.parametrize(
-    "latest_features,expected_reason",
-    [
-        (
-            {"micro_regime": "BREAKOUT_UP", "bb_width": 0.02},
-            "symbol_micro_regime_breakout_up",
-        ),
-        (
-            {
-                "micro_regime": "TRANSITIONAL",
-                "micro_regime_transition": "BREAKDOWN",
-                "bb_width": 0.02,
-            },
-            "symbol_micro_regime_transition_breakdown",
-        ),
-        (
-            {"micro_regime": "RANGE", "bb_width": 0.025},
-            "bb_width_expanded_25.0pct",
-        ),
-    ],
-)
-def test_grid_lifecycle_blocks_symbol_rearm_risk(
-    client,
-    monkeypatch,
-    create_test_tables,
-    latest_features,
-    expected_reason,
-):
-    _patch_balance(monkeypatch, 10_000)
-    _patch_contract_meta(monkeypatch)
-    payload = _payload()
-    payload["context"]["symbol_features"] = {
-        "ADAUSDC": {"micro_regime": "RANGE", "bb_width": 0.02}
-    }
-    payload["context"]["grid_ladder"] = {"max_bb_width_change_pct": 20}
-    client.post("/grid-ladders", json=payload)
-
-    with Session(create_test_tables) as session:
-        ladder = GridLadderCrud(session).get_active_for_symbol("ADAUSDC")
-        assert ladder is not None
-        session.add(
-            SignalsTable(
-                algorithm_name="context_evaluator",
-                symbol="ADAUSDC",
-                generated_at=datetime.now(UTC),
-                direction="grid",
-                current_regime="TRANSITIONAL",
-                context={"symbol_features": {"ADAUSDC": latest_features}},
-            )
-        )
-        session.commit()
-        lifecycle = GridLadderLifecycle(_grid_base(FakeFuturesApi()), session)
-
-        assert lifecycle._current_market_regime(ladder) == "TRANSITIONAL"
-        assert lifecycle._symbol_rearm_block_reason(ladder) == expected_reason
-
-
-def test_grid_lifecycle_allows_transitional_rearm_without_symbol_risk(
-    client, monkeypatch, create_test_tables
-):
-    _patch_balance(monkeypatch, 10_000)
-    _patch_contract_meta(monkeypatch)
-    payload = _payload()
-    payload["context"]["symbol_features"] = {
-        "ADAUSDC": {"micro_regime": "RANGE", "bb_width": 0.02}
-    }
-    client.post("/grid-ladders", json=payload)
-
-    with Session(create_test_tables) as session:
-        ladder = GridLadderCrud(session).get_active_for_symbol("ADAUSDC")
-        assert ladder is not None
-        session.add(
-            SignalsTable(
-                algorithm_name="context_evaluator",
-                symbol="ADAUSDC",
-                generated_at=datetime.now(UTC),
-                direction="grid",
-                current_regime="TRANSITIONAL",
-                context={
-                    "symbol_features": {
-                        "ADAUSDC": {
-                            "micro_regime": "TRANSITIONAL",
-                            "bb_width": 0.022,
-                        }
-                    }
-                },
-            )
-        )
-        session.commit()
-        lifecycle = GridLadderLifecycle(_grid_base(FakeFuturesApi()), session)
-
-        assert lifecycle._current_market_regime(ladder) == "TRANSITIONAL"
-        assert lifecycle._symbol_rearm_block_reason(ladder) is None
 
 
 def test_grid_lifecycle_retries_rearm_after_insufficient_balance(

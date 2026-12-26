@@ -487,7 +487,9 @@ class BotTableCrud:
             merged = BotBase.model_validate(
                 {**saved, **update.model_dump(include=sent)}
             )
-            for field in sent - {"recovery_params"}:
+            # pybinbot's model can carry fields that no column stores, for
+            # example signal_id, and clients send whole bots back.
+            for field in sent & BotTable.model_fields.keys():
                 setattr(bot_row, field, getattr(merged, field))
             if "recovery_params" in sent:
                 self._apply_recovery_params(s, bot_row, merged.recovery_params)

@@ -18,7 +18,6 @@ from api.orders.routes.binance import binance_order_blueprint
 from api.orders.routes.kucoin import kucoin_order_blueprint
 from api.portfolio.routes import portfolio_blueprint
 from pybinbot import configure_logging
-from api.signals.routes import signals_blueprint
 from api.symbols.routes import symbols_blueprint
 from api.user.routes import user_blueprint
 
@@ -67,7 +66,6 @@ app.include_router(symbols_blueprint)
 app.include_router(autotrade_settings_blueprint, prefix="/autotrade-settings")
 app.include_router(inquiries_router)
 app.include_router(portfolio_blueprint)
-app.include_router(signals_blueprint)
 app.include_router(grid_ladder_blueprint)
 
 

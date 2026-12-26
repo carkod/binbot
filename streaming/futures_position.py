@@ -4,28 +4,17 @@ from datetime import datetime
 from kucoin_universal_sdk.model.common import RestError, RestResponse
 from pybinbot import (
     BotModel,
-    Candles,
     DealType,
     EntryMode,
     ExchangeOrder,
     OrderModel,
-    OrderSide,
     OrderStatus,
-    Position,
     Status,
-    TimeInForce,
-    ema,
-    floor_price_to_tick,
     round_numbers,
 )
 
-from api.databases.tables.signals_table import SignalsTable
-from api.databases.utils import get_db_session
-from api.deals.futures.entry_pricing import EntryPricing
 from api.deals.futures.futures_deal import FuturesPositionDeal
-from api.deals.futures.liquidity import load_futures_order_book
 from api.deals.futures.protective_orders import finished_status
-from api.deals.futures.utils import normalize_entry_klines
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
     TOP_GAINER_EARLY_MOMENTUM_PENDING_ENTRY_CANDLES,
@@ -49,11 +38,6 @@ def order_not_found(identifier: str) -> RestError:
 class FuturesPosition(PositionMarket):
     PENDING_ENTRY_TTL_MS = 5 * 60 * 1000
     PENDING_TAKE_PROFIT_ACK_TIMEOUT_MS = 5 * 60 * 1000
-    TOP_GAINER_ENTRY_REPRICE_COOLDOWN_MS = 30 * 1000
-    TOP_GAINER_ENTRY_MAX_REPRICES = 2
-    TOP_GAINER_ENTRY_REPRICE_MAX_UPLIFT_PCT = 1.0
-    TOP_GAINER_ENTRY_MIN_MICRO_REGIME_STRENGTH = 0.52
-    TOP_GAINER_ENTRY_MAX_UPPER_WICK_FRACTION = 0.30
     TERMINAL_ORDER_STATUSES = {
         OrderStatus.FILLED,
         OrderStatus.CANCELED,
@@ -251,292 +235,6 @@ class FuturesPosition(PositionMarket):
             refreshed_price_used,
         )
         return True
-
-    def _reprice_pending_top_gainer_entry(
-        self,
-        order: OrderModel,
-        exchange_symbol: str,
-        now_ms: int,
-    ) -> bool:
-        bot = self.execution.active_bot
-        if bot.entry_mode == EntryMode.conditional_limit:
-            return False
-        if (
-            bot.name != TOP_GAINER_EARLY_MOMENTUM_ALGO
-            or bot.status != Status.pending
-            or bot.position != Position.long
-            or bot.deal.opening_price != 0
-            or order.deal_type != DealType.base_order
-        ):
-            return False
-
-        base_orders = sorted(
-            (
-                candidate
-                for candidate in bot.orders
-                if candidate.deal_type == DealType.base_order
-            ),
-            key=lambda candidate: candidate.timestamp,
-        )
-        if not base_orders:
-            return False
-
-        initial_order = base_orders[0]
-        reprice_count = len(base_orders) - 1
-        if reprice_count >= self.TOP_GAINER_ENTRY_MAX_REPRICES:
-            return False
-        if now_ms - order.timestamp < self.TOP_GAINER_ENTRY_REPRICE_COOLDOWN_MS:
-            return False
-
-        reprice_is_valid, validation_reason = self._top_gainer_reprice_validation(
-            now_ms
-        )
-        if not reprice_is_valid:
-            logging.info(
-                "Skipping pending top-gainer entry reprice for %s: %s",
-                order.order_id,
-                validation_reason,
-            )
-            return False
-
-        try:
-            order_book = load_futures_order_book(
-                self.base_streaming.futures_api,
-                exchange_symbol,
-            )
-        except Exception as exc:
-            logging.warning(
-                "Unable to reprice pending top-gainer entry %s from the live "
-                "order book: %s",
-                order.order_id,
-                exc,
-            )
-            return False
-
-        if order_book.data_age_ms > EntryPricing.ENTRY_BOOK_MAX_DATA_AGE_MS:
-            logging.warning(
-                "Skipping pending top-gainer entry reprice for %s because the "
-                "order book is stale (age=%sms)",
-                order.order_id,
-                order_book.data_age_ms,
-            )
-            return False
-
-        try:
-            raw_tick_size = self.execution.contract_spec.tick_size
-            if raw_tick_size is None:
-                raise ValueError("tick size is missing")
-            tick_size = float(raw_tick_size)
-            reprice_cap = floor_price_to_tick(
-                initial_order.price
-                * (1 + self.TOP_GAINER_ENTRY_REPRICE_MAX_UPLIFT_PCT / 100),
-                tick_size,
-            )
-            best_bid = order_book.bids[0].price
-            target_price = floor_price_to_tick(
-                min(best_bid, reprice_cap),
-                tick_size,
-            )
-        except (TypeError, ValueError) as exc:
-            logging.warning(
-                "Skipping pending top-gainer entry reprice for %s because "
-                "tick-size data is invalid: %s",
-                order.order_id,
-                exc,
-            )
-            return False
-        if target_price <= order.price:
-            return False
-
-        old_order_id = str(order.order_id)
-        if not self._cancel_pending_entry_and_confirm_unfilled(
-            order,
-            exchange_symbol,
-            "Entry order filled while passive repricing cancellation was being "
-            "processed. Bot activated with confirmed fill.",
-        ):
-            return True
-
-        order.status = OrderStatus.CANCELED
-        order.qty = 0
-        self.execution.controller.update_order(order)
-
-        try:
-            available_balance = self.execution.compute_available_balance()
-            required_margin = self.execution.required_margin_for_contracts(
-                bot.deal.base_order_size,
-                target_price,
-            )
-            if required_margin > available_balance:
-                bot.status = Status.error
-                bot.add_log(
-                    "Pending top-gainer entry replacement stopped after "
-                    f"cancelling order {old_order_id}: required futures margin "
-                    f"{required_margin} {bot.fiat} exceeds available balance "
-                    f"{available_balance} {bot.fiat}. Bot set to error."
-                )
-                self.execution.controller.save(data=bot)
-                return True
-
-            replacement = self.base_streaming.futures_api.place_futures_limit_order(
-                symbol=exchange_symbol,
-                side=OrderSide.buy,
-                size=bot.deal.base_order_size,
-                price=target_price,
-                leverage=bot.futures_leverage,
-                time_in_force=TimeInForce.gtc,
-                post_only=True,
-            )
-        except Exception as exc:
-            bot.status = Status.error
-            bot.add_log(
-                "Pending top-gainer entry replacement failed after cancelling "
-                f"order {old_order_id}: {exc}. Bot set to error."
-            )
-            self.execution.controller.save(data=bot)
-            logging.exception(
-                "Failed to replace pending top-gainer entry %s for bot %s",
-                old_order_id,
-                bot.id,
-            )
-            return True
-
-        replacement.deal_type = DealType.base_order
-        replacement_order = OrderModel(**replacement.model_dump())
-        bot.orders.append(replacement_order)
-        bot.add_log(
-            "Pending top-gainer entry repriced passively "
-            f"({reprice_count + 1}/{self.TOP_GAINER_ENTRY_MAX_REPRICES}) from "
-            f"{order.price} to {target_price} (best_bid={best_bid}, "
-            f"cap={reprice_cap}); order {old_order_id} replaced by "
-            f"{replacement_order.order_id}."
-        )
-
-        if replacement_order.status in self.TERMINAL_ORDER_STATUSES:
-            if replacement_order.qty > 0 and replacement_order.price > 0:
-                self._activate_filled_base_order(
-                    replacement_order,
-                    "Passively repriced entry filled during replacement "
-                    "submission. Bot activated with confirmed fill.",
-                )
-                self.execution.controller.save(data=self.execution.active_bot)
-                return True
-
-            bot.status = Status.error
-            bot.add_log(
-                f"Replacement entry order {replacement_order.order_id} ended "
-                f"with status {replacement_order.status.value} before fill. "
-                "Bot set to error."
-            )
-
-        self.execution.controller.save(data=bot)
-        return True
-
-    def _top_gainer_reprice_validation(self, now_ms: int) -> tuple[bool, str]:
-        bot = self.execution.active_bot
-        if bot.signal_id is None:
-            return False, "the originating signal is unavailable"
-
-        try:
-            with get_db_session() as session:
-                signal = session.get(SignalsTable, bot.signal_id)
-                if signal is None:
-                    return False, f"signal {bot.signal_id} was not found"
-                signal_context = signal.context
-                signal_indicators = signal.indicators
-        except Exception as exc:
-            return False, f"signal validation is unavailable ({exc})"
-
-        symbol_features = (signal_context.get("symbol_features") or {}).get(bot.pair)
-        if not isinstance(symbol_features, dict):
-            return False, "the signal has no symbol micro-regime context"
-
-        micro_regime = symbol_features.get("micro_regime")
-        micro_regime_strength = float(symbol_features.get("micro_regime_strength") or 0)
-        micro_regime_transition = symbol_features.get("micro_regime_transition")
-        if (
-            micro_regime != "TREND_UP"
-            or micro_regime_strength < self.TOP_GAINER_ENTRY_MIN_MICRO_REGIME_STRENGTH
-        ):
-            return (
-                False,
-                "signal micro-regime is not a strong TREND_UP "
-                f"(regime={micro_regime}, strength={micro_regime_strength:.2f})",
-            )
-        if micro_regime_transition in {
-            "BREAKDOWN",
-            "ENTERED_TREND_DOWN",
-            "VOLATILITY_EXPANSION",
-        }:
-            return (
-                False,
-                f"signal transition {micro_regime_transition} is not long-safe",
-            )
-
-        try:
-            normalized_klines = normalize_entry_klines(self.klines)
-            completed_candles, current_candle = Candles.partition_closed_candles(
-                normalized_klines,
-                now_ms=now_ms,
-            )
-            if current_candle is None or len(completed_candles) < 50:
-                return False, "live candle history is incomplete"
-
-            closes = [float(candle[4]) for candle in completed_candles[-50:]]
-            current_open = float(current_candle[1])
-            current_high = float(current_candle[2])
-            current_low = float(current_candle[3])
-            current_close = float(current_candle[4])
-            closes.append(current_close)
-
-            raw_reference_price = (
-                signal_indicators.get("second_confirmation_close")
-                or signal_indicators.get("current_price")
-                or signal_indicators.get("close")
-            )
-            if raw_reference_price is None:
-                return False, "the signal reference price is unavailable"
-            reference_price = float(raw_reference_price)
-        except TypeError, ValueError, ZeroDivisionError:
-            return False, "live continuation inputs are invalid"
-
-        ema20 = ema(closes, 20)[-1]
-        ema50 = ema(closes, 50)[-1]
-        if not current_close > ema20 > ema50:
-            return (
-                False,
-                "live price structure no longer confirms TREND_UP "
-                f"(close={current_close}, ema20={ema20}, ema50={ema50})",
-            )
-        if current_close < reference_price:
-            return (
-                False,
-                f"continuation failed below signal reference {reference_price}",
-            )
-
-        live_extension_pct = (current_close / reference_price - 1) * 100
-        if live_extension_pct > self.TOP_GAINER_ENTRY_REPRICE_MAX_UPLIFT_PCT:
-            return (
-                False,
-                f"live extension {live_extension_pct:.2f}% exceeds the "
-                f"{self.TOP_GAINER_ENTRY_REPRICE_MAX_UPLIFT_PCT:.2f}% cap",
-            )
-        if current_close < current_open:
-            return False, "the live candle has reversed below its open"
-
-        candle_range = current_high - current_low
-        if candle_range <= 0:
-            return False, "the live candle range is invalid"
-        upper_wick_fraction = (
-            current_high - max(current_open, current_close)
-        ) / candle_range
-        if upper_wick_fraction > self.TOP_GAINER_ENTRY_MAX_UPPER_WICK_FRACTION:
-            return (
-                False,
-                f"live upper wick {upper_wick_fraction:.2f} indicates rejection",
-            )
-
-        return True, "live TREND_UP continuation remains valid"
 
     def _inactivate_expired_conditional_entry(self, order: OrderModel) -> None:
         bot = self.execution.active_bot
@@ -911,13 +609,6 @@ class FuturesPosition(PositionMarket):
                         self._expire_unfilled_base_order(order, exchange_symbol)
                         if self.execution.active_bot.status == Status.inactive:
                             return self.execution.active_bot
-                        continue
-
-                    if self._reprice_pending_top_gainer_entry(
-                        order,
-                        exchange_symbol,
-                        now_ms,
-                    ):
                         continue
 
                     execution_changed = any(

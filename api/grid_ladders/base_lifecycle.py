@@ -9,7 +9,6 @@ from api.databases.tables.grid_ladder_table import (
     GridLevelTable,
     GridOrderTable,
 )
-from api.databases.tables.signals_table import SignalsTable
 from api.databases.tables.symbol_table import SymbolTable
 from pybinbot import (
     ExchangeId,
@@ -26,7 +25,7 @@ from pybinbot import (
 )
 from api.deals.futures.liquidity import load_futures_order_book
 from api.grid_ladders.sizing import round_price_to_precision
-from sqlmodel import Session, col, select
+from sqlmodel import Session
 from streaming.base import BaseStreaming
 from api.tools.utils import coerce_millisecond_timestamp
 
@@ -50,10 +49,8 @@ _STALE_LADDER_AGE_MS = int(1.5 * 24 * 60 * 60 * 1000)
 _STALE_LADDER_PNL_PCT_LOW = -1.0
 _STALE_LADDER_PNL_PCT_HIGH = 1.0
 GRID_REARM_MARKET_REGIMES = frozenset({"RANGE", "TRANSITIONAL"})
-GRID_REARM_BLOCKING_MICRO_REGIMES = frozenset({"BREAKOUT_UP", "BREAKDOWN"})
 DEFAULT_MAX_COMPLETED_CYCLES = 2
 DEFAULT_MAX_LIFETIME_HOURS = 12.0
-DEFAULT_MAX_BB_WIDTH_CHANGE_PCT = 20.0
 MAX_RECONCILIATION_FAILURES = 3
 
 
@@ -498,14 +495,6 @@ class BaseLifecycle(ABC):
             )
             return False
 
-        symbol_block_reason = self._symbol_rearm_block_reason(ladder)
-        if symbol_block_reason is not None:
-            self.crud.update_logs(
-                ladder.id,
-                (f"Skipped rearm level {level.level_index}: {symbol_block_reason}"),
-            )
-            return False
-
         if not self._has_sufficient_balance(level):
             self.crud.update_logs(
                 ladder.id,
@@ -522,40 +511,12 @@ class BaseLifecycle(ABC):
         return True
 
     def _current_market_regime(self, ladder: GridLadderTable) -> str | None:
-        latest_signal = self.session.exec(
-            select(SignalsTable)
-            .where(col(SignalsTable.current_regime).is_not(None))
-            .order_by(col(SignalsTable.generated_at).desc())
-            .limit(1)
-        ).first()
-        if latest_signal is not None and latest_signal.current_regime:
-            return str(latest_signal.current_regime).upper()
-
+        """The regime recorded when the ladder was created."""
         context = ladder.context if isinstance(ladder.context, dict) else {}
         context_regime = context.get("market_regime")
         if context_regime is None:
             return None
         return str(context_regime).upper()
-
-    def _latest_symbol_features(self, ladder: GridLadderTable) -> dict:
-        latest_signal = self.session.exec(
-            select(SignalsTable)
-            .where(SignalsTable.symbol == ladder.symbol)
-            .order_by(col(SignalsTable.generated_at).desc())
-            .limit(1)
-        ).first()
-        if latest_signal is None:
-            return {}
-
-        context = (
-            latest_signal.context if isinstance(latest_signal.context, dict) else {}
-        )
-        symbol_features = context.get("symbol_features")
-        if isinstance(symbol_features, dict):
-            features = symbol_features.get(ladder.symbol)
-            if isinstance(features, dict):
-                return features
-        return context
 
     def _initial_symbol_features(self, ladder: GridLadderTable) -> dict:
         context = ladder.context if isinstance(ladder.context, dict) else {}
@@ -564,32 +525,6 @@ class BaseLifecycle(ABC):
             return {}
         features = symbol_features.get(ladder.symbol)
         return features if isinstance(features, dict) else {}
-
-    def _symbol_rearm_block_reason(self, ladder: GridLadderTable) -> str | None:
-        features = self._latest_symbol_features(ladder)
-        for field_name in ("micro_regime", "micro_regime_transition"):
-            raw_value = features.get(field_name)
-            if raw_value is None:
-                continue
-            value = str(raw_value).upper()
-            if value in GRID_REARM_BLOCKING_MICRO_REGIMES:
-                return f"symbol_{field_name}_{value.lower()}"
-
-        initial_width = self._initial_symbol_features(ladder).get("bb_width")
-        current_width = features.get("bb_width")
-        if not isinstance(initial_width, (int, float)) or initial_width <= 0:
-            return None
-        if not isinstance(current_width, (int, float)) or current_width <= 0:
-            return None
-        max_change_pct = self._grid_option_number(
-            ladder,
-            "max_bb_width_change_pct",
-            DEFAULT_MAX_BB_WIDTH_CHANGE_PCT,
-        )
-        expansion_pct = ((current_width - initial_width) / initial_width) * 100
-        if expansion_pct > max_change_pct:
-            return f"bb_width_expanded_{round(expansion_pct, 2)}pct"
-        return None
 
     def _protective_stop_price(
         self,
