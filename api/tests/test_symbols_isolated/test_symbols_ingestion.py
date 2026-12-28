@@ -167,6 +167,7 @@ def _contract(
         tick_size=tick_size,
         lot_size=lot_size,
         multiplier=1.0,
+        taker_fee_rate=0.0006,
         expire_date=expire_date,
         market_stage=market_stage,
         status=status,
@@ -260,7 +261,9 @@ def test_reingest_refreshes_a_narrowed_tick_size(
         _listing([_contract("ACEUSDTM", tick_size=0.00001)])
     )
 
-    assert _link(create_symbol_test_tables, "ACEUSDTM").price_precision == 5
+    link = _link(create_symbol_test_tables, "ACEUSDTM")
+    assert link.price_precision == 5
+    assert link.taker_fee_rate == 0.0006
 
 
 def test_futures_reingest_keeps_the_spot_margin_flag(

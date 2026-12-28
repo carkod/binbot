@@ -35,6 +35,9 @@ class FakeHyperliquidPublic:
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         pass
 
+    def get_taker_fee_rate(self, symbol: str) -> float:
+        return 0.000864 if ":" in symbol else 0.000432
+
     def get_asset_contexts(self, dex: str = "") -> dict[str, dict]:
         return ASSET_CONTEXTS[dex]
 
@@ -61,8 +64,9 @@ def _offline_clients(monkeypatch):
         lambda *args, **kwargs: SimpleNamespace(),
     )
     monkeypatch.setattr(
-        "api.databases.symbol_catalog.HyperliquidFuturesPublic", FakeHyperliquidPublic
+        "api.databases.symbol_catalog.HyperliquidFutures", FakeHyperliquidPublic
     )
+    monkeypatch.setenv("HYPERLIQUID_WALLET", "0x" + "1" * 40)
 
 
 @pytest.fixture
@@ -122,6 +126,29 @@ def test_xyz_market_with_a_main_dex_base_is_skipped() -> None:
     names = {item.instrument_id for item in get_hyperliquid_catalog("USDT")}
 
     assert "STX" in names and "xyz:STX" not in names
+
+
+@pytest.mark.parametrize(
+    ("wallet", "expected"), [("0x" + "1" * 40, (0.000432, 0.000864)), ("", (None,) * 2)]
+)
+def test_catalog_reads_the_account_taker_fee_only_with_a_wallet(
+    monkeypatch, wallet: str, expected: tuple
+) -> None:
+    monkeypatch.setenv("HYPERLIQUID_WALLET", wallet)
+
+    catalog = {item.instrument_id: item for item in get_hyperliquid_catalog("USDT")}
+
+    assert (catalog["BTC"].taker_fee_rate, catalog["xyz:TSLA"].taker_fee_rate) == (
+        expected
+    )
+
+
+def test_ingestion_stores_the_taker_fee_rate(
+    etl: SymbolDataEtl, create_symbol_test_tables
+) -> None:
+    etl.store_catalog(ExchangeId.HYPERLIQUID, get_hyperliquid_catalog("USDT"))
+
+    assert _link(create_symbol_test_tables, "XBTUSDCM").taker_fee_rate == 0.000432
 
 
 def test_catalog_carries_hyperliquid_price_rules_and_leverage() -> None:

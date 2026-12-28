@@ -202,6 +202,9 @@ class SymbolDataEtl(SymbolsCrud):
                 tick_size = float(item.tick_size)
                 lot_size = float(item.lot_size)
                 multiplier = float(item.multiplier)
+                taker_fee_rate = (
+                    None if item.taker_fee_rate is None else float(item.taker_fee_rate)
+                )
                 # KuCoin futures have no minimum notional: the smallest order is
                 # one lot, which sizing already enforces through lot_size.
                 min_notional = 0.0
@@ -224,6 +227,7 @@ class SymbolDataEtl(SymbolsCrud):
                             tick_size=tick_size,
                             lot_size=lot_size,
                             instrument_id=symbol,
+                            taker_fee_rate=taker_fee_rate,
                         )
                     else:
                         self.add_symbol(
@@ -251,6 +255,7 @@ class SymbolDataEtl(SymbolsCrud):
                             tick_size=tick_size,
                             lot_size=lot_size,
                             instrument_id=symbol,
+                            taker_fee_rate=taker_fee_rate,
                         )
 
         self.sync_futures_listing(listed, scheduled, pre_market, not_open)
@@ -349,6 +354,7 @@ class SymbolDataEtl(SymbolsCrud):
                     min_size=item.min_size,
                     price_significant_figures=item.price_significant_figures,
                     max_leverage=item.max_leverage,
+                    taker_fee_rate=item.taker_fee_rate,
                 )
 
             # Futures ids end with their settle currency and M (USDTM on OKX,
