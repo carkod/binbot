@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
 from pybinbot import (
+    protective_stop_price,
     BinanceKlineIntervals,
     BotBase,
     BotModel,
@@ -21,7 +22,6 @@ from pybinbot import (
 from api.databases.crud.bot_crud import BotTableCrud
 from api.deals.futures.futures_deal import FuturesPositionDeal
 from api.deals.futures.utils import stop_loss_base_price
-from api.tools.price_grid import protective_stop_price
 from streaming.futures_position import FuturesPosition
 from api.databases.tables.order_table import ExchangeOrderTable
 from streaming.base import BaseStreaming

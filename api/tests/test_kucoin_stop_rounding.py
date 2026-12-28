@@ -1,7 +1,7 @@
 import pytest
-from pybinbot import Position
+from pybinbot import Position, protective_stop_price
 
-from api.tools.price_grid import protective_stop_price, take_profit_price
+from api.tools.price_grid import take_profit_price
 from api.tests.test_kucoin_futures_stop_loss import _make_lifecycle
 from streaming.lifecycle import Lifecycle
 

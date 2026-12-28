@@ -2,6 +2,7 @@ from decimal import ROUND_DOWN, Decimal
 from uuid import uuid4
 
 from pybinbot import (
+    protective_stop_price,
     ExchangeId,
     BinbotErrors,
     BotModel,
@@ -35,7 +36,7 @@ from api.tools.constants import (
     TOP_GAINER_FAILURE_REVERSAL_ALGO,
     TOP_GAINER_FAILURE_REVERSAL_PENDING_ENTRY_TTL_MS,
 )
-from api.tools.price_grid import protective_stop_price, take_profit_price, to_decimal
+from api.tools.price_grid import take_profit_price, to_decimal
 from api.tools.utils import submission_guard
 from api.databases.crud.autotrade_crud import AutotradeCrud
 

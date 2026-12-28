@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 from pybinbot import (
+    protective_stop_price,
     ExchangeId,
     FuturesBalance,
     ContractSpec,
@@ -44,7 +45,6 @@ from api.deals.futures.utils import (
     stop_loss_base_price,
 )
 from api.deals.futures.futures_deal import FuturesPositionDeal
-from api.tools.price_grid import protective_stop_price
 from streaming.futures_position import FuturesPosition
 
 
