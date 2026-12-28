@@ -63,6 +63,12 @@ class SymbolExchangeTable(SQLModel, table=True):
         "5), on top of the price_precision decimal limit. None where the "
         "exchange uses a fixed tick_size.",
     )
+    taker_fee_rate: float | None = Field(
+        default=None,
+        description="Taker fee as a ratio of notional (0.0006 is 0.06%). "
+        "KuCoin's is the contract's standard rate; Hyperliquid's is the rate "
+        "of binbot's account. None until ingested.",
+    )
     max_leverage: int | None = Field(
         default=None,
         description="Highest leverage this exchange allows for the symbol. "

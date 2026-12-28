@@ -1,8 +1,10 @@
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat
-from pybinbot import BinanceApi, HyperliquidFuturesPublic, MarketType, QuoteAssets
+from pybinbot import BinanceApi, HyperliquidFutures, MarketType, QuoteAssets
 from requests import get
+
+from api.tools.config import Config, ConfigurationError
 
 
 OKX_INSTRUMENTS_URL = "https://www.okx.com/api/v5/public/instruments"
@@ -30,6 +32,7 @@ class CatalogSymbol(BaseModel):
     market_type: MarketType = MarketType.SPOT
     price_significant_figures: int | None = Field(default=None, ge=1)
     max_leverage: int | None = Field(default=None, ge=1)
+    taker_fee_rate: float | None = Field(default=None, ge=0, lt=1)
     inactive_reason: str = Field(
         default="",
         description="Set on a symbol only when this catalog creates it; an "
@@ -150,14 +153,19 @@ def hyperliquid_symbol_id(name: str, quote: str) -> str:
 
 
 def get_hyperliquid_catalog(fiat: str) -> list[CatalogSymbol]:
-    """Live perps of the main DEX and xyz. Public data, no credentials.
+    """Live perps of the main DEX and xyz. Public data, except the taker fee
+    rate, which is the account's own and stays None without its address.
 
     Hyperliquid perps settle in their DEX collateral (USDC for both), whatever
     the configured fiat. An xyz market whose base also trades on the main
     DEX is skipped: the main market is used, and a same-named HIP-3 market can
     be a different asset (STX is Stacks on main, Seagate on xyz).
     """
-    client = HyperliquidFuturesPublic()
+    try:
+        account_address = Config().hyperliquid_account_address
+    except ConfigurationError:
+        account_address = ""
+    client = HyperliquidFutures(account_address=account_address)
     names = {dex: list(client.get_asset_contexts(dex)) for dex in HYPERLIQUID_DEXS}
     main_bases = {hyperliquid_base(name) for name in names[""]}
     symbols = []
@@ -181,6 +189,9 @@ def get_hyperliquid_catalog(fiat: str) -> list[CatalogSymbol]:
                     market_type=MarketType.FUTURES,
                     price_significant_figures=spec.price_significant_figures,
                     max_leverage=spec.max_leverage,
+                    taker_fee_rate=client.get_taker_fee_rate(name)
+                    if account_address
+                    else None,
                     inactive_reason=HIP3_INACTIVE_REASON if dex else "",
                 )
             )

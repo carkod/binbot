@@ -33,6 +33,7 @@ def symbol_model(symbol: SymbolTable, link: SymbolExchangeTable) -> SymbolModel:
         lot_size=link.lot_size,
         price_significant_figures=link.price_significant_figures,
         max_leverage=link.max_leverage,
+        taker_fee_rate=link.taker_fee_rate,
     )
 
 
@@ -102,6 +103,7 @@ class SymbolsCrudUtils:
         min_size: float | None = None,
         price_significant_figures: int | None = None,
         max_leverage: int | None = None,
+        taker_fee_rate: float | None = None,
     ):
         """
         Creates the exchange link, or refreshes an existing one from the exchange.
@@ -119,8 +121,8 @@ class SymbolsCrudUtils:
 
         `tick_size` and `lot_size` are the exchange's exact increments (they need
         not be powers of ten); `None` leaves stored values alone. The same holds
-        for `price_significant_figures` (Hyperliquid's price rule) and
-        `max_leverage`.
+        for `price_significant_figures` (Hyperliquid's price rule),
+        `max_leverage` and `taker_fee_rate`.
 
         `min_notional` is refreshed too: spot reports KuCoin's `minFunds`, and
         futures report 0 because their minimum order is one lot.
@@ -146,6 +148,7 @@ class SymbolsCrudUtils:
                 min_size=min_size,
                 price_significant_figures=price_significant_figures,
                 max_leverage=max_leverage,
+                taker_fee_rate=taker_fee_rate,
             )
             session.add(link)
             # commit/refresh handled by get_db_session() caller
@@ -174,6 +177,8 @@ class SymbolsCrudUtils:
             refreshed["price_significant_figures"] = price_significant_figures
         if max_leverage is not None:
             refreshed["max_leverage"] = max_leverage
+        if taker_fee_rate is not None:
+            refreshed["taker_fee_rate"] = taker_fee_rate
         changed = {
             field: value
             for field, value in refreshed.items()
