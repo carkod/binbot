@@ -1,6 +1,7 @@
 from time import time
 
 from pybinbot import (
+    protective_stop_price,
     BotModel,
     DealType,
     OrderModel,
@@ -19,7 +20,6 @@ from api.deals.futures.utils import (
     trailing_armed,
     trailing_stop_replace_on_cooldown,
 )
-from api.tools.price_grid import protective_stop_price
 
 
 class StopLoss(ProtectiveOrders):

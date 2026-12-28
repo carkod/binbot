@@ -6,6 +6,7 @@ from typing import Union
 from kucoin_universal_sdk.model.common import RestError
 from pandas import DataFrame
 from pybinbot import (
+    protective_stop_price,
     HyperliquidErrors,
     BinbotErrors,
     BotBase,
@@ -38,7 +39,6 @@ from api.deals.futures.utils import (
 from api.tools.price_grid import (
     ceil_decimal,
     floor_decimal,
-    protective_stop_price,
     to_decimal,
 )
 from streaming.base import BaseStreaming
