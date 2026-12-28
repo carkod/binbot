@@ -63,9 +63,11 @@ const GridLadderDetail: FC = () => {
     if (!ladder) {
       return 0;
     }
+
     if (currentPrice === null || contractMultiplier === null) {
       return ladder.unrealized_pnl;
     }
+
     return calculateGridLiveUnrealizedPnl(
       ladder,
       currentPrice,
@@ -95,12 +97,14 @@ const GridLadderDetail: FC = () => {
     if (!Number.isFinite(price)) {
       return;
     }
+
     setCurrentPrice(roundDecimals(price, 8));
   };
 
   if (!ladder) {
     return <Box w="100%">Grid ladder not found.</Box>;
   }
+
   return (
     <div className="content">
       <Box w="100%">
@@ -132,6 +136,7 @@ const GridLadderDetail: FC = () => {
                 </Badge>{" "}
                 {ladder.exchange}/{ladder.market_type}
               </Title>
+
               <Badge
                 className={prominentBadgeClass}
                 color={statusBadgeBg(ladder.status)}
@@ -141,6 +146,7 @@ const GridLadderDetail: FC = () => {
               </Badge>
             </Box>
           </Box>
+
           <Box style={{ flex: 1, display: "flex", flexDirection: "column" }}>
             <TVChartContainer
               symbol={chartSymbol}
@@ -171,86 +177,106 @@ const GridLadderDetail: FC = () => {
                   Grid Ladder
                 </Title>
               </Box>
+
               <Box>
                 <Grid mb={8}>
                   <Grid.Col span={{ base: 12, md: 4 }}>
                     <strong>Algorithm</strong>
                   </Grid.Col>
+
                   <Grid.Col span={{ base: 12, md: 8 }}>
                     {ladder.algorithm_name}
                   </Grid.Col>
                 </Grid>
+
                 <Grid mb={8}>
                   <Grid.Col span={{ base: 12, md: 4 }}>
                     <strong>Range</strong>
                   </Grid.Col>
+
                   <Grid.Col span={{ base: 12, md: 8 }}>
                     {ladder.range_low} → {ladder.range_high}
                   </Grid.Col>
                 </Grid>
+
                 <Grid mb={8}>
                   <Grid.Col span={{ base: 12, md: 4 }}>
                     <strong>Breakout</strong>
                   </Grid.Col>
+
                   <Grid.Col span={{ base: 12, md: 8 }}>
                     {ladder.breakout_low} / {ladder.breakout_high}
                   </Grid.Col>
                 </Grid>
+
                 <Grid mb={8}>
                   <Grid.Col span={{ base: 12, md: 4 }}>
                     <strong>Current Price</strong>
                   </Grid.Col>
+
                   <Grid.Col span={{ base: 12, md: 8 }}>
                     {currentPrice ?? "-"}
                   </Grid.Col>
                 </Grid>
+
                 <Grid mb={8}>
                   <Grid.Col span={{ base: 12, md: 4 }}>
                     <strong>Position</strong>
                   </Grid.Col>
+
                   <Grid.Col span={{ base: 12, md: 8 }}>
                     {position.contracts > 0
                       ? position.label.toUpperCase()
                       : position.label}
                   </Grid.Col>
                 </Grid>
+
                 <Grid mb={8}>
                   <Grid.Col span={{ base: 12, md: 4 }}>
                     <strong>Unrealized PnL</strong>
                   </Grid.Col>
+
                   <Grid.Col span={{ base: 12, md: 8 }}>
                     {unrealizedPnl}
                   </Grid.Col>
                 </Grid>
+
                 {!isActive && (levelPnl !== 0 || hasCloseAdjustment) && (
                   <Grid mb={8}>
                     <Grid.Col span={{ base: 12, md: 4 }}>
                       <strong>TP Cycled PnL</strong>
                     </Grid.Col>
+
                     <Grid.Col span={{ base: 12, md: 8 }}>{levelPnl}</Grid.Col>
                   </Grid>
                 )}
+
                 {!isActive && hasCloseAdjustment && (
                   <Grid mb={8}>
                     <Grid.Col span={{ base: 12, md: 4 }}>
                       <strong>Close Adjustment</strong>
                     </Grid.Col>
+
                     <Grid.Col span={{ base: 12, md: 8 }}>
                       {closeAdjustmentPnl}
                     </Grid.Col>
                   </Grid>
                 )}
+
                 <Grid mb={8}>
                   <Grid.Col span={{ base: 12, md: 4 }}>
                     <strong>Total PnL</strong>
                   </Grid.Col>
+
                   <Grid.Col span={{ base: 12, md: 8 }}>{totalPnl}</Grid.Col>
                 </Grid>
+
                 {ladder.orders.length > 0 && (
                   <>
                     <Title order={4} mt={24} mb={16}>
                       Orders
                     </Title>
+
                     <SimpleGrid cols={{ base: 1, lg: 2 }} spacing={16} mb={16}>
                       {ladder.orders.map((order) => (
                         <Box key={order.id}>
@@ -264,6 +290,7 @@ const GridLadderDetail: FC = () => {
                                 component="div"
                               >
                                 <strong>{order.order_role}</strong>
+
                                 <Badge
                                   className={prominentBadgeClass}
                                   color={statusBadgeBg(order.status)}
@@ -272,18 +299,23 @@ const GridLadderDetail: FC = () => {
                                   {order.status ?? "-"}
                                 </Badge>
                               </Box>
+
                               <Box fz="xs" mt={8} component="div">
                                 Exchange order: {order.exchange_order_id}
                               </Box>
+
                               <Box fz="xs" component="div">
                                 Side: {order.side ?? "-"}
                               </Box>
+
                               <Box fz="xs" component="div">
                                 Price: {order.price ?? "-"}
                               </Box>
+
                               <Box fz="xs" component="div">
                                 Contracts: {order.contracts}
                               </Box>
+
                               <Box fz="xs" component="div">
                                 Filled: {order.filled_qty}
                                 {order.filled_price
@@ -297,6 +329,7 @@ const GridLadderDetail: FC = () => {
                     </SimpleGrid>
                   </>
                 )}
+
                 <SimpleGrid cols={{ base: 1, lg: 2 }} spacing={16} mt={8}>
                   {ladder.levels.map((level) => (
                     <Box key={level.id}>
@@ -310,6 +343,7 @@ const GridLadderDetail: FC = () => {
                             component="div"
                           >
                             <strong>Level #{level.level_index}</strong>
+
                             <Badge
                               className={prominentBadgeClass}
                               color={statusBadgeBg(level.status)}
@@ -318,21 +352,27 @@ const GridLadderDetail: FC = () => {
                               {level.status}
                             </Badge>
                           </Box>
+
                           <Box fz="xs" mt={8} component="div">
                             Price: {level.price}
                           </Box>
+
                           <Box fz="xs" component="div">
                             Side: {level.side}
                           </Box>
+
                           <Box fz="xs" component="div">
                             Contracts: {level.contracts}
                           </Box>
+
                           <Box fz="xs" component="div">
                             Filled Qty: {level.filled_entry_qty}
                           </Box>
+
                           <Box fz="xs" component="div">
                             TP: {level.take_profit_price ?? "-"}
                           </Box>
+
                           <Box fz="xs" component="div">
                             Realized PnL: {level.realized_pnl}
                           </Box>
@@ -344,6 +384,7 @@ const GridLadderDetail: FC = () => {
               </Box>
             </Card>
           </Grid.Col>
+
           <Grid.Col span={{ base: 12, md: 5 }}>
             <Card mb="md">
               <Box mb="sm">
@@ -351,6 +392,7 @@ const GridLadderDetail: FC = () => {
                   Logs
                 </Title>
               </Box>
+
               <Box>
                 {ladder.logs && ladder.logs.length > 0 ? (
                   <Box

@@ -99,6 +99,7 @@ it("rejects an activation the API reports as failed", async () => {
   );
 
   expect(result.data).toBeUndefined();
+
   expect(result.error).toMatchObject({
     status: "CUSTOM_ERROR",
     error: "Not an active symbol",

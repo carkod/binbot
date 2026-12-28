@@ -88,6 +88,7 @@ describe("BtcChopCard", () => {
         x1: "2026-12-09T10:30:00Z",
       }),
     ]);
+
     expect(rtlScreen.getByText("No chop")).toBeInTheDocument();
     expect(rtlScreen.getByText(/2 of 4 bars/)).toBeInTheDocument();
   });
@@ -134,6 +135,7 @@ describe("BtcChopCard", () => {
     expect(rtlScreen.getByRole("alert")).toHaveTextContent(
       "BTC chop could not be refreshed",
     );
+
     expect(rtlScreen.queryByTestId("plotly-chart")).not.toBeInTheDocument();
   });
 });

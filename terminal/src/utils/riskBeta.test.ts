@@ -16,6 +16,7 @@ function candlesWithBeta(beta: number): CandleClose[] {
 
   return Array.from({ length: 97 }, (_, index) => {
     if (index > 0) close *= 1 + beta * [0.01, -0.02, 0.02, -0.01][index % 4];
+
     return { timestamp: (index + 3) * FIFTEEN_MINUTES_MS, close };
   });
 }
@@ -59,6 +60,7 @@ describeBlock(
       expectValue(
         calculateRiskBeta(btcCandles, btcCandles.slice(-20), completedBefore),
       ).toBeNull();
+
       expectValue(
         calculateRiskBeta(btcCandles, btcCandles.slice(-21), completedBefore),
       ).toBe(1);
@@ -77,6 +79,7 @@ describeBlock(
             completedBefore,
           ),
         ).toBeNull();
+
         expectValue(
           calculateRiskBeta(candlesWithBeta(0), btcCandles, completedBefore),
         ).toBeNull();

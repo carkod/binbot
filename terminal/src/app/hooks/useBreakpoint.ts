@@ -8,6 +8,7 @@ const resolveBreakpoint = (width: number): Breakpoint => {
   if (width < 992) return "md";
   if (width < 1200) return "lg";
   if (width < 1440) return "xl";
+
   return "xxl";
 };
 
@@ -21,6 +22,7 @@ export const useBreakpoint = () => {
 
   useEffect(() => {
     window.addEventListener("resize", update);
+
     return () => window.removeEventListener("resize", update);
   }, [update]);
 

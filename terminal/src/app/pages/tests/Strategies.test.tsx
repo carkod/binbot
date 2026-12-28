@@ -8,9 +8,11 @@ import StrategiesPage from "../Strategies";
 vi.mock("../../../features/balanceApiSlice", () => ({
   useGetBalanceQuery: vi.fn(() => ({ data: { fiat_currency: "USDC" } })),
 }));
+
 vi.mock("../../../features/bots/botsApiSlice", () => ({
   useGetAlgoRankingQuery: vi.fn(() => ({ data: [], isLoading: false })),
 }));
+
 vi.mock("../../hooks/useBinquantStrategyNames", () => ({
   useBinquantStrategyNames: vi.fn(() => ({
     strategyNames: new Set<string>(),
@@ -27,7 +29,9 @@ describe("Strategies page", () => {
       isLoading: true,
       refetch: vi.fn(),
     } as ReturnType<typeof useGetAlgoRankingQuery>);
+
     renderStrategies();
+
     expect(
       rtlScreen.getByRole("status", { name: "Loading strategy ranking..." }),
     ).toBeInTheDocument();
@@ -39,11 +43,14 @@ describe("Strategies page", () => {
       isLoading: false,
       error: "Unable to load Binquant strategies",
     });
+
     renderStrategies();
+
     expect(rtlScreen.getByRole("alert")).toHaveTextContent(
       "Unable to load Binquant strategies",
     );
   });
+
   it("shows current Binquant strategies and all terminal bots in the ranking", () => {
     vi.mocked(useGetAlgoRankingQuery).mockReturnValueOnce({
       data: [
@@ -53,6 +60,7 @@ describe("Strategies page", () => {
       ],
       isLoading: false,
     } as unknown as ReturnType<typeof useGetAlgoRankingQuery>);
+
     vi.mocked(useBinquantStrategyNames).mockReturnValueOnce({
       strategyNames: new Set(["top_gainer_early_momentum"]),
       isLoading: false,
@@ -70,12 +78,15 @@ describe("Strategies page", () => {
         "top_gainer_early_momentum",
       ),
     ).toBeInTheDocument();
+
     expect(
       within(algorithmCard as HTMLElement).getByText("terminal"),
     ).toBeInTheDocument();
+
     expect(
       within(algorithmCard as HTMLElement).getByText("7"),
     ).toBeInTheDocument();
+
     expect(
       within(algorithmCard as HTMLElement).queryByText("retired_strategy"),
     ).not.toBeInTheDocument();

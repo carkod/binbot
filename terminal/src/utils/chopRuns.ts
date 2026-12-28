@@ -16,11 +16,13 @@ export const chopRuns = (points: ChopBar[]) => {
     if (!point.chop) {
       return;
     }
+
     if (index > 0 && points[index - 1].chop) {
       runs[runs.length - 1].x1 = point.timestamp;
 
       return;
     }
+
     runs.push({
       x0: new Date(
         new Date(point.timestamp).getTime() - CANDLE_MS,

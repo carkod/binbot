@@ -160,6 +160,7 @@ describe("grid ladder live PnL", () => {
 
     expect(calculateGridLivePnl(ladder, 0)).toBe(-0.200201);
     expect(calculateCloseAdjustmentPnl(ladder)).toBe(-0.200201);
+
     expect(resolveGridPosition(ladder)).toEqual({
       side: "short",
       contracts: 14,

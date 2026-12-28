@@ -4,14 +4,15 @@ import { estimateBotExitPnl } from "../../features/bots/estimatedPnl";
 import { useFuturesContractQuery } from "../../features/kucoinApiSlice";
 import { MarketType } from "../../utils/enums";
 import { isPositiveFinite } from "../../utils/math";
-import { useAppSelector, useSymbolData } from "../hooks";
+import { useAppSelector } from "../hooks";
+import { useFuturesLeverage } from "../hooks/useFuturesLeverage";
 import { useHyperliquidMarket } from "../hooks/useHyperliquidMarket";
 
 export default function PnlAnalysis() {
   const { bot, previewStopLossSettings, previewTrailingSettings } =
     useAppSelector(selectBot);
 
-  const { futuresLeverage } = useSymbolData();
+  const { leverage } = useFuturesLeverage(bot);
 
   const isFutures = bot.market_type === MarketType.FUTURES;
 
@@ -25,7 +26,7 @@ export default function PnlAnalysis() {
   const estimates = estimateBotExitPnl(bot, {
     // Hyperliquid sizes are in coins, not contracts.
     contractMultiplier: isHyperliquid ? 1 : contract?.multiplier,
-    futuresLeverage,
+    futuresLeverage: leverage,
     previewStopLossSettings,
     previewTrailingSettings,
   });
@@ -41,12 +42,14 @@ export default function PnlAnalysis() {
       <Title order={5} mb="sm">
         Estimated PnL
       </Title>
+
       {[
         { label: "Stop loss", value: estimates.stopLoss },
         { label: "Take profit", value: estimates.takeProfit },
       ].map(({ label, value }) => (
         <Grid key={label} mb="sm">
           <Grid.Col span={6}>{label}</Grid.Col>
+
           <Grid.Col span={6} ta="right">
             <Text
               fw={700}
@@ -65,6 +68,7 @@ export default function PnlAnalysis() {
           </Grid.Col>
         </Grid>
       ))}
+
       <Text size="xs" c="dimmed">
         Based on base order size and entry price. Excludes fees and slippage.
         {bot.trailing && " Take profit estimates PnL at trailing activation."}

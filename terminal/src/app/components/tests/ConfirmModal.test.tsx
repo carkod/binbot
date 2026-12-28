@@ -18,6 +18,7 @@ describe("confirmation dialog", () => {
         return (
           <>
             <button onClick={() => setShow(true)}>Delete record</button>
+
             <ConfirmModal
               show={show}
               onClose={() => setShow(false)}
@@ -33,17 +34,21 @@ describe("confirmation dialog", () => {
       render(<Confirmation />);
 
       await user.click(screen.getByRole("button", { name: "Delete record" }));
+
       expect(
         screen.getByRole("dialog", { name: "Are you sure?" }),
       ).toBeVisible();
+
       if (method === "Escape") await user.keyboard("{Escape}");
       else await user.click(screen.getByRole("button", { name: "Cancel" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(handleActions).not.toHaveBeenCalled();
       await user.click(screen.getByRole("button", { name: "Delete record" }));
+
       expect(
         screen.getByRole("dialog", { name: "Are you sure?" }),
       ).toBeVisible();
+
       await user.click(screen.getByRole("button", { name: /^Delete$/ }));
       expect(handleActions).toHaveBeenCalledExactlyOnceWith(1);
     },

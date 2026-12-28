@@ -31,7 +31,9 @@ export const Layout = () => {
 
     return () => window.clearTimeout(timer);
   }, [mobileOpened, desktopOpened]);
+
   if (!token) return <Navigate to="/login" replace />;
+
   return (
     <AppShell
       layout={mobile ? "default" : "alt"}
@@ -57,6 +59,7 @@ export const Layout = () => {
         pauseOnHover
         theme="colored"
       />
+
       <AppShell.Header>
         <Header
           expanded={mobile ? mobileOpened : desktopOpened}
@@ -67,6 +70,7 @@ export const Layout = () => {
           }
         />
       </AppShell.Header>
+
       <AppShell.Navbar
         p="md"
         pr={0}
@@ -75,6 +79,7 @@ export const Layout = () => {
       >
         <Sidebar onNavigate={() => setMobileOpened(false)} />
       </AppShell.Navbar>
+
       <AppShell.Main>
         <Box pos="relative" mih="calc(100dvh - 110px)">
           <LoadingOverlay
@@ -86,12 +91,14 @@ export const Layout = () => {
               role: "status",
             }}
           />
+
           <SpinnerContext.Provider value={{ spinner, setSpinner }}>
             <MicrostructureProvider>
               <Outlet />
             </MicrostructureProvider>
           </SpinnerContext.Provider>
         </Box>
+
         <Footer />
       </AppShell.Main>
     </AppShell>

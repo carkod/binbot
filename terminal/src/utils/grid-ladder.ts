@@ -26,9 +26,11 @@ export const gridLevelColor = (level: GridLevel): string => {
   if (level.side === "buy") {
     return dealColors.base_order;
   }
+
   if (level.side === "sell") {
     return dealColors.safety_order;
   }
+
   return "#6c757d";
 };
 
@@ -36,6 +38,7 @@ export const gridLevelLabel = (level: GridLevel): string => {
   if (level.side === "neutral") {
     return `L${level.level_index} neutral`;
   }
+
   return `L${level.level_index} ${capitalizeFirst(level.side)}`;
 };
 
@@ -128,9 +131,11 @@ export const chartSymbolForLadder = (ladder: GridLadder): string => {
   if (exchange !== Exchange.KUCOIN) {
     return ladder.symbol;
   }
+
   if (marketType === MarketType.FUTURES) {
     return ladder.symbol.endsWith("M") ? ladder.symbol : `${ladder.symbol}M`;
   }
+
   if (ladder.symbol.includes("-")) {
     return ladder.symbol;
   }
@@ -156,18 +161,23 @@ export const statusBadgeBg = (status?: string | null): BadgeBg => {
   if (isErrorStatus(status)) {
     return "danger";
   }
+
   if (status === "FILLED") {
     return "primary";
   }
+
   if (value === "filled") {
     return "secondary";
   }
+
   if (value === "completed") {
     return "primary";
   }
+
   if (value === "pending") {
     return "warning";
   }
+
   return "success";
 };
 
@@ -177,9 +187,11 @@ export const returnBadgeBg = (
   if (returnPct > 0) {
     return "success";
   }
+
   if (returnPct < 0) {
     return "danger";
   }
+
   return "secondary";
 };
 

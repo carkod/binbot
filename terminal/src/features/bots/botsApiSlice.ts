@@ -111,6 +111,7 @@ export const botsApiSlice = userApiSlice.injectEndpoints({
         } else {
           notifification("success", message);
         }
+
         return {
           bot: data,
         };
@@ -129,9 +130,12 @@ export const botsApiSlice = userApiSlice.injectEndpoints({
       transformResponse: ({ data, message, error }) => {
         if (error && error === 1) {
           notifification("error", message);
+
           return null;
         }
+
         notifification("success", message);
+
         return { bot: data };
       },
     }),
@@ -192,6 +196,7 @@ export const botsApiSlice = userApiSlice.injectEndpoints({
         if (error.status >= 400) {
           notifification("error", error.data.detail);
         }
+
         return error;
       },
     }),

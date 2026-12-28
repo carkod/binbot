@@ -10,16 +10,19 @@ export const computeWinnerLoserProportions = (data: DashboardTicker[] = []) => {
     loserAccumulator: 0,
     loserCount: 0,
   };
+
   data.reduce((c, a) => {
     const aPcp = parseFloat(normalizePriceChangePercent(a));
 
     if (aPcp > 0) {
       total.gainerAccumulator = c.gainerAccumulator + aPcp;
       total.gainerCount++;
+
       return total;
     } else {
       total.loserAccumulator = c.loserAccumulator + aPcp;
       total.loserCount++;
+
       return total;
     }
   }, total);

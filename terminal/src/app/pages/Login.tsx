@@ -27,11 +27,13 @@ export const LoginPage: FC<{}> = () => {
         pauseOnHover
         theme="colored"
       />
+
       <Card mb="md" p={24}>
         <Box>
           <Title order={4} p={8}>
             Login
           </Title>
+
           <LoginForm />
         </Box>
       </Card>

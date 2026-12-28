@@ -12,6 +12,7 @@ export function getProfit(
     const costBasis = base_price * qty;
 
     let realizedPnl = (current_price - base_price) * qty;
+
     if (position === BotPosition.SHORT) {
       realizedPnl = realizedPnl * -1;
     }
@@ -20,6 +21,7 @@ export function getProfit(
 
     return parseFloat(percent.toFixed(2));
   }
+
   return 0;
 }
 
@@ -67,6 +69,7 @@ export function computeSingleBotProfit(
 
       return roundDecimals(profitChange, 2);
     }
+
     return 0;
   }
 

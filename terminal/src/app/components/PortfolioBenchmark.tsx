@@ -12,6 +12,7 @@ const PortfolioBenchmarkChart: FC<{
   const breakpoint = useBreakpoint();
 
   let processData = { ...chartData };
+
   if (breakpoint === "xs") {
     // Show only the last 5 data points due to size of the screen
     processData.datesSeries = chartData.datesSeries?.slice(-5);
@@ -74,10 +75,12 @@ const PortfolioBenchmarkChart: FC<{
               className={`metric-icon fa fa-suitcase ${lastUsdt > lastBtc ? "tone-success" : lastUsdt < lastBtc ? "tone-danger" : ""}`}
             />
           </Grid.Col>
+
           <Grid.Col span={{ base: 12, sm: 11 }}>
             <Title order={5} mt={0}>
               Portfolio benchmarking
             </Title>
+
             <div>
               <Text>
                 Compare portfolio against BTC.
@@ -88,6 +91,7 @@ const PortfolioBenchmarkChart: FC<{
           </Grid.Col>
         </Grid>
       </Box>
+
       <Box px={0}>
         <PlotlyChart
           data={plotlyData}
@@ -97,6 +101,7 @@ const PortfolioBenchmarkChart: FC<{
           useResizeHandler
         />
       </Box>
+
       <Group mt="sm">
         {chartData.datesSeries && (
           <div>

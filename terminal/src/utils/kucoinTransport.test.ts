@@ -11,6 +11,7 @@ describe("KuCoin transport", () => {
     expect(kucoinPath("futures", "/api/v1/kline/query")).toBe(
       "/kucoin-futures/api/v1/kline/query",
     );
+
     expect(kucoinPath("spot", "/api/ua/v2/market/open-interest")).toBe(
       "/kucoin/api/ua/v2/market/open-interest",
     );
@@ -31,6 +32,7 @@ describe("KuCoin transport", () => {
       "/kucoin/api/v1/market/candles",
       undefined,
     );
+
     expect(second).toHaveBeenCalledWith("/kucoin/api/v1/market/candles", {
       method: "GET",
     });
@@ -43,14 +45,17 @@ describe("KuCoin transport", () => {
 
     vi.stubGlobal("fetch", global);
     setKucoinTransport(device);
+
     await expect(
       kucoinFetch("/kucoin-futures/api/v1/contracts/active").then((response) =>
         response.text(),
       ),
     ).resolves.toBe("device");
+
     expect(global).not.toHaveBeenCalled();
 
     setKucoinTransport(null);
+
     await expect(
       kucoinFetch("/kucoin-futures/api/v1/contracts/active").then((response) =>
         response.text(),

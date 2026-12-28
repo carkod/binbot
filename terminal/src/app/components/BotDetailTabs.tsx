@@ -94,9 +94,11 @@ const BotDetailTabs: FC<{
       if (activatedBot) {
         dispatch(setBot({ bot: activatedBot.bot }));
       }
+
       if (deactivatedBot) {
         dispatch(setBot({ bot: deactivatedBot.bot }));
       }
+
       setSpinner(false);
     }
   }, [
@@ -107,6 +109,7 @@ const BotDetailTabs: FC<{
     deactivatedBot,
     setSpinner,
   ]);
+
   return (
     <Tabs
       key={`${marketType}-${id ?? "new"}-${bot.id}`}
@@ -121,19 +124,25 @@ const BotDetailTabs: FC<{
           <>
             <Tabs.Tab value={TabsKeys.MAIN}>Base order</Tabs.Tab>
           </>
+
           <>
             <Tabs.Tab value={TabsKeys.STOPLOSS}>Stop Loss</Tabs.Tab>
           </>
+
           <>
             <Tabs.Tab value={TabsKeys.TAKEPROFIT}>Take Profit</Tabs.Tab>
           </>
         </Tabs.List>
+
         <Box>
           <BaseOrderTab fiatAvailable={fiatAvailable} />
+
           <StopLossTab />
+
           <TakeProfit />
         </Box>
       </SimpleGrid>
+
       <SimpleGrid cols={{ base: 1, lg: 4 }}>
         <Box>
           {bot.status !== BotStatus.COMPLETED && (
@@ -153,6 +162,7 @@ const BotDetailTabs: FC<{
             </Button>
           )}
         </Box>
+
         <Box>
           {bot.status === BotStatus.ACTIVE &&
             Object.keys(bot.deal).length > 0 && (
@@ -166,6 +176,7 @@ const BotDetailTabs: FC<{
               </Button>
             )}
         </Box>
+
         <Box>
           {(bot.status !== BotStatus.ACTIVE ||
             Object.keys(bot.deal).length === 0) && (

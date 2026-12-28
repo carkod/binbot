@@ -159,6 +159,7 @@ def _contract(
     expire_date: int | None = None,
     market_stage: str = "NORMAL",
     status: str = "Open",
+    max_leverage: int = 75,
 ):
     return SimpleNamespace(
         symbol=symbol,
@@ -171,6 +172,7 @@ def _contract(
         expire_date=expire_date,
         market_stage=market_stage,
         status=status,
+        max_leverage=max_leverage,
     )
 
 
@@ -453,6 +455,20 @@ def test_reingest_stores_the_exact_tick_and_lot_size(
     )
     link = _link(engine, "ODDUSDTM")
     assert link.tick_size == 0.01 and link.lot_size == 1
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_futures_ingestion_stores_the_contracts_leverage_limit(
+    create_symbol_test_tables, futures_etl, stored
+):
+    """New and existing KuCoin links both take the contract's maximum."""
+    engine = create_symbol_test_tables
+    if stored:
+        _store_contract(engine, "LOWUSDTM")
+
+    futures_etl.ingest_futures_data(_listing([_contract("LOWUSDTM", max_leverage=3)]))
+
+    assert _link(engine, "LOWUSDTM").max_leverage == 3
 
 
 def test_new_contract_is_inserted_with_its_increments(

@@ -209,15 +209,18 @@ const ChartContainer: FC<{
     document.addEventListener("focusin", leave);
     document.addEventListener("pointerdown", leave);
     document.addEventListener("keydown", escape);
+
     return () => {
       document.removeEventListener("focusin", leave);
       document.removeEventListener("pointerdown", leave);
       document.removeEventListener("keydown", escape);
     };
   }, [dispatch, focusedOrderLine, entryEditable]);
+
   useEffect(() => {
     setDragError("");
   }, [focusKey]);
+
   useEffect(() => {
     if (
       !entryEditable &&
@@ -227,6 +230,7 @@ const ChartContainer: FC<{
       dispatch(focusOrderLine(null));
     }
   }, [entryEditable, focusedOrderLine, dispatch]);
+
   useEffect(
     () => () => {
       dispatch(focusOrderLine(null));
@@ -265,8 +269,10 @@ const ChartContainer: FC<{
           ? `For a ${bot.position} position, stop loss must be ${bot.position === BotPosition.SHORT ? "at or above" : "at or below"} the stop-loss reference (${reference}). Dropped price: ${price}. Use a percentage below 100%.`
           : "Choose a price on the correct side of the reference, with a percentage below 100%.",
       );
+
       return;
     }
+
     setDragError("");
     dispatch(setField({ name: field, value }));
     document.getElementById(field)?.focus({ preventScroll: true });
@@ -283,8 +289,10 @@ const ChartContainer: FC<{
       expiresAt <= Date.now()
     ) {
       setDragError("Choose an entry expiry in the future.");
+
       return;
     }
+
     setDragError("");
     dispatch(setField({ name: "entry_expires_at", value: expiresAt }));
   };
@@ -311,29 +319,36 @@ const ChartContainer: FC<{
     if (currentChartPrice === null) {
       return;
     }
+
     if (bot.deal?.current_price !== currentChartPrice) {
       dispatch(setCurrentPrice(currentChartPrice));
     }
   }, [bot, currentChartPrice, dispatch, setCurrentPrice]);
+
   useEffect(() => {
     if (!bot?.pair) {
       return;
     }
+
     setExchangeSymbol((draft) => {
       if (exchangeState === Exchange.KUCOIN) {
         const baseAsset = bot.pair.replace(quoteAsset, "");
 
         let symbol = `${baseAsset}-${quoteAsset}`;
+
         if (bot.market_type === MarketType.FUTURES) {
           symbol = bot.pair;
         }
+
         if (symbol === draft) {
           return;
         }
+
         return symbol;
       }
     });
   }, [bot.pair, exchangeState, quoteAsset]);
+
   return (
     <div
       ref={chartRef}
@@ -351,17 +366,20 @@ const ChartContainer: FC<{
               {stopLossReferencePrice(bot, referencePrice)}).
             </Text>
           )}
+
         {expiryMarker && (
           <Text c="dimmed">
             Drag the magenta expiry line to change the time. Pan the chart if it
             is offscreen. Press Escape to finish.
           </Text>
         )}
+
         {dragError && (
           <Text role="alert" c="danger.8">
             {dragError}
           </Text>
         )}
+
         {bot?.pair && (!isHyperliquid || hyperliquidName) && (
           <TVChartContainer
             symbol={isHyperliquid ? hyperliquidName : exchangeSymbol}

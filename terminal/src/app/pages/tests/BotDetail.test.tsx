@@ -28,32 +28,41 @@ vi.mock("../../components/BotChartTabs", () => {
   const ChartContainer = (_props: any) => <div data-testid="chart-container" />;
 
   ChartContainer.displayName = "ChartContainer";
+
   return { default: ChartContainer };
 });
+
 vi.mock("../../components/BotInfo", () => {
   const BotInfo = (_props: any) => <div data-testid="bot-info" />;
 
   BotInfo.displayName = "BotInfo";
+
   return { default: BotInfo };
 });
+
 vi.mock("../../components/LogsInfo", () => {
   const LogsInfo = (_props: any) => <div data-testid="logs-info" />;
 
   LogsInfo.displayName = "LogsInfo";
+
   return { default: LogsInfo };
 });
+
 vi.mock("../../components/BotDetailTabs", () => {
   const BotDetailTabs = (_props: any) => <div data-testid="bot-detail-tabs" />;
 
   BotDetailTabs.displayName = "BotDetailTabs";
+
   return { default: BotDetailTabs };
 });
+
 vi.mock("../../components/BalanceAnalysis", () => {
   const BalanceAnalysis = (_props: any) => (
     <div data-testid="balance-analysis" />
   );
 
   BalanceAnalysis.displayName = "BalanceAnalysis";
+
   return { default: BalanceAnalysis };
 });
 
@@ -104,9 +113,11 @@ describe("BotDetail page", () => {
         </SpinnerContext.Provider>
       </Provider>,
     );
+
     await waitFor(() => {
       expect(rtlScreen.getByTestId("bot-info")).toBeTruthy();
     });
+
     expect(rtlScreen.getByTestId("bot-detail-tabs")).toBeTruthy();
   });
 });

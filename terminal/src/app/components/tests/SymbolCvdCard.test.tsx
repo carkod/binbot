@@ -9,9 +9,11 @@ const { liveChart } = vi.hoisted(() => ({ liveChart: vi.fn() }));
 vi.mock("../../../features/marketApiSlice", () => ({
   useCvdSymbolQuery: vi.fn(),
 }));
+
 vi.mock("../LivePlotlyChart", () => ({
   default: (props: { data: unknown; layout: unknown }) => {
     liveChart(props);
+
     return <div data-testid="chart">{JSON.stringify(props)}</div>;
   },
 }));
@@ -66,6 +68,7 @@ describe("stored symbol CVD", () => {
       autorange: false,
       range: ["2026-11-15T10:00:00Z", "2026-11-15T10:01:00Z"],
     });
+
     Object.assign(previousLayout.yaxis, { autorange: false, range: [90, 110] });
 
     respond({
@@ -75,6 +78,7 @@ describe("stored symbol CVD", () => {
         updated_at: "2026-11-15T10:16:00Z",
       },
     });
+
     rerender(<SymbolCvdCard symbol="SOLUSDTM" enabled />);
 
     expect(testingScreen.getByTestId("chart")).toBe(chart);
@@ -82,6 +86,7 @@ describe("stored symbol CVD", () => {
     const { data, layout } = liveChart.mock.lastCall[0];
 
     expect(data[0].y).toEqual([-500]);
+
     for (const axis of [layout.xaxis, layout.yaxis]) {
       expect(axis).toMatchObject({ autorange: true, uirevision: false });
       expect(axis.range).toBeUndefined();
@@ -107,6 +112,7 @@ describe("stored symbol CVD", () => {
   it("loads central history with symbol polling and preserves exact hover values", () => {
     respond({ currentData: result });
     render(<SymbolCvdCard symbol="SOLUSDTM" enabled />);
+
     expect(query).toHaveBeenCalledWith(
       "SOLUSDTM",
       expect.objectContaining({
@@ -125,9 +131,11 @@ describe("stored symbol CVD", () => {
     expect(trace.text[0]).toContain("123.12345678 USDT");
     expect(trace.text[0]).toContain("100.12345678 USDT");
     expect(layout.xaxis.title.text).toContain("1-minute");
+
     expect(
       testingScreen.getByText(/Rolling 15-minute window/),
     ).toHaveTextContent(new Date(result.reset_at).toISOString());
+
     expect(
       testingScreen.getByText(
         "Aggressive buy minus sell USDT notional, weighted by traded size.",
@@ -143,13 +151,17 @@ describe("stored symbol CVD", () => {
     expect(testingScreen.getByRole("status")).toHaveTextContent(
       "Loading SOLUSDTM CVD",
     );
+
     respond({ currentData: { ...result, data: [] } });
     rerender(<SymbolCvdCard symbol="SOLUSDTM" enabled />);
+
     expect(
       testingScreen.getByText(/no observations yet for SOLUSDTM/),
     ).toBeInTheDocument();
+
     respond({ isError: true });
     rerender(<SymbolCvdCard symbol="SOLUSDTM" enabled />);
+
     expect(testingScreen.getByRole("alert")).toHaveTextContent(
       "could not be refreshed",
     );
@@ -164,6 +176,7 @@ describe("stored symbol CVD", () => {
       expect(
         testingScreen.getByText(`CVD data not available for ${symbol}.`),
       ).toBeInTheDocument();
+
       expect(query).toHaveBeenLastCalledWith(
         symbol,
         expect.objectContaining({ skip: true }),
@@ -177,6 +190,7 @@ describe("stored symbol CVD", () => {
       isError: true,
       error: { status: 404, data: { detail: "CVD data not available" } },
     });
+
     render(<SymbolCvdCard symbol="SOLUSDTM" enabled />);
 
     expect(
@@ -192,9 +206,11 @@ describe("stored symbol CVD", () => {
     expect(testingScreen.getByTestId("chart")).toBeInTheDocument();
     respond({ data: result, isFetching: true });
     rerender(<SymbolCvdCard symbol="XBTUSDTM" enabled />);
+
     expect(testingScreen.getByRole("status")).toHaveTextContent(
       "Loading XBTUSDTM CVD",
     );
+
     expect(query).toHaveBeenLastCalledWith(
       "XBTUSDTM",
       expect.objectContaining({ skip: false }),
@@ -232,6 +248,7 @@ describe("stored symbol CVD", () => {
       },
       isError: true,
     });
+
     render(<SymbolCvdCard symbol="SOLUSDTM" enabled />);
     expect(testingScreen.getByText(/checkpoint is stale/)).toBeInTheDocument();
     expect(testingScreen.getByText(/Partial coverage:/)).toBeInTheDocument();
@@ -254,11 +271,14 @@ describe("stored symbol CVD", () => {
     const { rerender } = render(<SymbolCvdCard symbol="" enabled />);
 
     expect(testingScreen.getByText("Enter a symbol")).toBeInTheDocument();
+
     expect(query).toHaveBeenLastCalledWith(
       "",
       expect.objectContaining({ skip: true }),
     );
+
     rerender(<SymbolCvdCard symbol="SOLUSDTM" enabled={false} />);
+
     expect(query).toHaveBeenLastCalledWith(
       "SOLUSDTM",
       expect.objectContaining({ skip: true }),

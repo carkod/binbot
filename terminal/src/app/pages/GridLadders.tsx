@@ -94,9 +94,11 @@ const GridLaddersPage: FC = () => {
 
         acc.realized += ladder.realized_pnl + levelPnl;
         acc.unrealized += ladder.unrealized_pnl;
+
         acc.openLevels += ladder.levels.filter(
           (level) => level.entry_order_id || level.take_profit_order_id,
         ).length;
+
         return acc;
       },
       {
@@ -125,6 +127,7 @@ const GridLaddersPage: FC = () => {
   const confirmDelete = async (action: number) => {
     if (action !== 1 || !ladderToDelete) {
       setLadderToDelete(null);
+
       return;
     }
 
@@ -133,6 +136,7 @@ const GridLaddersPage: FC = () => {
     const id = ladderToDelete;
 
     setLadderToDelete(null);
+
     try {
       await deleteGridLadder(id).unwrap();
     } finally {
@@ -145,12 +149,15 @@ const GridLaddersPage: FC = () => {
   const confirmClose = async (action: number) => {
     if (action !== 1 || !ladderToClose) {
       setLadderToClose(null);
+
       return;
     }
+
     await closeGridLadder({
       id: ladderToClose,
       reason: "manual_close",
     }).unwrap();
+
     setSelectedCards([]);
     setLadderToClose(null);
     await refetch();
@@ -173,6 +180,7 @@ const GridLaddersPage: FC = () => {
             Realized PnL: {summary.realized.toFixed(4)}
           </Badge>
         </Title>
+
         <Title order={4}>
           <Badge
             color={summary.unrealized >= 0 ? "success" : "danger"}
@@ -181,21 +189,25 @@ const GridLaddersPage: FC = () => {
             Unrealized PnL: {summary.unrealized.toFixed(4)}
           </Badge>
         </Title>
+
         <Title order={4}>
           <Badge color="success" variant="light">
             Active ladders: {summary.active} / 3
           </Badge>
         </Title>
+
         <Title order={4}>
           <Badge color="secondary" variant="light">
             Reserved margin: {summary.reserved.toFixed(2)} {fiat}
           </Badge>
         </Title>
+
         <Title order={4}>
           <Badge color="secondary" variant="light">
             Used margin: {summary.used.toFixed(2)} {fiat}
           </Badge>
         </Title>
+
         <Title order={4}>
           <Badge color="info" variant="light">
             Open levels: {summary.openLevels}
@@ -219,12 +231,14 @@ const GridLaddersPage: FC = () => {
             onChange={(e) => setSymbolState(e.target.value)}
           />
         </Grid.Col>
+
         <Grid.Col span={{ base: 12, md: 2 }}>
           <NativeSelect
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
           >
             <option value="all">All statuses</option>
+
             {Object.values(GridLadderStatus).map((status) => (
               <option key={status} value={status}>
                 {status}
@@ -232,6 +246,7 @@ const GridLaddersPage: FC = () => {
             ))}
           </NativeSelect>
         </Grid.Col>
+
         <Grid.Col span={{ base: 12, md: 2 }}>
           <BotsDateFilter
             title="Start date"
@@ -240,6 +255,7 @@ const GridLaddersPage: FC = () => {
             handleDateChange={setStartDate}
           />
         </Grid.Col>
+
         <Grid.Col span={{ base: 12, md: 2 }}>
           <BotsDateFilter
             title="End date"
@@ -248,6 +264,7 @@ const GridLaddersPage: FC = () => {
             handleDateChange={setEndDate}
           />
         </Grid.Col>
+
         <Grid.Col span={{ base: 12, md: "content" }}>
           <Button
             onClick={() =>

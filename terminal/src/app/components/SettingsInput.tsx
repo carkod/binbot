@@ -37,6 +37,7 @@ const SettingsInput: FC<SettingsInputProps> = ({
   return (
     <Stack gap={4} mb="sm">
       <Input.Label htmlFor={name}>{label}</Input.Label>
+
       <TextInput
         id={name}
         onChange={handleChange}
@@ -49,7 +50,9 @@ const SettingsInput: FC<SettingsInputProps> = ({
         {...register(name, { required: required, onBlur: handleBlur })}
         error={!!errorMsg}
       />
+
       {errorMsg && <Input.Error>{errorMsg}</Input.Error>}
+
       {infoText && <Input.Description>{infoText}</Input.Description>}
     </Stack>
   );

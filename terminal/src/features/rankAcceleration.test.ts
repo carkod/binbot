@@ -47,7 +47,9 @@ describe("hourly mover rank continuity", () => {
       previous.gainers[8],
       previous.gainers[6],
     ];
+
     previous.losers[9].symbol = "OTHERUSDTM";
+
     expect(
       rankCandidates(moversSnapshot(), previous, ["G7USDTM", "L10USDTM"]),
     ).toMatchObject([

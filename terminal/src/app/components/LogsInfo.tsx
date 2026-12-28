@@ -19,10 +19,12 @@ const LogInfo: FC<{
         <div>
           <Title order={5}>Event logs</Title>
         </div>
+
         <Button onClick={() => toggleLogInfo(!showLogs)} type="button">
           {showLogs ? "Hide" : "Show"}
         </Button>
       </Box>
+
       {showLogs && (
         <Box>
           {[...events].reverse().map((item, i) => (

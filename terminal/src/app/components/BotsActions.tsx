@@ -26,10 +26,15 @@ const BotsActions: FC<BotsActionsProps> = ({ defaultValue, handleChange }) => {
         defaultValue={defaultValue}
       >
         <option value="">Select bulk action</option>
+
         <option value={BulkAction.DELETE}>Delete selected</option>
+
         <option value={BulkAction.UNSELECT_ALL}>Unselect all</option>
+
         <option value={BulkAction.COMPLETED}>Show completed only</option>
+
         <option value={BulkAction.ACTIVE}>Show active only</option>
+
         <option value={BulkAction.SELECT_ALL}>Select all</option>
       </NativeSelect>
     </Stack>

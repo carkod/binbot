@@ -50,6 +50,7 @@ export const LoginForm: FC<{}> = () => {
       navigate("/");
     }
   }, [navigate, from, login_data]);
+
   return (
     <Box w="100%" my={24}>
       <form onSubmit={handleSubmit(onSubmit)}>
@@ -57,6 +58,7 @@ export const LoginForm: FC<{}> = () => {
           <Input.Label htmlFor="formBasicEmail" p={8}>
             Email
           </Input.Label>
+
           <TextInput
             type="email"
             placeholder="Enter email"
@@ -71,6 +73,7 @@ export const LoginForm: FC<{}> = () => {
             id="formBasicEmail"
             p={8}
           />
+
           {errors.email && (
             <Input.Description c="danger.8">
               {errors.email.message}
@@ -82,6 +85,7 @@ export const LoginForm: FC<{}> = () => {
           <Input.Label htmlFor="formBasicPassword" p={8}>
             Password
           </Input.Label>
+
           <TextInput
             type="password"
             placeholder="Password"
@@ -89,6 +93,7 @@ export const LoginForm: FC<{}> = () => {
             id="formBasicPassword"
             p={8}
           />
+
           {errors.password && (
             <Input.Description c="danger.8">
               {errors.password.message}

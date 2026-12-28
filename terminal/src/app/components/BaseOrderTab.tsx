@@ -14,7 +14,7 @@ import {
 } from "@mantine/core";
 import { DateTimePicker } from "@mantine/dates";
 import moment from "moment";
-import { type FC, useContext, useEffect, useRef, useState } from "react";
+import { type FC, useEffect, useRef } from "react";
 import { type FieldValues, useForm } from "react-hook-form";
 import { useLocation, useParams } from "react-router";
 import { useImmer } from "use-immer";
@@ -25,7 +25,6 @@ import {
   selectBot,
   setField,
   setRecoveryParams,
-  setToggle,
 } from "../../features/bots/botSlice";
 import { canEditConditionalEntry } from "../../utils/charting/editing";
 import {
@@ -37,7 +36,8 @@ import {
 } from "../../utils/enums";
 import { matchNewRoutes } from "../../utils/validations";
 import { useAppDispatch, useAppSelector, useSymbolData } from "../hooks";
-import { SpinnerContext } from "../spinner-context";
+import { useBotDefaults } from "../hooks/useBotDefaults";
+import { useFuturesLeverage } from "../hooks/useFuturesLeverage";
 import { type AppDispatch } from "../store";
 import { InputTooltip } from "./InputTooltip";
 import SymbolSearch from "./SymbolSearch";
@@ -57,8 +57,7 @@ const BaseOrderTab: FC<{
 
   const dispatch: AppDispatch = useAppDispatch();
 
-  const { quoteAsset, baseAsset, futuresLeverage, updateQuoteBaseState } =
-    useSymbolData();
+  const { quoteAsset, baseAsset, updateQuoteBaseState } = useSymbolData();
 
   const { bot } = useAppSelector(selectBot);
 
@@ -67,10 +66,13 @@ const BaseOrderTab: FC<{
   const isBusyBot =
     bot.status === BotStatus.ACTIVE || bot.status === BotStatus.COMPLETED;
 
-  const { data: autotradeSettings, isLoading: loadingSettings } =
-    useGetSettingsQuery();
+  const { data: autotradeSettings } = useGetSettingsQuery();
 
-  const [currentPrice, setCurrentPrice] = useState<number>(0);
+  const { leverage, maxLeverage } = useFuturesLeverage(bot);
+
+  // A closed deal has no asset amount to preview.
+  const currentPrice =
+    bot.deal?.closing_price === 0 ? bot.deal.current_price : 0;
 
   const [errorsState, setErrorsState] = useImmer<ErrorsState>({});
 
@@ -84,30 +86,27 @@ const BaseOrderTab: FC<{
     register,
     getValues,
     setValue,
-    watch,
-    reset,
     formState: { errors },
   } = useForm<FieldValues>({
     mode: "onTouched",
     reValidateMode: "onBlur",
     defaultValues: {
-      pair: bot.pair,
       name: bot.name,
       position: bot.position,
       fiat_order_size: bot.fiat_order_size,
     },
   });
 
-  const { setSpinner } = useContext(SpinnerContext);
-
   const handlePairSelection = (pair: string) => {
     // Only when selected not typed in
     // this way we avoid any errors
     if (pair) {
       dispatch(setField({ name: "pair", value: pair }));
+
       setErrorsState((draft) => {
         delete draft["pair"];
       });
+
       updateQuoteBaseState(pair);
     } else {
       setErrorsState((draft) => {
@@ -119,129 +118,50 @@ const BaseOrderTab: FC<{
   const addAvailableFiat = () => {
     if (fiatAvailable > 0) {
       fiatOrderSizeEditedRef.current = true;
+
       setValue("fiat_order_size", fiatAvailable, {
         shouldDirty: true,
         shouldTouch: true,
         shouldValidate: true,
       });
+
+      dispatch(setField({ name: "fiat_order_size", value: fiatAvailable }));
     }
   };
 
-  useEffect(() => {
-    const { unsubscribe } = watch((values, { name }) => {
-      const value = name ? values[name] : undefined;
+  useBotDefaults({
+    quoteAsset,
+    maxLeverage,
+    fiatAvailable,
+    isNewRoute,
+    entryPriceEditedRef,
+    fiatOrderSizeEditedRef,
+  });
 
-      if (
-        !name ||
-        value === undefined ||
-        (typeof value === "number" && !Number.isFinite(value))
-      ) {
-        return;
-      }
-      if (typeof value === "boolean") {
-        dispatch(setToggle({ name, value }));
-      } else {
-        dispatch(setField({ name, value }));
-      }
-    });
-
-    return () => unsubscribe();
-  }, [dispatch, watch]);
-  useEffect(() => {
-    if (
-      bot.entry_mode === EntryMode.CONDITIONAL_LIMIT &&
-      bot.entry_price == null &&
-      !entryPriceEditedRef.current &&
-      !isBusyBot &&
-      bot.status !== BotStatus.PENDING &&
-      bot.deal?.current_price > 0
-    ) {
-      dispatch(
-        setField({ name: "entry_price", value: bot.deal.current_price }),
-      );
-    }
-  }, [
-    bot.entry_mode,
-    bot.entry_price,
-    bot.deal?.current_price,
-    bot.status,
-    dispatch,
-    isBusyBot,
-  ]);
+  // The Max button and the chart can change the store value.
   useEffect(() => {
     if (getValues("fiat_order_size") !== bot.fiat_order_size) {
       setValue("fiat_order_size", bot.fiat_order_size);
     }
   }, [bot.fiat_order_size, getValues, setValue]);
+
+  // Select the pair from the URL once.
   useEffect(() => {
     if (!symbol || id) {
       initializedSymbolRef.current = null;
+
       return;
     }
+
     if (initializedSymbolRef.current === symbol) {
       return;
     }
+
     initializedSymbolRef.current = symbol;
-    reset({
-      ...bot,
-      pair: symbol,
-    });
     dispatch(setField({ name: "pair", value: symbol }));
     updateQuoteBaseState(symbol);
-  }, [bot, dispatch, id, reset, symbol, updateQuoteBaseState]);
-  useEffect(() => {
-    if (
-      bot.deal?.current_price !== currentPrice &&
-      bot.deal?.closing_price === 0
-    ) {
-      setCurrentPrice(bot.deal.current_price);
-    }
-    if (!loadingSettings && autotradeSettings) {
-      setSpinner(false);
-    }
-    if (quoteAsset && bot.quote_asset !== quoteAsset) {
-      dispatch(setField({ name: "quote_asset", value: quoteAsset }));
-    }
-    if (
-      !fiatOrderSizeEditedRef.current &&
-      bot.fiat_order_size === 0 &&
-      bot.status === BotStatus.INACTIVE &&
-      isNewRoute
-    ) {
-      const defaultFiatOrderSize =
-        fiatAvailable && fiatAvailable > 0
-          ? fiatAvailable
-          : autotradeSettings?.base_order_size;
+  }, [dispatch, id, symbol, updateQuoteBaseState]);
 
-      if (!defaultFiatOrderSize) {
-        return;
-      }
-      dispatch(
-        setField({
-          name: "fiat_order_size",
-          value: defaultFiatOrderSize,
-        }),
-      );
-    }
-    if (autotradeSettings?.fiat && bot.fiat !== autotradeSettings.fiat) {
-      dispatch(setField({ name: "fiat", value: autotradeSettings.fiat }));
-    }
-  }, [
-    autotradeSettings,
-    bot.deal?.closing_price,
-    bot.deal?.current_price,
-    bot.fiat,
-    bot.fiat_order_size,
-    bot.quote_asset,
-    bot.status,
-    currentPrice,
-    dispatch,
-    fiatAvailable,
-    isNewRoute,
-    loadingSettings,
-    quoteAsset,
-    setSpinner,
-  ]);
   return (
     <Tabs.Panel id="base-order-tab" value={TabsKeys.MAIN} pt="md" mb={16}>
       <Box w="100%">
@@ -260,16 +180,24 @@ const BaseOrderTab: FC<{
             required
             errors={errorsState}
           />
+
           <Box>
             <Input.Label htmlFor="name">Name</Input.Label>
+
             <TextInput
               type="text"
               name="name"
-              {...register("name")}
+              {...register("name", {
+                onChange: (event) =>
+                  dispatch(
+                    setField({ name: "name", value: event.target.value }),
+                  ),
+              })}
               id="name"
             />
           </Box>
         </SimpleGrid>
+
         <Grid type="container" breakpoints={formGridBreakpoints} my={16}>
           <Grid.Col span={{ base: 12, md: 6 }}>
             <Group gap="xs" wrap="nowrap" mb={4} className="field-row">
@@ -294,8 +222,14 @@ const BaseOrderTab: FC<{
                   {...register("fiat_order_size", {
                     required: "Fiat order size is required",
                     valueAsNumber: true,
-                    onChange: () => {
+                    onChange: (event) => {
+                      const value = event.target.valueAsNumber;
+
                       fiatOrderSizeEditedRef.current = true;
+
+                      if (Number.isFinite(value)) {
+                        dispatch(setField({ name: "fiat_order_size", value }));
+                      }
                     },
                     onBlur: (event) => {
                       const value = event.target.valueAsNumber;
@@ -310,11 +244,13 @@ const BaseOrderTab: FC<{
                   })}
                   id="fiat_order_size"
                 />
+
                 {errors.fiat_order_size && (
                   <Input.Error>
                     {errors.fiat_order_size.message as string}
                   </Input.Error>
                 )}
+
                 {fiatAvailable && fiatAvailable > 0 && !isBusyBot && (
                   <Button
                     name="max-fiat-available"
@@ -329,26 +265,38 @@ const BaseOrderTab: FC<{
               </InputTooltip>
             </Group>
           </Grid.Col>
+
           <Grid.Col span={{ base: 12, md: 6 }}>
             <SimpleGrid cols={1} type="container">
               <Stack gap={4} mb="sm">
                 <Input.Label htmlFor="position">Position</Input.Label>
+
                 <NativeSelect
                   id="position"
                   name="position"
                   {...register("position", {
                     required: "Position is required",
+                    onChange: (event) =>
+                      dispatch(
+                        setField({
+                          name: "position",
+                          value: event.target.value,
+                        }),
+                      ),
                   })}
                 >
                   <option value={BotPosition.LONG}>Long</option>
+
                   <option value={BotPosition.SHORT}>Margin short</option>
                 </NativeSelect>
+
                 {errors.position && (
                   <Input.Error>{errors.position.message as string}</Input.Error>
                 )}
               </Stack>
             </SimpleGrid>
           </Grid.Col>
+
           {bot.pair && (
             <Grid.Col span={12}>
               <SimpleGrid
@@ -381,11 +329,13 @@ const BaseOrderTab: FC<{
                     id="base_order_size"
                   />
                 </InputTooltip>
+
                 <Box>
                   {bot.market_type === MarketType.FUTURES ? (
                     <>
                       <Stack gap={4} mb="sm">
                         <Input.Label htmlFor="entry_mode">Entry</Input.Label>
+
                         <NativeSelect
                           value={bot.entry_mode ?? EntryMode.IMMEDIATE}
                           disabled={
@@ -400,12 +350,15 @@ const BaseOrderTab: FC<{
                                 value: entryMode,
                               }),
                             );
+
                             if (entryMode === EntryMode.IMMEDIATE) {
                               entryPriceEditedRef.current = false;
+
                               dispatch(
                                 setField({ name: "entry_price", value: null }),
                               );
                             }
+
                             if (
                               entryMode === EntryMode.CONDITIONAL_LIMIT &&
                               bot.entry_expires_at == null
@@ -421,18 +374,21 @@ const BaseOrderTab: FC<{
                           id="entry_mode"
                         >
                           <option value={EntryMode.IMMEDIATE}>Immediate</option>
+
                           <option value={EntryMode.CONDITIONAL_LIMIT}>
                             Conditional limit
                           </option>
                         </NativeSelect>
                       </Stack>
+
                       <Stack gap={4} mb="sm">
                         <Input.Label htmlFor="futures_leverage">
                           Leverage
                         </Input.Label>
+
                         <NativeSelect
                           name="futures_leverage"
-                          value={bot.futures_leverage ?? futuresLeverage}
+                          value={leverage}
                           disabled={
                             isBusyBot || bot.status === BotStatus.PENDING
                           }
@@ -446,9 +402,9 @@ const BaseOrderTab: FC<{
                           }
                           id="futures_leverage"
                         >
-                          {[1, 2, 3, 4, 5].map((leverage) => (
-                            <option key={leverage} value={leverage}>
-                              {leverage}x
+                          {Array.from({ length: maxLeverage }, (_, index) => (
+                            <option key={index + 1} value={index + 1}>
+                              {index + 1}x
                             </option>
                           ))}
                         </NativeSelect>
@@ -481,6 +437,7 @@ const BaseOrderTab: FC<{
             </Grid.Col>
           )}
         </Grid>
+
         {bot.market_type === MarketType.FUTURES &&
           bot.entry_mode === EntryMode.CONDITIONAL_LIMIT && (
             <SimpleGrid
@@ -492,6 +449,7 @@ const BaseOrderTab: FC<{
                 <Input.Label htmlFor="entry_price">
                   Entry limit price
                 </Input.Label>
+
                 <TextInput
                   type="number"
                   min="0"
@@ -502,6 +460,7 @@ const BaseOrderTab: FC<{
                   disabled={!canEditConditionalEntry(bot)}
                   onChange={(event) => {
                     entryPriceEditedRef.current = true;
+
                     dispatch(
                       setField({
                         name: "entry_price",
@@ -514,14 +473,17 @@ const BaseOrderTab: FC<{
                   }}
                   id="entry_price"
                 />
+
                 <Input.Description>
                   Drag the entry line on the chart to update this price.
                 </Input.Description>
               </Stack>
+
               <Stack gap={4} mb="sm" data-chart-field="entry_expires_at">
                 <Input.Label htmlFor="entry_expires_at">
                   Entry expires at
                 </Input.Label>
+
                 <DateTimePicker
                   withSeconds
                   timePickerProps={{
@@ -561,6 +523,7 @@ const BaseOrderTab: FC<{
                   }
                   id="entry_expires_at"
                 />
+
                 <Input.Description>
                   Local time. Defaults to 15 minutes from now. Focus this field
                   to drag the expiry line on the chart.
@@ -568,6 +531,7 @@ const BaseOrderTab: FC<{
               </Stack>
             </SimpleGrid>
           )}
+
         <SimpleGrid
           cols={{ base: 1, [formGridBreakpoints.md]: 2 }}
           type="container"
@@ -575,7 +539,9 @@ const BaseOrderTab: FC<{
         >
           <Stack gap={4} mb="sm">
             <Input.Label labelElement="div">Recovery mode</Input.Label>
+
             <br />
+
             <Group gap="xs">
               <Switch
                 id="recovery_mode"

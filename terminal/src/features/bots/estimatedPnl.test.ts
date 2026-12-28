@@ -102,6 +102,7 @@ describe("estimated exit PnL", () => {
       stopLoss: expect.closeTo(-13, 8),
       takeProfit: expect.closeTo(20, 8),
     });
+
     expect(estimateBotExitPnl(bot)).toEqual({
       stopLoss: null,
       takeProfit: null,
@@ -126,6 +127,7 @@ describe("estimated exit PnL", () => {
       stopLoss: expect.closeTo(-8, 8),
       takeProfit: expect.closeTo(24, 8),
     });
+
     expect(
       estimateBotExitPnl(bot, {
         contractMultiplier: 0.1,
@@ -159,13 +161,17 @@ describe("estimated exit PnL", () => {
       stopLoss: expect.closeTo(-6.5, 8),
       takeProfit: expect.closeTo(10, 8),
     });
+
     bot.status = BotStatus.ACTIVE;
     bot.deal = { ...bot.deal, opening_price: 100, opening_qty: 2 };
+
     expect(estimateBotExitPnl(bot)).toEqual({
       stopLoss: expect.closeTo(-13, 8),
       takeProfit: expect.closeTo(20, 8),
     });
+
     bot.deal = { ...bot.deal, opening_qty: 0, base_order_size: 200 };
+
     expect(estimateBotExitPnl(bot)).toEqual({
       stopLoss: expect.closeTo(-13, 8),
       takeProfit: expect.closeTo(20, 8),
@@ -200,7 +206,9 @@ describe("estimated exit PnL", () => {
     expect(
       estimateBotExitPnl(bot, { contractMultiplier: 0.01 }).stopLoss,
     ).toBeCloseTo(-13, 8);
+
     bot.fiat_order_size = 50;
+
     expect(
       estimateBotExitPnl(bot, { contractMultiplier: 0.01 }).stopLoss,
     ).toBeCloseTo(-13, 8);
@@ -220,10 +228,12 @@ describe("estimated exit PnL", () => {
       stopLoss: null,
       takeProfit: expect.closeTo(10, 8),
     });
+
     expect(estimateBotExitPnl(makeBot({ fiat_order_size: 0 }))).toEqual({
       stopLoss: null,
       takeProfit: null,
     });
+
     expect(
       estimateBotExitPnl(makeBot({ deal: { ...singleBot.deal } })),
     ).toEqual({ stopLoss: null, takeProfit: null });

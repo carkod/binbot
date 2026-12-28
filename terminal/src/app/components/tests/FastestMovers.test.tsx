@@ -35,23 +35,30 @@ describe("FastestMovers", () => {
     );
 
     expect(rtlScreen.getByText("Fastest futures movers")).toBeInTheDocument();
+
     expect(
       rtlScreen.getByText(
         "When gainers dominate losers, look at Rising. When losers dominate gainers, look at Falling.",
       ),
     ).toBeInTheDocument();
+
     expect(rtlScreen.getByText("Rising")).toBeInTheDocument();
     expect(rtlScreen.getByText("Falling")).toBeInTheDocument();
+
     expect(
       rtlScreen.getByRole("link", { name: "CARVUSDTM" }).getAttribute("href"),
     ).toBe("/bots/futures/new/CARVUSDTM");
+
     expect(
       rtlScreen.getByRole("link", { name: "KOMAUSDTM" }).getAttribute("href"),
     ).toBe("/bots/futures/new/KOMAUSDTM");
+
     expect(rtlScreen.getByText("7.3% in 1h")).toBeInTheDocument();
+
     expect(
       rtlScreen.getByText("5.4% in 3h").closest(".mantine-Badge-root"),
     ).toHaveAttribute("data-variant", "light");
+
     expect(
       rtlScreen.getByText("-6.1% in 3h").closest(".mantine-Badge-root"),
     ).toHaveStyle({

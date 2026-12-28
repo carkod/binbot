@@ -62,6 +62,7 @@ const crossingsOfPrice = (
     } else if (previousSide && side && side !== previousSide) {
       crossings += 1;
     }
+
     if (side) {
       previousSide = side;
     }

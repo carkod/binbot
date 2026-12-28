@@ -22,9 +22,11 @@ Object.defineProperty(window, "matchMedia", {
     },
   }),
 });
+
 global.ResizeObserver = class ResizeObserver {
   observe() {}
   unobserve() {}
   disconnect() {}
 };
+
 window.HTMLElement.prototype.scrollIntoView = function () {};

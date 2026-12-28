@@ -72,6 +72,7 @@ export const analyzeOrderBook = (
       if (![price, contracts].every(isPositiveFinite)) {
         throw new Error("Invalid order-book level");
       }
+
       return { price, notional: price * contracts * multiplier };
     }),
   );
@@ -123,9 +124,11 @@ export const updateObiHistory = (
   ) {
     return retained;
   }
+
   // Polling may return the same exchange snapshot more than once.
   if (retained.some(({ timestamp }) => timestamp === snapshot.timestamp)) {
     return retained;
   }
+
   return [...retained, snapshot].sort((a, b) => a.timestamp - b.timestamp);
 };

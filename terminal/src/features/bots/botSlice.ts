@@ -32,12 +32,14 @@ export const botSlice = createAppSlice({
       (state, { payload }: PayloadAction<BotDetailsFormField>) => {
         state.bot[payload.name] = payload.value;
         if (payload.name === "stop_loss") state.previewStopLossSettings = true;
+
         if (
           payload.name === "take_profit" ||
           payload.name === "trailing_profit"
         ) {
           state.previewTrailingSettings = true;
         }
+
         if (payload.name === "trailing_deviation")
           state.previewTrailingDeviationSettings = true;
       },
@@ -50,6 +52,7 @@ export const botSlice = createAppSlice({
     setRecoveryParams: create.reducer(
       (state, { payload }: PayloadAction<RecoveryParams | null>) => {
         state.bot.recovery_params = payload;
+
         if (payload === null) {
           state.bot.recovery_mode_id = null;
         }
@@ -76,6 +79,7 @@ export const botSlice = createAppSlice({
         ...singleBot,
         ...(action?.payload || {}),
       };
+
       state.previewTrailingSettings = false;
       state.previewTrailingDeviationSettings = false;
       state.previewStopLossSettings = false;

@@ -167,6 +167,7 @@ export function mergeHyperliquidTrades(
       timestamp: time,
     }),
   );
+
   return [...trades.values()].filter(
     ({ timestamp }) => timestamp >= now - TRADES_WINDOW_MS,
   );
@@ -188,6 +189,7 @@ export function streamHyperliquidTrades(
 
   const connect = () => {
     socket = new WebSocket(WS_URL);
+
     socket.onopen = () =>
       socket.send(
         JSON.stringify({
@@ -195,11 +197,13 @@ export function streamHyperliquidTrades(
           subscription: { type: "trades", coin },
         }),
       );
+
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(data as string);
 
       if (message.channel === "trades") onTrades(message.data);
     };
+
     socket.onclose = () => {
       if (!stopped) retry = setTimeout(connect, RECONNECT_DELAY_MS);
     };
@@ -211,6 +215,7 @@ export function streamHyperliquidTrades(
   }, PING_INTERVAL_MS);
 
   connect();
+
   return () => {
     stopped = true;
     clearInterval(ping);

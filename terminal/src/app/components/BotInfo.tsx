@@ -42,6 +42,7 @@ export default function BotInfo({ bot, activeTab, onTabChange }: BotInfoProps) {
           }}
         >
           <Title order={5}>Bot information</Title>
+
           <Button
             onClick={() => setExpanded(!isExpanded)}
             aria-expanded={isExpanded}
@@ -50,16 +51,19 @@ export default function BotInfo({ bot, activeTab, onTabChange }: BotInfoProps) {
             {isExpanded ? "Hide" : "Show"}
           </Button>
         </Box>
+
         {isExpanded && (
           <Box>
             <Tabs.List>
               <>
                 <Tabs.Tab value="orders">Orders information</Tabs.Tab>
               </>
+
               <>
                 <Tabs.Tab value="deal">Deal information</Tabs.Tab>
               </>
             </Tabs.List>
+
             <Box>
               <Tabs.Panel value="orders" pt="md">
                 {bot.orders.length > 0 && (
@@ -68,15 +72,23 @@ export default function BotInfo({ bot, activeTab, onTabChange }: BotInfoProps) {
                       <Table.Thead>
                         <Table.Tr>
                           <Table.Th>Order Id</Table.Th>
+
                           <Table.Th>Timestamp</Table.Th>
+
                           <Table.Th>Deal type</Table.Th>
+
                           <Table.Th>Order type</Table.Th>
+
                           <Table.Th>Price</Table.Th>
+
                           <Table.Th>Qty</Table.Th>
+
                           <Table.Th>Status</Table.Th>
+
                           <Table.Th>Order Side</Table.Th>
                         </Table.Tr>
                       </Table.Thead>
+
                       <Table.Tbody>
                         {bot.orders.map((order, i) => {
                           if (
@@ -88,18 +100,26 @@ export default function BotInfo({ bot, activeTab, onTabChange }: BotInfoProps) {
                                 <Table.Th scope="row">
                                   {order.order_id}
                                 </Table.Th>
+
                                 <Table.Td>
                                   {formatTimestamp(parseFloat(order.timestamp))}
                                 </Table.Td>
+
                                 <Table.Td>{order.deal_type}</Table.Td>
+
                                 <Table.Td>{order.order_type}</Table.Td>
+
                                 <Table.Td>{order.price}</Table.Td>
+
                                 <Table.Td>{parseFloat(order.qty)}</Table.Td>
+
                                 <Table.Td>{order.status}</Table.Td>
+
                                 <Table.Td>{order.order_side}</Table.Td>
                               </Table.Tr>
                             );
                           }
+
                           return (
                             <Table.Tr key={i}>
                               <Table.Td></Table.Td>
@@ -111,17 +131,20 @@ export default function BotInfo({ bot, activeTab, onTabChange }: BotInfoProps) {
                   </Box>
                 )}
               </Tabs.Panel>
+
               <Tabs.Panel value="deal" pt="md">
                 {bot.deal && (
                   <Box w="100%">
                     <footer>
                       <Text>Represented in the chart</Text>
                     </footer>
+
                     <Stack gap={0}>
                       {Object.keys(bot.deal)
                         .filter((k) => k !== "conditional_close_order")
                         .map((k, i) => {
                           let dealData = bot.deal[k];
+
                           if (
                             k === "opening_timestamp" ||
                             k === "closing_timestamp"
@@ -129,17 +152,20 @@ export default function BotInfo({ bot, activeTab, onTabChange }: BotInfoProps) {
                             dealData =
                               bot.deal[k] === 0 || formatTimestamp(bot.deal[k]);
                           }
+
                           if (
                             dealData !== null &&
                             typeof dealData === "object"
                           ) {
                             dealData = JSON.stringify(dealData);
                           }
+
                           return (
                             <Box key={i} className="detail-row">
                               <Text component="span" size="xs">
                                 {k}
                               </Text>
+
                               {dealData || dealData > 0 ? (
                                 <Badge color="secondary" variant="light">
                                   {dealData}
@@ -152,10 +178,12 @@ export default function BotInfo({ bot, activeTab, onTabChange }: BotInfoProps) {
                             </Box>
                           );
                         })}
+
                       <Box className="detail-row">
                         <Text component="span" size="xs">
                           deal duration
                         </Text>
+
                         <Badge color="secondary" variant="light">
                           {renderDuration(bot)}
                         </Badge>

@@ -31,6 +31,7 @@ export const useSymbolData = () => {
   if (!context) {
     throw new Error("useSymbolData must be used within a SymbolProvider");
   }
+
   return context;
 };
 
@@ -57,7 +58,8 @@ export const useSymbolDataProvider = (marketType?: MarketType) => {
     (pair: string) => {
       latestSymbolRequestRef.current = pair;
       setIsLoading(true);
-      triggerGetOneSymbol(pair)
+
+      triggerGetOneSymbol({ pair })
         .unwrap()
         .then((data) => {
           if (latestSymbolRequestRef.current !== pair) {

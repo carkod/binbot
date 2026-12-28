@@ -60,6 +60,7 @@ export function calculateRiskBeta(
       assetReturns.push(assetPrice / previousAssetPrice - 1);
       benchmarkReturns.push(benchmarkPrice / previousBenchmark - 1);
     }
+
     previousTimestamp = timestamp;
     previousAssetPrice = assetPrice;
     previousBenchmark = benchmarkPrice;

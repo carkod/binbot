@@ -33,6 +33,7 @@ function renderPnl(bot: Partial<Bot> = {}) {
       ...bot,
     }),
   );
+
   render(
     <Provider store={store}>
       <SymbolContext.Provider
@@ -49,6 +50,7 @@ function renderPnl(bot: Partial<Bot> = {}) {
       </SymbolContext.Provider>
     </Provider>,
   );
+
   return store;
 }
 

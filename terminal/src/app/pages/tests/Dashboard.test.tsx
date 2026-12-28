@@ -155,15 +155,20 @@ describe("Dashboard page", () => {
     expect(account).toContainElement(
       rtlScreen.getByText("PortfolioBenchmarkChart"),
     );
+
     expect(account).toContainElement(rtlScreen.getByText("Total Balance"));
     expect(market).toContainElement(rtlScreen.getByText("FastestMovers"));
+
     expect(market).toContainElement(
       rtlScreen.getByText("CandidateRankingCharts"),
     );
+
     expect(market).toContainElement(
       rtlScreen.getByText("GainersLosersHistoryCard"),
     );
+
     expect(market).toContainElement(rtlScreen.getByText("BitcoinPriceCard"));
+
     for (const name of ["Account overview", "Market analysis"]) {
       expect(
         rtlScreen.getByRole("heading", { name, level: 2 }).closest("section"),
@@ -177,6 +182,7 @@ describe("Dashboard page", () => {
     expect(
       rtlScreen.getByText("(How efficient are we with risk?)"),
     ).toBeInTheDocument();
+
     expect(rtlScreen.getByText("110 USDC")).toBeInTheDocument();
     expect(rtlScreen.getByText("1.27 BTC")).toBeInTheDocument();
   });
@@ -189,6 +195,7 @@ describe("Dashboard page", () => {
         .getByText("GainersLosersHistoryCard")
         .closest(".dashboard-trend"),
     ).toBeInTheDocument();
+
     expect(
       rtlScreen.getByText("BitcoinPriceCard").closest(".dashboard-trend"),
     ).toBeInTheDocument();
@@ -206,6 +213,7 @@ describe("Dashboard page", () => {
         name: "Loading portfolio benchmark...",
       }),
     ).toBeInTheDocument();
+
     expect(rtlScreen.queryByText("PortfolioBenchmarkChart")).toBeNull();
     expect(rtlScreen.getByText("BitcoinPriceCard")).toBeInTheDocument();
 
@@ -220,9 +228,11 @@ describe("Dashboard page", () => {
     const reveal = chart.parentElement;
 
     expect(reveal).toHaveStyle({ opacity: "0" });
+
     await waitFor(() => {
       expect(reveal).toHaveStyle({ opacity: "1", transform: "none" });
     });
+
     expect(
       rtlScreen.queryByRole("status", {
         name: "Loading portfolio benchmark...",
@@ -252,22 +262,28 @@ describe("Dashboard page", () => {
     vi.mocked(useGetBalanceQuery).mockReturnValueOnce({
       isLoading: true,
     } as unknown as ReturnType<typeof useGetBalanceQuery>);
+
     vi.mocked(useGetBenchmarkQuery).mockReturnValueOnce({
       isLoading: true,
     } as unknown as ReturnType<typeof useGetBenchmarkQuery>);
+
     vi.mocked(useGetBotsQuery).mockReturnValueOnce({
       isLoading: true,
     } as unknown as ReturnType<typeof useGetBotsQuery>);
+
     vi.mocked(useFastestMoversQuery).mockReturnValueOnce({
       isLoading: true,
     } as unknown as ReturnType<typeof useFastestMoversQuery>);
+
     vi.mocked(useFilteredFuturesRankings).mockReturnValueOnce({
       combined: [],
       isLoading: true,
     });
+
     vi.mocked(useGainersLosersAggregateQuery).mockReturnValueOnce({
       isLoading: true,
     } as unknown as ReturnType<typeof useGainersLosersAggregateQuery>);
+
     vi.mocked(useBtcWeekCloseSeriesQuery).mockReturnValueOnce({
       isLoading: true,
     } as unknown as ReturnType<typeof useBtcWeekCloseSeriesQuery>);
@@ -277,9 +293,11 @@ describe("Dashboard page", () => {
     const spinners = rtlScreen.getAllByRole("status");
 
     expect(spinners).toHaveLength(9);
+
     spinners.forEach((spinner) => {
       expect(spinner.closest(".mantine-Card-root")).toBeInTheDocument();
     });
+
     expect(
       rtlScreen.getByRole("status", { name: "Loading total balance..." }),
     ).toBeInTheDocument();

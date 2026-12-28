@@ -43,7 +43,15 @@ export interface ISymbol {
   cooldown: number;
   cooldown_start_ts: number;
   futures_leverage: number;
+  /** The most the exchange allows on this market. Null when it reports none. */
+  max_leverage: number | null;
 }
+
+export type GetOneSymbolParams = {
+  pair: string;
+  /** Whose limits to read; the autotrade exchange when absent. */
+  exchangeId?: ExchangeId;
+};
 
 export interface GetSymbolsParams {
   market_type?: string;
@@ -65,9 +73,10 @@ export const symbolsApiSlice = userApiSlice.injectEndpoints({
       transformResponse: (response: StandardResponse) =>
         readApiResponse(response),
     }),
-    getOneSymbol: build.query<ISymbol, string>({
-      query: (pair) => ({
+    getOneSymbol: build.query<ISymbol, GetOneSymbolParams>({
+      query: ({ pair, exchangeId }) => ({
         url: `${import.meta.env.VITE_SYMBOL}/${pair}`,
+        ...(exchangeId ? { params: { exchange_id: exchangeId } } : {}),
         providesTags: [
           {
             type: "symbol",
@@ -114,5 +123,6 @@ export const {
   useUpdateSymbolMutation,
   useDeleteSymbolMutation,
   useGetHyperliquidNameQuery,
+  useGetOneSymbolQuery,
   useLazyGetOneSymbolQuery,
 } = symbolsApiSlice;

@@ -20,6 +20,7 @@ vi.mock("../../../features/bots/botsApiSlice", async () => ({
   useEditBotMutation: () => [
     (args: { body: typeof singleBot; id: string }) => {
       updateBot(args);
+
       return { unwrap: async () => ({ bot: args.body }) };
     },
   ],
@@ -49,6 +50,7 @@ it("submits both trailing edits after their fields lose focus", async () => {
       },
     }),
   );
+
   render(
     <Provider store={store}>
       <MemoryRouter initialEntries={["/bots/futures/edit/active-bot"]}>

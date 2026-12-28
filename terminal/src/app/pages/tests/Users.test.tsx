@@ -30,6 +30,7 @@ function renderUsers() {
     <MemoryRouter initialEntries={["/user"]}>
       <Routes>
         <Route path="/user" element={<Users />} />
+
         <Route path="/user/new" element={<UserForm mode="new" />} />
       </Routes>
     </MemoryRouter>,
@@ -62,19 +63,24 @@ describe("user administration", () => {
     renderUsers();
 
     await user.click(screen.getByRole("button", { name: "Create User" }));
+
     await user.type(
       screen.getByRole("textbox", { name: "Email" }),
       "new@example.test",
     );
+
     await user.type(screen.getByLabelText("Password"), "test-password");
+
     await user.type(
       screen.getByRole("textbox", { name: "Full name" }),
       "New User",
     );
+
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Role" }),
       "admin",
     );
+
     await user.click(screen.getByRole("switch", { name: /Active/ }));
     expect(screen.getByRole("switch", { name: /Active/ })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Create User" }));
@@ -90,6 +96,7 @@ describe("user administration", () => {
         description: "",
       }),
     );
+
     expect(
       await screen.findByRole("button", { name: "Actions" }),
     ).toBeVisible();

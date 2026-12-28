@@ -41,10 +41,12 @@ const account = vi.hoisted(() => ({ exchange: "kucoin" }));
 vi.mock("binbot-charts", () => ({
   default: (props: any) => {
     chart.props = props;
+
     return <div data-testid="chart" />;
   },
   Exchange: { KUCOIN: "kucoin", BINANCE: "binance" },
 }));
+
 vi.mock("../../../features/autotradeApiSlice", async () => ({
   ...(await vi.importActual("../../../features/autotradeApiSlice")),
   useGetSettingsQuery: () => ({
@@ -83,6 +85,7 @@ function setup(tab: TabsKeys, overrides: Partial<Bot> = {}) {
       },
     }),
   );
+
   render(
     <Provider store={store}>
       <SymbolContext.Provider
@@ -99,16 +102,21 @@ function setup(tab: TabsKeys, overrides: Partial<Bot> = {}) {
           <Tabs value={tab}>
             <Box>
               <StopLossTab />
+
               <TakeProfit />
+
               <BaseOrderTab />
             </Box>
           </Tabs>
+
           <BotChart />
+
           <button>Elsewhere</button>
         </MemoryRouter>
       </SymbolContext.Provider>
     </Provider>,
   );
+
   return store;
 }
 
@@ -119,6 +127,7 @@ it.each([
   "sends the %s chart requests through the KuCoin transport only for KuCoin",
   (exchange, expected) => {
     account.exchange = exchange;
+
     try {
       setup(TabsKeys.MAIN);
       expect(chart.props.fetchFn).toBe(expected);
@@ -154,18 +163,22 @@ it.each([
 
     expect(store.getState().bot.focusedOrderLine).toBeNull();
     expect(editable()).toContain(lineId);
+
     if (field !== "entry_price") {
       const line = chart.props.orderLines.find((line) => line.id === lineId);
 
       expect(line.formatText(price)).toContain(`${expected}%`);
       expect(store.getState().bot.bot[field]).not.toBe(expected);
     }
+
     act(() => chart.props.onOrderLineMove(lineId, price));
     expect(store.getState().bot.bot[field]).toBe(expected);
     expect(document.getElementById(field)).toHaveValue(expected);
+
     expect(
       chart.props.orderLines.find((line) => line.id === lineId)?.price,
     ).toBeCloseTo(price);
+
     if (field !== "entry_price") {
       expect(
         chart.props.orderLines.find((line) => line.id === lineId)?.text,
@@ -173,6 +186,7 @@ it.each([
     }
   },
 );
+
 it("shows rounded percentage labels during a drag without changing the bot settings", () => {
   const store = setup(TabsKeys.STOPLOSS);
 
@@ -183,6 +197,7 @@ it("shows rounded percentage labels during a drag without changing the bot setti
   expect(store.getState().bot.bot.stop_loss).toBe(3);
   expect(testingScreen.getByLabelText(/Stop loss/)).toHaveValue(3);
 });
+
 it("updates the dropped line's field even when another input is focused", () => {
   const store = setup(TabsKeys.TAKEPROFIT);
 
@@ -191,6 +206,7 @@ it("updates the dropped line's field even when another input is focused", () => 
   expect(store.getState().bot.bot.stop_loss).toBe(5);
   expect(store.getState().bot.bot.trailing_profit).toBe(6);
 });
+
 it.each([
   [BotPosition.LONG, 120, 114],
   [BotPosition.SHORT, 80, 84],
@@ -211,22 +227,26 @@ it.each([
 
     act(() => chart.props.onOrderLineMove("trailing_stop_loss", stopPrice));
     expect(store.getState().bot.bot.trailing_deviation).toBe(5);
+
     expect(
       chart.props.orderLines.find((line) => line.id === "trailing_profit")
         ?.price,
     ).toBe(profitPrice);
+
     expect(
       chart.props.orderLines.find((line) => line.id === "trailing_stop_loss")
         ?.price,
     ).toBeCloseTo(stopPrice);
   },
 );
+
 it("keeps completed bots and an immediate entry read-only", () => {
   const store = setup(TabsKeys.MAIN);
 
   expect(editable()).not.toContain("base_order");
   act(() => chart.props.onOrderLineMove("base_order", 110));
   expect(store.getState().bot.bot.entry_price).toBe(singleBot.entry_price);
+
   act(() => {
     store.dispatch(
       setBot({
@@ -234,10 +254,12 @@ it("keeps completed bots and an immediate entry read-only", () => {
       }),
     );
   });
+
   expect(editable()).toEqual([]);
   act(() => chart.props.onOrderLineMove("stop_loss", 95));
   expect(store.getState().bot.bot.stop_loss).toBe(3);
 });
+
 it.each([BotPosition.LONG, BotPosition.SHORT])(
   "updates the %s stop input without scrolling and remains draggable after leaving",
   (position) => {
@@ -258,37 +280,46 @@ it.each([BotPosition.LONG, BotPosition.SHORT])(
         position === BotPosition.LONG ? 95 : 105,
       );
     });
+
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
     expect(input).toHaveFocus();
     focus.mockRestore();
     expect(store.getState().bot.bot.stop_loss).toBe(5);
     expect(testingScreen.getByLabelText(/Stop loss/)).toHaveValue(5);
+
     fireEvent.pointerDown(
       testingScreen.getByRole("button", { name: "Elsewhere" }),
     );
+
     expect(editable()).toContain("stop_loss");
   },
 );
+
 it("updates each trailing field from its own line", () => {
   const store = setup(TabsKeys.TAKEPROFIT);
 
   fireEvent.focus(testingScreen.getByLabelText(/Trail profit at/));
   expect(editable()).toContain("trailing_profit");
+
   act(() => {
     chart.props.onOrderLineMove("trailing_profit", 110);
   });
+
   expect(testingScreen.getByLabelText(/Trail profit at/)).toHaveValue(10);
   fireEvent.focus(testingScreen.getByLabelText("Trailing deviation"));
   expect(editable()).toContain("trailing_stop_loss");
+
   act(() => {
     chart.props.onOrderLineMove("trailing_stop_loss", 104.5);
   });
+
   expect(store.getState().bot.bot.trailing_deviation).toBe(5);
   expect(testingScreen.getByLabelText("Trailing deviation")).toHaveValue(5);
   expect(store.getState().bot.bot.trailing_profit).toBe(10);
   fireEvent.keyDown(document, { key: "Escape" });
   expect(editable()).toContain("trailing_stop_loss");
 });
+
 it.each([BotPosition.LONG, BotPosition.SHORT])(
   "moves the single %s conditional entry line without changing expiry",
   (position) => {
@@ -301,35 +332,44 @@ it.each([BotPosition.LONG, BotPosition.SHORT])(
 
     fireEvent.focus(testingScreen.getByLabelText("Entry limit price"));
     expect(editable()).toContain("base_order");
+
     expect(
       chart.props.orderLines.some(
         (line) => line.id === "entry_price" || line.id === "conditional_entry",
       ),
     ).toBe(false);
+
     expect(
       chart.props.orderLines
         .filter((line) => line.price === 100)
         .map((line) => line.id),
     ).toEqual(["base_order"]);
+
     act(() => {
       chart.props.onOrderLineMove("base_order", 99);
     });
+
     expect(testingScreen.getByLabelText("Entry limit price")).toHaveValue(99);
     expect(store.getState().bot.bot.entry_expires_at).toBe(1800000000000);
+
     expect(
       chart.props.orderLines.find((line) => line.id === "base_order").price,
     ).toBe(99);
+
     fireEvent.focus(testingScreen.getByLabelText(/Stop loss/));
+
     act(() => {
       chart.props.onOrderLineMove(
         "stop_loss",
         position === BotPosition.LONG ? 110 : 90,
       );
     });
+
     expect(store.getState().bot.bot.stop_loss).toBe(3);
     expect(testingScreen.getByRole("alert")).toBeInTheDocument();
   },
 );
+
 it.each([
   [BotPosition.LONG, "typing", 116.6, 111.936],
   [BotPosition.LONG, "dragging", 116.6, 111.936],
@@ -347,6 +387,7 @@ it.each([
     const input = testingScreen.getByLabelText("Entry limit price");
 
     fireEvent.focus(input);
+
     if (interaction === "typing") {
       fireEvent.change(input, { target: { value: "110" } });
     } else {
@@ -360,6 +401,7 @@ it.each([
         chart.props.orderLines.find((line) => line.id === "trailing_profit")
           ?.price,
       ).toBeCloseTo(profitPrice);
+
       expect(
         chart.props.orderLines.find((line) => line.id === "trailing_stop_loss")
           ?.price,
@@ -373,15 +415,19 @@ it.each([
     expectTrailingPrices();
 
     fireEvent.blur(input);
+
     fireEvent.pointerDown(
       testingScreen.getByRole("button", { name: "Elsewhere" }),
     );
+
     act(() => {
       chart.props.onTick({ close: "120" });
     });
+
     expectTrailingPrices();
   },
 );
+
 it.each([BotStatus.PENDING, BotStatus.ACTIVE, BotStatus.COMPLETED])(
   "keeps submitted or finished entry lines locked (%s)",
   (status) => {
@@ -403,12 +449,14 @@ it.each([BotStatus.PENDING, BotStatus.ACTIVE, BotStatus.COMPLETED])(
     expect(expiry).toBeDisabled();
     fireEvent.focus(expiry);
     expect(chart.props.timeMarker).toBeUndefined();
+
     act(() =>
       chart.props.onTimeMarkerMove(
         "conditional_entry_expiry",
         expiresAt / 1000 + 60,
       ),
     );
+
     expect(store.getState().bot.bot.entry_expires_at).toBe(expiresAt);
   },
 );
@@ -429,34 +477,45 @@ it("updates the expiry picker and mark while dragging only its focused handle", 
   expect(chart.props.timeMarker).toBeUndefined();
   fireEvent.focus(input);
   expect(editable()).toContain("base_order");
+
   expect(chart.props.timeMarker).toMatchObject({
     id: "conditional_entry_expiry",
     time: expiresAt / 1000,
   });
+
   await user.click(input);
+
   await user.click(
     testingScreen.getByRole("spinbutton", { name: "Expiry hours" }),
   );
+
   expect(chart.props.timeMarker.time).toBe(expiresAt / 1000);
+
   await user.click(
     testingScreen.getByRole("button", { name: "Apply entry expiry" }),
   );
+
   fireEvent.pointerDown(testingScreen.getByTestId("chart"));
+
   for (const minutes of [15, 75]) {
     const time = expiresAt / 1000 + minutes * 60;
 
     act(() => chart.props.onTimeMarkerMove("conditional_entry_expiry", time));
     expect(store.getState().bot.bot.entry_expires_at).toBe(time * 1000);
+
     expect(input).toHaveTextContent(
       moment(time * 1000).format("DD/MM/YYYY HH:mm:ss"),
     );
+
     expect(chart.props.timeMarker.time).toBe(time);
+
     expect(
       chart.props.timescaleMarks.find(
         (mark) => mark.id === "conditional_entry_expiry",
       ).time,
     ).toBe(matchTsToTimescale(time * 1000));
   }
+
   fireEvent.focus(testingScreen.getByLabelText("Entry limit price"));
   expect(chart.props.timeMarker).toBeUndefined();
   fireEvent.focus(input);
@@ -466,9 +525,11 @@ it("updates the expiry picker and mark while dragging only its focused handle", 
   act(() => chart.props.onOrderLineEditCancel());
   expect(chart.props.timeMarker).toBeUndefined();
   fireEvent.focus(input);
+
   fireEvent.pointerDown(
     testingScreen.getByRole("button", { name: "Elsewhere" }),
   );
+
   expect(chart.props.timeMarker).toBeUndefined();
 });
 
@@ -482,28 +543,37 @@ it("rejects past or invalid expiry drags and hides the handle in immediate mode"
   });
 
   fireEvent.focus(testingScreen.getByLabelText("Entry expires at"));
+
   for (const time of [Date.now() / 1000 - 60, NaN, Infinity, 1e30]) {
     act(() => chart.props.onTimeMarkerMove("conditional_entry_expiry", time));
     expect(store.getState().bot.bot.entry_expires_at).toBe(expiresAt);
   }
+
   expect(testingScreen.getByRole("alert")).toHaveTextContent("future");
+
   fireEvent.change(testingScreen.getByLabelText("Entry"), {
     target: { value: EntryMode.IMMEDIATE },
   });
+
   expect(chart.props.timeMarker).toBeUndefined();
+
   expect(chart.props.orderLines.some((line) => line.id === "entry_price")).toBe(
     false,
   );
+
   act(() =>
     chart.props.onTimeMarkerMove(
       "conditional_entry_expiry",
       expiresAt / 1000 + 60,
     ),
   );
+
   expect(store.getState().bot.bot.entry_expires_at).toBe(expiresAt);
+
   fireEvent.change(testingScreen.getByLabelText("Entry"), {
     target: { value: EntryMode.CONDITIONAL_LIMIT },
   });
+
   expect(chart.props.timeMarker).toBeUndefined();
 });
 
@@ -520,6 +590,7 @@ it("keeps entry and expiry locked when an inactive bot already has an order", ()
       },
     ],
   });
+
   expect(testingScreen.getByLabelText("Entry limit price")).toBeDisabled();
   expect(testingScreen.getByLabelText("Entry expires at")).toBeDisabled();
 });
@@ -530,10 +601,13 @@ it("preserves low-price quote precision for conditional entry prefills", () => {
   });
 
   act(() => chart.props.onTick({ close: "0.00001234" }));
+
   fireEvent.change(testingScreen.getByLabelText("Entry"), {
     target: { value: EntryMode.CONDITIONAL_LIMIT },
   });
+
   expect(store.getState().bot.bot.entry_price).toBe(0.00001234);
+
   expect(
     chart.props.orderLines.find((line) => line.id === "base_order").price,
   ).toBe(0.00001234);
@@ -557,6 +631,7 @@ it.each([BotPosition.LONG, BotPosition.SHORT])(
     expect(store.getState().bot.bot.stop_loss).toBe(5);
     expect(testingScreen.getByLabelText(/Stop loss/)).toHaveValue(5);
     act(() => chart.props.onTick({ close: "130" }));
+
     expect(
       chart.props.orderLines.find((line) => line.id === "stop_loss").price,
     ).toBe(price);
@@ -569,7 +644,9 @@ it("keeps cleared stop-loss text out of chart calculations", () => {
   fireEvent.change(testingScreen.getByLabelText(/Stop loss/), {
     target: { value: "" },
   });
+
   expect(store.getState().bot.bot.stop_loss).toBe(3);
+
   expect(
     chart.props.orderLines.every((line) => Number.isFinite(line.price)),
   ).toBe(true);

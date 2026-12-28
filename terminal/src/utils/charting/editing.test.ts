@@ -19,6 +19,7 @@ it.each([
     );
   },
 );
+
 it.each([
   ["planned, filled worse", EntryMode.IMMEDIATE, 100, 101.5, 100],
   ["planned, before the fill", EntryMode.IMMEDIATE, 100, 0, 100],
@@ -40,6 +41,7 @@ it.each([
     expect(stopLossReferencePrice(bot, 120)).toBe(expected);
   },
 );
+
 it("drags a planned bot's stop to a percentage of its entry price", () => {
   const bot = {
     ...singleBot,
@@ -56,17 +58,21 @@ it("drags a planned bot's stop to a percentage of its entry price", () => {
     percentageFromOrderLine("stop_loss", 97, reference, BotPosition.LONG),
   ).toBe(3);
 });
+
 it("rejects wrong-side and nonfinite drops", () => {
   expect(
     percentageFromOrderLine("stop_loss", 101, 100, BotPosition.LONG),
   ).toBeNull();
+
   expect(
     percentageFromOrderLine("trailing_profit", 101, 100, BotPosition.SHORT),
   ).toBeNull();
+
   expect(
     percentageFromOrderLine("trailing_deviation", NaN, 100, BotPosition.LONG),
   ).toBeNull();
 });
+
 it.each([BotPosition.LONG, BotPosition.SHORT])(
   "projects conditional %s risk from entry and adds entry/expiry marks",
   (position) => {
@@ -90,20 +96,25 @@ it.each([BotPosition.LONG, BotPosition.SHORT])(
       price: 100,
       color: dealColors.base_order,
     });
+
     expect(lines.filter((line) => line.id === "base_order")).toHaveLength(1);
+
     expect(
       lines.some((line) =>
         ["entry_price", "conditional_entry"].includes(line.id),
       ),
     ).toBe(false);
+
     expect(lines.find((line) => line.id === "stop_loss")?.price).toBe(
       position === BotPosition.LONG ? 97 : 103,
     );
+
     expect(
       Object.entries(dealColors)
         .filter(([id]) => id !== "entry_price")
         .every(([, color]) => color !== dealColors.entry_price),
     ).toBe(true);
+
     expect(updateTimescaleMarks(bot)).toEqual([
       expect.objectContaining({
         id: "conditional_entry",
@@ -116,9 +127,11 @@ it.each([BotPosition.LONG, BotPosition.SHORT])(
         time: matchTsToTimescale(bot.entry_expires_at),
       }),
     ]);
+
     expect(
       updateTimescaleMarks({ ...bot, entry_mode: EntryMode.IMMEDIATE }),
     ).toEqual([]);
+
     expect(
       updateOrderLines({ ...bot, status: BotStatus.ACTIVE }, 120).some(
         (line) => line.id === "entry_price",

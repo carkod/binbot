@@ -57,12 +57,14 @@ it("reflects dates changed or reset by its parent", () => {
   const picker = screen.getByRole("button", { name: /^End date/ });
 
   expect(picker).toHaveTextContent("12/11/2026");
+
   rerender(
     <BotsDateFilter
       {...props}
       selectedDate={new Date(2026, 10, 16).getTime()}
     />,
   );
+
   expect(picker).toHaveTextContent("16/11/2026");
   rerender(<BotsDateFilter {...props} selectedDate={undefined} />);
   expect(picker).toHaveTextContent("Select date");

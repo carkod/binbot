@@ -86,6 +86,7 @@ const SymbolsPage: FC = () => {
         <Box mb="sm">
           <Title order={4}>Symbols</Title>
         </Box>
+
         <Box>
           {symbols && symbols.length > 0 && (
             <SimpleGrid cols={{ base: 1, md: 2 }}>
@@ -98,13 +99,16 @@ const SymbolsPage: FC = () => {
                 onChange={selectSymbol}
                 onBlur={(event) => selectSymbol(event.target.value)}
               />
+
               {symbolsList && seletedSymbolsItem.id !== "" && (
                 <Box>
                   <Grid>
                     <Grid.Col span={{ base: 12, md: 4 }}>
                       <Stack gap={4} mb="sm">
                         <label htmlFor="telegram_signals">Active?</label>
+
                         <br />
+
                         <LightSwitch
                           value={seletedSymbolsItem.active}
                           name="active"
@@ -118,11 +122,13 @@ const SymbolsPage: FC = () => {
                         />
                       </Stack>
                     </Grid.Col>
+
                     <Grid.Col span={{ base: 12, md: 8 }}>
                       <Stack gap={4} mb="sm">
                         <label htmlFor="blacklist_reason">
                           Blacklisted reason
                         </label>
+
                         <TextInput
                           type="text"
                           name="blacklist_reason"
@@ -138,10 +144,13 @@ const SymbolsPage: FC = () => {
                       </Stack>
                     </Grid.Col>
                   </Grid>
+
                   <br />
+
                   <SimpleGrid cols={{ base: 1, md: 2 }}>
                     <Stack gap={4} mb="sm">
                       <Input.Label htmlFor="cooldown">Cooldown</Input.Label>
+
                       <TextInput
                         type="number"
                         name="cooldown"
@@ -158,10 +167,12 @@ const SymbolsPage: FC = () => {
                         }}
                       />
                     </Stack>
+
                     <Stack gap={4} mb="sm">
                       <Input.Label htmlFor="cooldown_start_ts">
                         Cooldown start timestamp
                       </Input.Label>
+
                       <TextInput
                         type="number"
                         name="cooldown_start_ts"
@@ -176,7 +187,9 @@ const SymbolsPage: FC = () => {
                       />
                     </Stack>
                   </SimpleGrid>
+
                   <br />
+
                   <Box
                     display="flex"
                     style={{
@@ -204,6 +217,7 @@ const SymbolsPage: FC = () => {
                             quote_asset: seletedSymbolsItem.quote_asset,
                           });
                         }
+
                         return false;
                       }}
                       type="button"
@@ -211,6 +225,7 @@ const SymbolsPage: FC = () => {
                     >
                       Save
                     </Button>
+
                     <Button
                       onClick={() => {
                         setConfirmDelete(true);
@@ -228,6 +243,7 @@ const SymbolsPage: FC = () => {
           )}
         </Box>
       </Card>
+
       <ConfirmModal
         show={confirmDelete}
         onClose={() => setConfirmDelete(false)}
@@ -238,6 +254,7 @@ const SymbolsPage: FC = () => {
         primary={
           <>
             <i className="fa-solid fa-trash" />
+
             <VisuallyHidden>Delete</VisuallyHidden>
           </>
         }

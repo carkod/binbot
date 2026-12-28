@@ -26,12 +26,14 @@ function MoverList({
   return (
     <Box>
       <Title order={4}>{title}</Title>
+
       <Stack gap={0}>
         {movers.map((mover) => (
           <Box key={mover.symbol} className="detail-row">
             <Anchor href={`/bots/futures/new/${mover.symbol}`}>
               {mover.symbol}
             </Anchor>
+
             <Box
               display="flex"
               style={{
@@ -48,6 +50,7 @@ function MoverList({
               >
                 {roundDecimals(mover.price_change_1h_percent, 2)}% in 1h
               </Badge>
+
               {mover.price_change_3h_percent !== null && (
                 <Badge
                   color={
@@ -89,9 +92,11 @@ export default function FastestMovers({
           gainers, look at Falling.
         </Alert>
       </Box>
+
       {data?.comparison_at ? (
         <SimpleGrid cols={2} spacing="lg">
           <MoverList title="Rising" movers={data.gainers} />
+
           <MoverList title="Falling" movers={data.losers} />
         </SimpleGrid>
       ) : (

@@ -35,6 +35,7 @@ const rootRouter = createBrowserRouter([
     path: "/logout",
     Component: () => {
       removeToken();
+
       return <Navigate to="/login" replace />;
     },
   },

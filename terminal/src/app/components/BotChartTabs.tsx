@@ -50,6 +50,7 @@ const BotChartTabs = ({
   useEffect(() => {
     if (supportsAnalysis && isReady && pair) selectSymbol(pair, name);
   }, [supportsAnalysis, isReady, pair, name, selectSymbol]);
+
   return (
     <>
       <Title order={2} size="h4" mt={0} mb={24} c="dimmed">
@@ -103,6 +104,7 @@ const BotChartTabs = ({
           {capitalizeFirst(marketType.toLowerCase())}
         </Badge>
       </Title>
+
       <Card mb="md">
         <Box>
           <Tabs
@@ -114,8 +116,10 @@ const BotChartTabs = ({
           >
             <Tabs.List>
               <Tabs.Tab value="chart">Chart</Tabs.Tab>
+
               <Tabs.Tab value="analysis">Order book analysis</Tabs.Tab>
             </Tabs.List>
+
             <Tabs.Panel value="chart" pt="md">
               <ChartContainer
                 bot={bot}
@@ -123,6 +127,7 @@ const BotChartTabs = ({
                 marketType={marketType}
               />
             </Tabs.Panel>
+
             <Tabs.Panel value="analysis" pt="md">
               <>
                 {!supportsAnalysis ? (

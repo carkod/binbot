@@ -40,6 +40,7 @@ export const binbotBaseQuery = async (
       if (token) {
         headers.set("Authorization", `Bearer ${token}`);
       }
+
       return headers;
     },
   });
@@ -48,10 +49,12 @@ export const binbotBaseQuery = async (
 
   if (result?.error?.status === 401) {
     removeToken();
+
     if (window.location.pathname !== "/login") {
       window.location.assign("/login");
     }
   }
+
   return result;
 };
 
@@ -91,6 +94,7 @@ const apiErrorMessageFromData = (data: unknown): string | undefined => {
         if (typeof detail === "string") {
           return detail;
         }
+
         if (
           detail &&
           typeof detail === "object" &&
@@ -99,6 +103,7 @@ const apiErrorMessageFromData = (data: unknown): string | undefined => {
         ) {
           return detail.msg;
         }
+
         return undefined;
       })
       .filter(Boolean)
@@ -172,6 +177,7 @@ export async function fetchJson<T>(
   const response = await send(url, init);
 
   if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+
   return response.json() as Promise<T>;
 }
 
@@ -184,5 +190,6 @@ export function readApiResponse<T>(
   } else if (notifySuccess) {
     notifification("success", message);
   }
+
   return data;
 }

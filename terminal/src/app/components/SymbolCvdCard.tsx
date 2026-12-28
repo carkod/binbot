@@ -26,12 +26,14 @@ const SymbolCvdCard = ({
   if (!enabled || !symbol) {
     return <Text>Enter a symbol</Text>;
   }
+
   if (
     !supportsCvd ||
     (isError && error && "status" in error && error.status === 404)
   ) {
     return <Text c="dimmed">CVD data not available for {symbol}.</Text>;
   }
+
   return (
     <StoredCvdCard
       embedded

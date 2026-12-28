@@ -53,6 +53,7 @@ describe("KuCoin futures liquidity", () => {
         1,
       ).obi,
     ).toBeCloseTo(0.5);
+
     expect(
       analyzeOrderBook(
         { ...deepBook, bids: [[100, 100.08]], asks: [[100.08, 300]] },
@@ -68,6 +69,7 @@ describe("KuCoin futures liquidity", () => {
         1,
       ).obi,
     ).toBeNull();
+
     expect(
       analyzeOrderBook(
         {
@@ -82,6 +84,7 @@ describe("KuCoin futures liquidity", () => {
       ).obi,
     ).toBe(analyzeOrderBook({ ...deepBook, bids: [[99.96, 1]] }, 1).obi);
   });
+
   it("labels a tight spread with depth on both sides as high liquidity", () => {
     expect(analyzeOrderBook(deepBook, 1).liquidity).toBe("High liquidity");
   });
@@ -198,6 +201,7 @@ describe("rolling OBI history", () => {
 
   it("rejects expired or invalid new samples and sorts out-of-order snapshots", () => {
     expect(updateObiHistory([], { ...point, timestamp: NaN }, now)).toEqual([]);
+
     expect(
       updateObiHistory(
         [],

@@ -23,6 +23,7 @@ const ChopMeasurement: FC<ChopMeasurementProps> = ({
     <Text c="dimmed" fz=".75rem">
       {label}
     </Text>
+
     <Text fw={600} className={passes ? "tone-warning" : undefined}>
       {value}{" "}
       <Text span c="dimmed" fz=".75rem" fw={400}>
@@ -61,6 +62,7 @@ const BtcChopCard: FC = () => {
               component="i"
             />
           </Grid.Col>
+
           <Grid.Col span={{ base: 12, sm: 11 }}>
             <Title
               order={5}
@@ -69,6 +71,7 @@ const BtcChopCard: FC = () => {
               style={{ alignItems: "center", gap: 8 }}
             >
               <span>BTC Vertical Chop</span>
+
               {latest && (
                 <Badge
                   color={
@@ -88,6 +91,7 @@ const BtcChopCard: FC = () => {
                 </Badge>
               )}
             </Title>
+
             <Text mb={0}>
               Large swings, repeated reversals and little net progress over six
               hours of completed XBTUSDTM 15-minute candles. A bar is chop when
@@ -96,12 +100,14 @@ const BtcChopCard: FC = () => {
           </Grid.Col>
         </Grid>
       </Box>
+
       {isError && (
         <Text role="alert" c="danger.8" mb="sm">
           BTC chop could not be refreshed. KuCoin candles may be missing or
           unavailable.
         </Text>
       )}
+
       {latest && thresholds && (
         <SimpleGrid cols={3} mb="sm">
           <ChopMeasurement
@@ -110,6 +116,7 @@ const BtcChopCard: FC = () => {
             threshold={`≥ ${thresholds.min_crossings}`}
             passes={latest.crossings >= thresholds.min_crossings}
           />
+
           <ChopMeasurement
             label="Directional efficiency"
             value={latest.efficiency?.toFixed(2) ?? "–"}
@@ -119,6 +126,7 @@ const BtcChopCard: FC = () => {
               latest.efficiency <= thresholds.max_efficiency
             }
           />
+
           <ChopMeasurement
             label="ATR % percentile (30d)"
             value={latest.atr_percentile.toFixed(0)}
@@ -127,6 +135,7 @@ const BtcChopCard: FC = () => {
           />
         </SimpleGrid>
       )}
+
       <Box>
         {points.length > 0 ? (
           <PlotlyChart
@@ -191,6 +200,7 @@ const BtcChopCard: FC = () => {
           )
         )}
       </Box>
+
       {data && (
         <Text c="dimmed" fz=".75rem" mt="sm">
           Shaded: confirmed chop ({chopBars} of {points.length} bars in the last

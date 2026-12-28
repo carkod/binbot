@@ -27,10 +27,12 @@ const ConfirmModal = ({
       closeButtonProps={{ "aria-label": "Cancel" }}
     >
       {children}
+
       <Group justify="space-between" mt="lg">
         <Button color="danger" onClick={() => handleActions(1)}>
           {primary}
         </Button>
+
         {secondary && (
           <Button color="warning" onClick={() => handleActions(2)}>
             {secondary}

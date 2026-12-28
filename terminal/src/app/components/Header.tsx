@@ -26,10 +26,12 @@ export const Header = ({
           size="sm"
           aria-label="Toggle navigation"
         />
+
         <Title order={1} size="h4">
           <i className={route?.icon} aria-hidden="true" /> {route?.name}
         </Title>
       </Group>
+
       <ActionIcon
         component={Link}
         to="/logout"

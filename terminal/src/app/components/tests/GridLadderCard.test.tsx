@@ -79,6 +79,7 @@ describeBlock("GridLadderCard", () => {
     const totalRealized = rtlScreen.getByText("Total realized");
 
     expectValue(rtlScreen.getByText("25 Aug, 16:45")).toBeInTheDocument();
+
     expectValue(
       exitTime.compareDocumentPosition(totalRealized) &
         Node.DOCUMENT_POSITION_FOLLOWING,

@@ -193,6 +193,7 @@ export const kucoinApiSlice = createApi({
               ),
             );
           }
+
           if (contract?.code !== "200000") {
             throw new Error(
               getApiErrorMessage(
@@ -201,6 +202,7 @@ export const kucoinApiSlice = createApi({
               ),
             );
           }
+
           if (
             book.data?.symbol !== symbol ||
             contract.data?.symbol !== symbol ||
@@ -216,6 +218,7 @@ export const kucoinApiSlice = createApi({
           if (!Number.isFinite(timestamp) || timestamp <= 0) {
             throw new Error("Invalid KuCoin snapshot timestamp");
           }
+
           return {
             data: {
               ...analyzeOrderBook(book.data, Number(contract.data.multiplier)),

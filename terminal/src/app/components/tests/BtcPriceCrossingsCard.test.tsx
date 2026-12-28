@@ -48,6 +48,7 @@ describe("BtcPriceCrossingsCard", () => {
         x1: new Date(30 * CANDLE_MS).toISOString(),
       }),
     ]);
+
     expect(rtlScreen.getByText("Chop")).toBeInTheDocument();
     expect(rtlScreen.getByText("(≥ 3)")).toBeInTheDocument();
     expect(rtlScreen.getByText(/6 of 6 bars/)).toBeInTheDocument();
@@ -71,6 +72,7 @@ describe("BtcPriceCrossingsCard", () => {
     expect(
       rtlScreen.getByText(/Not enough contiguous BTC candles/),
     ).toBeInTheDocument();
+
     expect(rtlScreen.queryByTestId("plotly-chart")).not.toBeInTheDocument();
   });
 });

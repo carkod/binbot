@@ -205,6 +205,9 @@ class SymbolDataEtl(SymbolsCrud):
                 taker_fee_rate = (
                     None if item.taker_fee_rate is None else float(item.taker_fee_rate)
                 )
+                max_leverage = (
+                    None if item.max_leverage is None else int(item.max_leverage)
+                )
                 # KuCoin futures have no minimum notional: the smallest order is
                 # one lot, which sizing already enforces through lot_size.
                 min_notional = 0.0
@@ -227,6 +230,7 @@ class SymbolDataEtl(SymbolsCrud):
                             tick_size=tick_size,
                             lot_size=lot_size,
                             instrument_id=symbol,
+                            max_leverage=max_leverage,
                             taker_fee_rate=taker_fee_rate,
                         )
                     else:
@@ -255,6 +259,7 @@ class SymbolDataEtl(SymbolsCrud):
                             tick_size=tick_size,
                             lot_size=lot_size,
                             instrument_id=symbol,
+                            max_leverage=max_leverage,
                             taker_fee_rate=taker_fee_rate,
                         )
 

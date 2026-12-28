@@ -26,6 +26,7 @@ const OrderBookAnalysis = ({
           {getApiErrorMessage(error, "Order book request failed")}
         </Alert>
       )}
+
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         <SpreadAndDepthCard
           depthWindowMinutes={depthWindowMinutes}
@@ -35,8 +36,10 @@ const OrderBookAnalysis = ({
           isError={isError}
           onRetry={() => refetch()}
         />
+
         <SymbolCvdCard symbol={symbol} enabled={enabled} />
       </SimpleGrid>
+
       <Grid mt="md">
         <Grid.Col span={{ base: 12, md: 6 }}>
           <SymbolRecentTapeCard

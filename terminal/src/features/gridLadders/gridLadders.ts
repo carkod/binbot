@@ -28,6 +28,7 @@ export const calculateCloseAdjustmentPnl = (ladder: GridLadder): number => {
   if (isActiveGridLadder(ladder.status)) {
     return 0;
   }
+
   return ladder.realized_pnl - calculateLevelPnlSum(ladder);
 };
 
@@ -38,6 +39,7 @@ export const calculateGridPnl = (ladder: GridLadder): number => {
   if (!isActiveGridLadder(ladder.status)) {
     return ladder.realized_pnl;
   }
+
   return calculateLevelPnlSum(ladder) + ladder.unrealized_pnl;
 };
 
@@ -58,12 +60,15 @@ export const resolveGridPosition = (ladder: GridLadder): GridPosition => {
     if (level.side !== "buy" && level.side !== "sell") {
       return acc;
     }
+
     if (level.filled_entry_qty <= 0) {
       return acc;
     }
+
     if (isActive && !openPositionStatuses.has(level.status)) {
       return acc;
     }
+
     if (!isActive && level.status === "completed") {
       return acc;
     }

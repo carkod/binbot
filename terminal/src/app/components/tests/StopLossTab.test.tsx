@@ -44,6 +44,7 @@ describe("StopLossTab recovery params", () => {
     expect(testingScreen.queryByLabelText("Reversal path")).toBeNull();
     expect(testingScreen.queryByLabelText("Source contracts")).toBeNull();
     expect(testingScreen.queryByLabelText("Source loss (USDC)")).toBeNull();
+
     fireEvent.change(testingScreen.getByLabelText("Recovery stop loss"), {
       target: { value: "8" },
     });
@@ -83,6 +84,7 @@ describe("StopLossTab recovery params", () => {
       ...recoveryParams,
       stop_loss_pct: 4,
     });
+
     expect(testingScreen.queryByRole("combobox")).toBeNull();
     expect(testingScreen.queryByLabelText("Source contracts")).toBeNull();
     expect(testingScreen.queryByLabelText("Source loss (USDC)")).toBeNull();

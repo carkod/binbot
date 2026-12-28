@@ -99,6 +99,7 @@ export const AutotradePage: FC<{}> = () => {
 
   const saveSettings = async (formData) => {
     if (!data) return;
+
     await updateSettings({
       ...settings,
       ...formData,
@@ -114,6 +115,7 @@ export const AutotradePage: FC<{}> = () => {
       dispatch(setSettings(data));
     }
   }, [data]);
+
   useEffect(() => {
     const { unsubscribe } = watch((v, { name }) => {
       if (v && v?.[name] && !GRID_PERCENTAGE_FIELDS.has(name)) {
@@ -150,8 +152,10 @@ export const AutotradePage: FC<{}> = () => {
         enable_grid_ladders: settings.enable_grid_ladders,
       });
     }
+
     return () => unsubscribe();
   }, [dispatch, settings]);
+
   return (
     <Box w="100%">
       <form onSubmit={handleSubmit(saveSettings)}>
@@ -159,15 +163,18 @@ export const AutotradePage: FC<{}> = () => {
           <Box mb="sm">
             <Box>
               <Title order={4}>General bot autotrade</Title>
+
               <Text fz=".875rem" fw={300} lh={1}>
                 These settings trigger Bots automatically given the parameters.
                 They use the same services and endpoints as Bots.
               </Text>
+
               <Text fz=".875rem" fw={300} lh={1}>
                 Bots that are autotrade will be set with mode: autotrade
               </Text>
             </Box>
           </Box>
+
           <Box>
             <Box w="100%">
               <Box>
@@ -176,6 +183,7 @@ export const AutotradePage: FC<{}> = () => {
                     <Input.Label htmlFor="exchange_id">
                       Select Exchange
                     </Input.Label>
+
                     <NativeSelect
                       id="exchange_id"
                       name="exchange_id"
@@ -197,11 +205,13 @@ export const AutotradePage: FC<{}> = () => {
                         </option>
                       ))}
                     </NativeSelect>
+
                     {errors.exchange_id && (
                       <Input.Error>
                         {errors.exchange_id.message as string}
                       </Input.Error>
                     )}
+
                     <Input.Description>
                       <strong>Attention:</strong> Critical setting. If this is
                       changed bots, balances, symbols/charts will be set to use
@@ -213,13 +223,16 @@ export const AutotradePage: FC<{}> = () => {
                     <label htmlFor="telegram_signals">
                       Send messages to telegram?
                     </label>
+
                     <br />
+
                     <LightSwitch
                       value={settings.telegram_signals}
                       name="telegram_signals"
                       register={register}
                       toggle={(name, value) => {
                         setValue(name, !value);
+
                         dispatch(
                           setSettingsToggle({
                             name: name,
@@ -229,12 +242,16 @@ export const AutotradePage: FC<{}> = () => {
                       }}
                     />
                   </Box>
+
                   <Box></Box>
                 </SimpleGrid>
+
                 <SimpleGrid cols={{ base: 1, md: 4 }}>
                   <Box>
                     <label htmlFor="autotrade">Autotrade?</label>
+
                     <br />
+
                     <Group gap="xs">
                       <Switch
                         id="autotrade"
@@ -251,6 +268,7 @@ export const AutotradePage: FC<{}> = () => {
                       />
                     </Group>
                   </Box>
+
                   <SettingsInput
                     value={settings.max_active_autotrade_bots}
                     name={"max_active_autotrade_bots"}
@@ -259,6 +277,7 @@ export const AutotradePage: FC<{}> = () => {
                     register={register}
                   />
                 </SimpleGrid>
+
                 <SimpleGrid cols={{ base: 1, md: 4 }}>
                   <SettingsInput
                     value={settings.base_order_size}
@@ -269,10 +288,12 @@ export const AutotradePage: FC<{}> = () => {
                     type="text"
                     register={register}
                   />
+
                   <Stack gap={4} mb="sm">
                     <Input.Label htmlFor="fiat">
                       Fiat currency to use for trading
                     </Input.Label>
+
                     <NativeSelect
                       id="fiat"
                       {...register("fiat", {
@@ -288,6 +309,7 @@ export const AutotradePage: FC<{}> = () => {
                         ),
                       )}
                     </NativeSelect>
+
                     <Input.Description>
                       Careful! This is a global change of everything, from
                       candlesticks to charts and bots as well as Binquant
@@ -295,7 +317,9 @@ export const AutotradePage: FC<{}> = () => {
                     </Input.Description>
                   </Stack>
                 </SimpleGrid>
+
                 <Divider my="sm" />
+
                 <SimpleGrid cols={{ base: 1, md: 4 }}>
                   <SettingsInput
                     value={settings.stop_loss}
@@ -305,9 +329,12 @@ export const AutotradePage: FC<{}> = () => {
                     type="number"
                     register={register}
                   />
+
                   <Box>
                     <label htmlFor="autoswitch">Autoswitch?</label>
+
                     <br />
+
                     <Group gap="xs">
                       <Switch
                         id="autoswitch"
@@ -325,17 +352,22 @@ export const AutotradePage: FC<{}> = () => {
                     </Group>
                   </Box>
                 </SimpleGrid>
+
                 <Divider my="sm" />
+
                 <SimpleGrid cols={{ base: 1, md: 4 }}>
                   <Box>
                     <label htmlFor="trailing">Trailing</label>
+
                     <br />
+
                     <LightSwitch
                       value={settings.trailing}
                       name="trailing"
                       register={register}
                       toggle={(name, value) => {
                         setValue("trailing", !value);
+
                         dispatch(
                           setSettingsToggle({
                             name: name,
@@ -346,6 +378,7 @@ export const AutotradePage: FC<{}> = () => {
                     />
                   </Box>
                 </SimpleGrid>
+
                 {settings.trailing ? (
                   <SimpleGrid cols={{ base: 1, md: 4 }}>
                     <SettingsInput
@@ -357,6 +390,7 @@ export const AutotradePage: FC<{}> = () => {
                       infoText="Should be kept as small as possible as this will increase funds needed to start base_order_size"
                       register={register}
                     />
+
                     <SettingsInput
                       value={settings.trailing_profit}
                       name={"trailing_profit"}
@@ -382,16 +416,19 @@ export const AutotradePage: FC<{}> = () => {
             </Box>
           </Box>
         </Card>
+
         <Card mb="md" mt={16}>
           <Box mb="sm">
             <Box>
               <Title order={4}>Grid trading</Title>
+
               <Text fz=".875rem" fw={300} lh={1}>
                 Allocation and ladder limits for automatic futures grid
                 deployments.
               </Text>
             </Box>
           </Box>
+
           <Box>
             <Box w="100%">
               <SimpleGrid cols={{ base: 1, md: 4 }}>
@@ -399,7 +436,9 @@ export const AutotradePage: FC<{}> = () => {
                   <label htmlFor="enable_grid_ladders">
                     Enable grid ladders?
                   </label>
+
                   <br />
+
                   <Group gap="xs">
                     <Switch
                       id="enable_grid_ladders"
@@ -417,9 +456,11 @@ export const AutotradePage: FC<{}> = () => {
                   </Group>
                 </Box>
               </SimpleGrid>
+
               {settings.enable_grid_ladders && (
                 <>
                   <Divider my="sm" />
+
                   <SimpleGrid cols={{ base: 1, md: 4 }}>
                     <SettingsInput
                       value={settings.grid_allocation_pct}
@@ -430,6 +471,7 @@ export const AutotradePage: FC<{}> = () => {
                       type="number"
                       register={register}
                     />
+
                     <SettingsInput
                       value={settings.grid_cash_reserve_pct}
                       name={"grid_cash_reserve_pct"}
@@ -439,6 +481,7 @@ export const AutotradePage: FC<{}> = () => {
                       type="number"
                       register={register}
                     />
+
                     <SettingsInput
                       value={settings.grid_total_margin}
                       name={"grid_total_margin"}
@@ -449,6 +492,7 @@ export const AutotradePage: FC<{}> = () => {
                       register={register}
                     />
                   </SimpleGrid>
+
                   <SimpleGrid cols={{ base: 1, md: 4 }}>
                     <SettingsInput
                       value={settings.grid_level_count}
@@ -458,6 +502,7 @@ export const AutotradePage: FC<{}> = () => {
                       step={1}
                       register={register}
                     />
+
                     <SettingsInput
                       value={settings.grid_max_active_ladders}
                       name={"grid_max_active_ladders"}
@@ -466,6 +511,7 @@ export const AutotradePage: FC<{}> = () => {
                       step={1}
                       register={register}
                     />
+
                     <SettingsInput
                       value={settings.max_margin_per_ladder_pct}
                       name={"max_margin_per_ladder_pct"}
@@ -481,6 +527,7 @@ export const AutotradePage: FC<{}> = () => {
             </Box>
           </Box>
         </Card>
+
         <SimpleGrid cols={1} mt={16} mb={16}>
           <Box>
             <Button color="primary" type="submit" disabled={!data}>

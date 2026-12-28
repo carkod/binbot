@@ -28,6 +28,7 @@ export async function loadCandles(
     completedBefore - (RISK_BETA_CANDLE_COUNT + 2) * FIFTEEN_MINUTES_MS;
 
   let url: string;
+
   if (futures) {
     const params = new URLSearchParams({
       symbol,
@@ -67,8 +68,10 @@ export async function loadCandles(
     exchange === ExchangeId.BINANCE && !futures ? payload : payload.data;
 
   if (!Array.isArray(rows)) throw new Error("Invalid candlestick response");
+
   return rows.map((row: unknown) => {
     if (!Array.isArray(row)) throw new Error("Invalid candlestick row");
+
     return {
       timestamp:
         Number(row[0]) *
@@ -101,8 +104,10 @@ export function useRiskBeta(
 
   useEffect(() => {
     setBeta(null);
+
     if (loadingSettings || hyperliquidName === "") {
       setIsLoading(true);
+
       return;
     }
 
@@ -117,6 +122,7 @@ export function useRiskBeta(
         (exchange !== ExchangeId.KUCOIN || !symbol.endsWith("USDTM")))
     ) {
       setIsLoading(false);
+
       return;
     }
 

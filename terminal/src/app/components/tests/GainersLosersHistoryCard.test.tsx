@@ -66,15 +66,19 @@ describeBlock("GainersLosersHistoryCard", () => {
     expectValue(chart.data.map((trace) => trace.name)).toEqual([
       "Gain/loss balance",
     ]);
+
     expectValue(chart.data[0].x).toEqual([
       "2026-11-10T10:45:00Z",
       "2026-11-10T11:00:00Z",
     ]);
+
     expectValue(chart.data[0].y).toEqual([-50, 50]);
+
     expectValue(chart.data[0].customdata).toEqual([
       [25, 75, 25, 15],
       [75, 25, 30, 10],
     ]);
+
     expectValue(chart.data[0].hovertemplate).toContain("Balance %{y:+.1f}%");
     expectValue(chart.layout.yaxis?.title?.text).toBe("Gain/loss balance (%)");
     expectValue(chart.layout.yaxis?.range).toEqual([-100, 100]);
@@ -88,6 +92,7 @@ describeBlock("GainersLosersHistoryCard", () => {
     expectValue(
       rtlScreen.getByText("Waiting for 15-minute futures price snapshots."),
     ).toBeInTheDocument();
+
     expectValue(plotlyChartMock).not.toHaveBeenCalled();
   });
 
@@ -109,6 +114,7 @@ describeBlock("GainersLosersHistoryCard", () => {
     expectValue(
       rtlScreen.getByText("Waiting for 15-minute futures price snapshots."),
     ).toBeInTheDocument();
+
     expectValue(plotlyChartMock).not.toHaveBeenCalled();
   });
 });

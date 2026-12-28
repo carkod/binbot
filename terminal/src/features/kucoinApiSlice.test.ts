@@ -100,6 +100,7 @@ describeBlock("futuresLiquidity query", () => {
     );
 
     store.dispatch(kucoinApiSlice.util.resetApiState());
+
     return { result, fetchMock };
   };
 
@@ -113,9 +114,11 @@ describeBlock("futuresLiquidity query", () => {
         obi: expectValue.any(Number),
         timestamp: 1_790_000_000_000,
       });
+
       expectValue(result.data?.spreadRatio).toBeCloseTo(0.0008);
       expectValue(result.data?.bidDepth).toBeCloseTo(19.992);
       expectValue(result.data?.askDepth).toBeCloseTo(20.008);
+
       expectValue(fetchMock.mock.calls.map(([request]) => request.url)).toEqual(
         [
           "/kucoin-futures/api/v1/level2/depth100?symbol=KGENUSDTM",
@@ -166,6 +169,7 @@ describeBlock("futuresLiquidity query", () => {
           "/kucoin-futures/api/v1/contracts/KGENUSDTM",
         ],
       );
+
       expectValue(globalFetch).not.toHaveBeenCalled();
     },
   );
@@ -279,6 +283,7 @@ describeBlock("btcWeekCloseSeries query", () => {
     );
 
     store.dispatch(kucoinApiSlice.util.resetApiState());
+
     return { result, fetchMock };
   };
 
@@ -298,6 +303,7 @@ describeBlock("btcWeekCloseSeries query", () => {
       );
 
       expectValue(url.pathname).toBe("/kucoin/api/v1/market/candles");
+
       expectValue(Object.fromEntries(url.searchParams)).toEqual({
         symbol: "BTC-USDT",
         type: "15min",
@@ -309,9 +315,11 @@ describeBlock("btcWeekCloseSeries query", () => {
 
       expectValue(result.data?.symbol).toBe("BTC-USDT");
       expectValue(timestamps).toHaveLength(672);
+
       expectValue(timestamps.at(-1)).toBe(
         new Date((NOW_S + CANDLE_S) * 1000).toISOString(),
       );
+
       expectValue(timestamps[0]).toBe(
         new Date((NOW_S - 670 * CANDLE_S) * 1000).toISOString(),
       );
@@ -344,6 +352,7 @@ describeBlock("btcWeekCloseSeries query", () => {
       status: "CUSTOM_ERROR",
       error: "Too many requests",
     });
+
     expectValue(result.data).toBeUndefined();
   });
 });

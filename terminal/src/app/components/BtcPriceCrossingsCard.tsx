@@ -38,6 +38,7 @@ const BtcPriceCrossingsCard: FC<BtcPriceCrossingsCardProps> = ({
               component="i"
             />
           </Grid.Col>
+
           <Grid.Col span={{ base: 12, sm: 11 }}>
             <Title
               order={5}
@@ -46,6 +47,7 @@ const BtcPriceCrossingsCard: FC<BtcPriceCrossingsCardProps> = ({
               style={{ alignItems: "center", gap: 8 }}
             >
               <span>BTC Price Crossings</span>
+
               {latest && (
                 <Badge
                   color={latest.chop ? "warning" : "success"}
@@ -55,6 +57,7 @@ const BtcPriceCrossingsCard: FC<BtcPriceCrossingsCardProps> = ({
                 </Badge>
               )}
             </Title>
+
             <Text mb={0}>
               How many completed XBTUSDTM 15-minute candles in the previous six
               hours crossed the close of each bar. This is the same price
@@ -63,12 +66,14 @@ const BtcPriceCrossingsCard: FC<BtcPriceCrossingsCardProps> = ({
           </Grid.Col>
         </Grid>
       </Box>
+
       {latest && (
         <SimpleGrid cols={1} mb="sm">
           <Box>
             <Text c="dimmed" fz=".75rem">
               Price crossings ({CHOP_LOOKBACK_HOURS}h)
             </Text>
+
             <Text fw={600} className={latest.chop ? "tone-warning" : undefined}>
               {latest.crossings}{" "}
               <Text span c="dimmed" fz=".75rem" fw={400}>
@@ -78,6 +83,7 @@ const BtcPriceCrossingsCard: FC<BtcPriceCrossingsCardProps> = ({
           </Box>
         </SimpleGrid>
       )}
+
       <Box>
         {points.length > 0 ? (
           <PlotlyChart
@@ -137,6 +143,7 @@ const BtcPriceCrossingsCard: FC<BtcPriceCrossingsCardProps> = ({
           </Box>
         )}
       </Box>
+
       {latest && (
         <Text c="dimmed" fz=".75rem" mt="sm">
           Shaded: {CHOP_CROSSING_THRESHOLD} or more price crossings ({chopBars}{" "}
