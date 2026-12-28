@@ -808,8 +808,19 @@ class Lifecycle:
             if self.execution.awaiting_close_confirmation():
                 return bot
 
-            if not (bot.deal.closing_qty > 0 and bot.deal.current_position_qty == 0):
+            # order_updates can record the close that an earlier search missed.
+            close_recorded = (
+                bot.deal.closing_qty > 0 and bot.deal.current_position_qty == 0
+            )
+            if position is not None or close_recorded:
+                self.execution.clear_missing_close_fill()
+
+            if not close_recorded:
                 self.execution.active_bot = cls.position_updates(position=position)
+
+            # A flat position has nothing to exit while its fill is awaited.
+            if self.execution.close_fill_missing():
+                return self.execution.active_bot
 
             if not close_price or close_price == 0:
                 close_price = self.klines[-1][4]
