@@ -48,9 +48,11 @@ export function botDuration(start, end) {
   if (minutes > 0) {
     dateStringify = `${minutes}m ${dateStringify}`;
   }
+
   if (hours > 0) {
     dateStringify = `${hours}h ${dateStringify}`;
   }
+
   if (days > 0) {
     dateStringify = `${days}d ${dateStringify}`;
   }
@@ -65,6 +67,7 @@ export function renderDuration(bot) {
   if (bot.deal.opening_timestamp > 0) {
     enterPositionTs = bot.deal.opening_timestamp;
   }
+
   if (bot.deal.closing_timestamp > 0) {
     exitPositionTs = bot.deal.closing_timestamp;
   }

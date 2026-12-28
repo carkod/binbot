@@ -36,6 +36,7 @@ describe("userApiSlice", () => {
     const toastSpy = vi.spyOn(toast, "error").mockImplementation(vi.fn());
 
     vi.stubGlobal("Request", MockRequest);
+
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -66,6 +67,7 @@ describe("userApiSlice", () => {
     const toastSpy = vi.spyOn(toast, "error").mockImplementation(vi.fn());
 
     vi.stubGlobal("Request", MockRequest);
+
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -102,6 +104,7 @@ describe("userApiSlice", () => {
         error: "Email already exists",
       },
     });
+
     expect(toastSpy).toHaveBeenCalledWith(
       "Email already exists",
       expect.any(Object),

@@ -30,6 +30,7 @@ export function updateOrderLines(
    * @param currentPrice {number}. If inactive, use chart current price, if bot active, use buy_price
    */
   let totalOrderLines = [];
+
   if (bot.position === BotPosition.SHORT) {
     totalOrderLines = marginTrading(
       bot,
@@ -94,30 +95,39 @@ export function updateTimescaleMarks(bot: Bot): TimescaleMark[] {
       ) {
         return;
       }
+
       let color = dealColors.base_order;
       let label = "B";
+
       // If base_order and margin_short
       if (bot.position === BotPosition.SHORT) {
         label = "S";
       }
+
       if (order.deal_type === DealType.TAKE_PROFIT) {
         color = dealColors.take_profit;
+
         if (bot.position === BotPosition.SHORT) {
           label = "B";
         }
+
         label = "S";
       }
+
       if (order.deal_type === DealType.STOP_LOSS) {
         color = dealColors.stop_loss;
         label = "S";
       }
+
       if (order.deal_type === DealType.TRAILING_PROFIT) {
         color = dealColors.trailing_profit;
       }
+
       if (order.deal_type === DealType.TRAILING_STOP_LOSS) {
         color = dealColors.trailing_stop_loss;
         label = "S";
       }
+
       if (order.deal_type.startsWith("so")) {
         color = dealColors.safety_order;
       }
@@ -138,6 +148,7 @@ export function updateTimescaleMarks(bot: Bot): TimescaleMark[] {
       totalTimescaleMarks.push(timescaleMark);
     });
   }
+
   if (
     bot.entry_mode === EntryMode.CONDITIONAL_LIMIT &&
     bot.entry_price > 0 &&
@@ -152,6 +163,7 @@ export function updateTimescaleMarks(bot: Bot): TimescaleMark[] {
         color: dealColors.entry_price,
       });
     }
+
     if (bot.entry_expires_at) {
       totalTimescaleMarks.push({
         id: "conditional_entry_expiry",
@@ -165,6 +177,7 @@ export function updateTimescaleMarks(bot: Bot): TimescaleMark[] {
       });
     }
   }
+
   return totalTimescaleMarks;
 }
 

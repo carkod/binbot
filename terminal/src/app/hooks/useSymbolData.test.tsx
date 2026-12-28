@@ -51,12 +51,14 @@ describe("useSymbolDataProvider", () => {
       futuresLeverage?: number;
     } = {};
 
-    mockTriggerGetOneSymbol.mockImplementation((pair: string) => ({
-      unwrap: () =>
-        pair === "KOMAUSDTM"
-          ? routeSymbolRequest.promise
-          : selectedSymbolRequest.promise,
-    }));
+    mockTriggerGetOneSymbol.mockImplementation(
+      ({ pair }: { pair: string }) => ({
+        unwrap: () =>
+          pair === "KOMAUSDTM"
+            ? routeSymbolRequest.promise
+            : selectedSymbolRequest.promise,
+      }),
+    );
 
     const TestComponent = () => {
       const symbolData = useSymbolDataProvider();

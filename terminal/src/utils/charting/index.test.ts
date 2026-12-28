@@ -46,6 +46,7 @@ describe("chart order lines", () => {
     expect(inactiveLines.find((line) => line.id === "base_order")?.price).toBe(
       100,
     );
+
     expect(
       inactiveLines.find((line) => line.id === "take_profit"),
     ).toMatchObject({
@@ -107,13 +108,16 @@ describe("chart order lines", () => {
 
     expect(price(actual, "trailing_profit")).toBe(103);
     expect(price(actual, "trailing_stop_loss")).toBe(101);
+
     expect(
       shortActual.find((line) => line.id === "trailing_profit")?.text,
     ).toBe("Trail profit 5%");
+
     expect(price(longPreview, "trailing_profit")).toBe(105);
     expect(price(longPreview, "trailing_stop_loss")).toBeCloseTo(100.8);
     expect(price(shortPreview, "trailing_profit")).toBe(95);
     expect(price(shortPreview, "trailing_stop_loss")).toBeCloseTo(98.8);
+
     expect(
       shortPreview.find((line) => line.id === "trailing_profit")?.text,
     ).toBe("Trail profit 5%");
@@ -143,6 +147,7 @@ describe("chart order lines", () => {
       const lines = updateOrderLines(bot, 100);
 
       expect(lines.find((line) => line.id === "stop_loss")).toBeUndefined();
+
       expect(
         lines.find((line) => line.id === "trailing_stop_loss"),
       ).toMatchObject({ text: "Locked stop loss", price: locked });
@@ -196,15 +201,19 @@ describe("chart order lines", () => {
       expect(lines.find((line) => line.id === DealType.STOP_LOSS)?.color).toBe(
         "red",
       );
+
       expect(marks.find((mark) => mark.id === DealType.STOP_LOSS)?.color).toBe(
         "red",
       );
+
       expect(
         lines.find((line) => line.id === DealType.TRAILING_STOP_LOSS)?.color,
       ).toBe("#87cb16");
+
       expect(
         marks.find((mark) => mark.id === DealType.TRAILING_STOP_LOSS)?.color,
       ).toBe("#87cb16");
+
       expect(marks.find((mark) => mark.id === DealType.BASE_ORDER)?.color).toBe(
         lines.find((line) => line.id === DealType.BASE_ORDER)?.color,
       );
@@ -240,18 +249,23 @@ describe("chart order lines", () => {
       text: "Base",
       price: 100,
     });
+
     expect(line(shortLines, "base_order")).toMatchObject({
       text: "Base (Margin sell)",
       price: 100,
     });
+
     expect(line(longLines, "trailing_profit")?.price).toBeCloseTo(106);
     expect(line(shortLines, "trailing_profit")?.price).toBeCloseTo(94);
+
     expect(line(longLines, "trailing_stop_loss")?.price).toBeCloseTo(
       106 * 0.96,
     );
+
     expect(line(shortLines, "trailing_stop_loss")?.price).toBeCloseTo(
       94 * 1.04,
     );
+
     expect(line(longLines, "stop_loss")?.price).toBeCloseTo(97);
     expect(line(shortLines, "stop_loss")?.price).toBeCloseTo(103);
   });
@@ -262,6 +276,7 @@ describe("chart order lines", () => {
     expect(lines.find((line) => line.id === "trailing_profit")?.price).toBe(
       0.01214,
     );
+
     expect(lines.find((line) => line.id === "trailing_stop_loss")?.price).toBe(
       0.012,
     );
@@ -286,6 +301,7 @@ describe("chart order lines", () => {
       expect(
         lines.find((line) => line.id === "trailing_stop_loss"),
       ).toBeUndefined();
+
       expect(lines.find((line) => line.id === "closing_price")?.price).toBe(
         0.0103,
       );

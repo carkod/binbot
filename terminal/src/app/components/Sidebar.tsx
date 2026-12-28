@@ -36,11 +36,13 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           <ThemeIcon size="lg" variant="transparent" c="primary.1">
             <i className="fa-solid fa-wave-square" />
           </ThemeIcon>
+
           <Title order={2} size="h3">
             Binbot
           </Title>
         </Group>
       </Anchor>
+
       <ScrollArea flex={1}>
         <Stack gap={4}>
           {navigationRoutes.map((route) => (

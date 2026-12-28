@@ -49,12 +49,15 @@ const TakeProfit: FC = () => {
     });
     // A new bot needs new defaults; local field edits must not reset the form.
   }, [bot.id, reset]);
+
   useEffect(() => {
     setValue("take_profit", bot.take_profit);
   }, [bot.take_profit, setValue]);
+
   useEffect(() => {
     setValue("trailing_profit", bot.trailing_profit);
   }, [bot.trailing_profit, setValue]);
+
   useEffect(() => {
     setValue("trailing_deviation", bot.trailing_deviation);
   }, [bot.trailing_deviation, setValue]);
@@ -84,6 +87,7 @@ const TakeProfit: FC = () => {
                   *
                 </Text>
               </Input.Label>
+
               <TextInput
                 type="number"
                 name="trailing_profit"
@@ -117,6 +121,7 @@ const TakeProfit: FC = () => {
                   *
                 </Text>
               </Input.Label>
+
               <TextInput
                 type="number"
                 name="take_profit"
@@ -138,14 +143,17 @@ const TakeProfit: FC = () => {
                     commitPercentage("take_profit", event.target.value),
                 })}
               />
+
               {errors.take_profit && (
                 <Input.Error>{errors.take_profit.message}</Input.Error>
               )}
             </Grid.Col>
           )}
+
           <Grid.Col span={{ base: 12, md: 3 }}>
             <Box>
               <Input.Label htmlFor="trailing">Trailing</Input.Label>
+
               <Group gap="xs" mih={36}>
                 <Switch
                   id="trailing"
@@ -162,6 +170,7 @@ const TakeProfit: FC = () => {
             </Box>
           </Grid.Col>
         </Grid>
+
         <SimpleGrid
           cols={{ base: 1, [formGridBreakpoints.md]: 2 }}
           type="container"
@@ -172,6 +181,7 @@ const TakeProfit: FC = () => {
               <Input.Label htmlFor="trailing_deviation">
                 Trailing deviation
               </Input.Label>
+
               <TextInput
                 type="number"
                 name="trailing_deviation"

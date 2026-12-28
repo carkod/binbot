@@ -15,9 +15,11 @@ import CandidateRankingCharts from "../CandidateRankingCharts";
 vi.mock("../../../features/marketApiSlice", () => ({
   useFuturesMarketActivityQuery: vi.fn(),
 }));
+
 vi.mock("../../../features/symbolsApiSlice", () => ({
   useGetSymbolsQuery: vi.fn(),
 }));
+
 vi.mock("../PlotlyChart", () => ({
   default: (props: {
     data: unknown;
@@ -121,6 +123,7 @@ describe("dashboard candidate charts", () => {
   beforeEach(() => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
     localStorage.clear();
+
     vi.mocked(useGetSymbolsQuery).mockReturnValue({
       data: ["G6USDTM", "G7USDTM", "OIONLYUSDTM"].map((id) => ({
         id,
@@ -132,6 +135,7 @@ describe("dashboard candidate charts", () => {
       })),
       isLoading: false,
     } as unknown as ReturnType<typeof useGetSymbolsQuery>);
+
     activityQuery({ data: activity(), isLoading: false, isFetching: false });
   });
 
@@ -143,20 +147,25 @@ describe("dashboard candidate charts", () => {
         <CandidateRankingCharts fastestMovers={snapshot()} />
       </MemoryRouter>,
     );
+
     expect(chartData(0).y).toEqual(["G7USDTM", "G6USDTM"]);
     expect(chartData(0).x).toEqual([4, 2]);
     expect(chartData(1).y).toEqual(["G6USDTM", "OIONLYUSDTM"]);
     expect(chartData(1).x).toEqual([3, 1]);
+
     expect(
       screen.getAllByText(/Coverage: 2\/3 eligible contracts · As of/),
     ).toHaveLength(2);
+
     fireEvent.click(screen.getByLabelText("1h", { selector: "input" }));
     expect(chartData(1).y).toEqual(["OIONLYUSDTM", "G6USDTM"]);
     expect(chartData(1).x).toEqual([4, -2]);
+
     expect(useFuturesMarketActivityQuery).toHaveBeenCalledWith(undefined, {
       skip: false,
       pollingInterval: 300_000,
     });
+
     expect(useGetSymbolsQuery).toHaveBeenCalledWith(
       { market_type: "FUTURES", active: true },
       { pollingInterval: 300_000 },
@@ -176,20 +185,26 @@ describe("dashboard candidate charts", () => {
         ],
       },
     });
+
     render(
       <MemoryRouter>
         <CandidateRankingCharts fastestMovers={snapshot()} />
       </MemoryRouter>,
     );
+
     // The turnover chart has no rows, so the OI chart is the first plot.
     expect(chartData(0).y).toEqual(["G6USDTM"]);
+
     expect(
       screen.getAllByText("No candidates with comparable history yet."),
     ).toHaveLength(1);
+
     expect(
       screen.getByText(/Coverage: 1\/3 eligible contracts · As of/),
     ).toBeInTheDocument();
+
     fireEvent.click(screen.getByLabelText("1h", { selector: "input" }));
+
     expect(
       screen.getAllByText("No candidates with comparable history yet."),
     ).toHaveLength(2);
@@ -197,11 +212,13 @@ describe("dashboard candidate charts", () => {
 
   it("warns when the stored activity is stale", () => {
     activityQuery({ data: activity(NOW - 36 * 60_000) });
+
     render(
       <MemoryRouter>
         <CandidateRankingCharts fastestMovers={snapshot()} />
       </MemoryRouter>,
     );
+
     expect(screen.getAllByText(/Stored market activity is stale/)).toHaveLength(
       2,
     );
@@ -214,12 +231,15 @@ describe("dashboard candidate charts", () => {
       previous.gainers[9],
       previous.gainers[5],
     ];
+
     localStorage.setItem(RANK_HISTORY_KEY, JSON.stringify([previous]));
+
     render(
       <MemoryRouter>
         <CandidateRankingCharts fastestMovers={snapshot()} />
       </MemoryRouter>,
     );
+
     expect(chartData(2).y).toEqual(["Rising #6 G6USDTM", "Rising #7 G7USDTM"]);
     fireEvent.click(screen.getByLabelText("Rank climb", { selector: "input" }));
     expect(chartData(2).x).toEqual([4, 0]);
@@ -238,18 +258,23 @@ describe("dashboard candidate charts", () => {
     expect(
       screen.getByRole("status", { name: "Loading relative turnover..." }),
     ).toBeInTheDocument();
+
     expect(
       screen.getByRole("status", {
         name: "Loading open-interest acceleration...",
       }),
     ).toBeInTheDocument();
+
     activityQuery({ data: activity(), isError: true });
+
     rerender(
       <MemoryRouter>
         <CandidateRankingCharts fastestMovers={snapshot()} />
       </MemoryRouter>,
     );
+
     expect(screen.getAllByTestId("candidate-plot")).toHaveLength(3);
+
     expect(
       screen.getAllByText(/Market activity could not be loaded/),
     ).toHaveLength(2);
@@ -260,6 +285,7 @@ describe("dashboard candidate charts", () => {
       data: [{ id: "XBTUSDCM", exchange_id: "hyperliquid" }],
       isLoading: false,
     } as unknown as ReturnType<typeof useGetSymbolsQuery>);
+
     render(
       <MemoryRouter>
         <CandidateRankingCharts fastestMovers={snapshot()} />
@@ -268,6 +294,7 @@ describe("dashboard candidate charts", () => {
 
     expect(screen.getByText(/available for KuCoin only/)).toBeInTheDocument();
     expect(screen.queryByText("Relative turnover")).not.toBeInTheDocument();
+
     expect(useFuturesMarketActivityQuery).toHaveBeenLastCalledWith(
       undefined,
       expect.objectContaining({ skip: true }),
@@ -279,12 +306,15 @@ describe("dashboard candidate charts", () => {
       data: [],
       isLoading: false,
     } as unknown as ReturnType<typeof useGetSymbolsQuery>);
+
     render(
       <MemoryRouter>
         <CandidateRankingCharts fastestMovers={undefined} />
       </MemoryRouter>,
     );
+
     expect(screen.getAllByText("No eligible futures symbols.")).toHaveLength(2);
+
     expect(
       within(screen.getAllByRole("alert")[2]).getByText(
         /Waiting for the hourly movers feed/,

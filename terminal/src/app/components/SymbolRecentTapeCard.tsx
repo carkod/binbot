@@ -151,43 +151,52 @@ const SymbolRecentTapeCard = ({
     <Box>
       <Box mb="sm">
         <Title order={5}>Recent tape</Title>
+
         <Text c="dimmed" mb={0}>
           Executed taker trades on the contract in the last 5 minutes. Marker
           size is {currency} notional.
         </Text>
       </Box>
+
       {summary && (
         <Group mb="sm" gap="lg">
           <Text mb={0}>
             Buy: <strong>{formatUsdt(summary.buy)}</strong> {currency}
           </Text>
+
           <Text mb={0}>
             Sell: <strong>{formatUsdt(summary.sell)}</strong> {currency}
           </Text>
+
           <Text mb={0}>
             Delta: <strong>{formatUsdt(summary.delta)}</strong> {currency}
           </Text>
+
           <Text mb={0} c="dimmed">
             {summary.trades.length} trades
           </Text>
         </Group>
       )}
+
       <Box mih={CHART_HEIGHT}>
         {!summary && isFetching && (
           <Text role="status">Loading {symbol} trades…</Text>
         )}
+
         {(isTradesError || isContractError) && (
           <Group role="alert" gap="sm">
             <Box>
               {isTradesError && (
                 <Text mb={0}>{symbol} trades could not be refreshed.</Text>
               )}
+
               {isContractError && (
                 <Text mb={0}>
                   {symbol} contract details could not be loaded.
                 </Text>
               )}
             </Box>
+
             <Button
               type="button"
               variant="subtle"
@@ -201,13 +210,16 @@ const SymbolRecentTapeCard = ({
             </Button>
           </Group>
         )}
+
         {summary && !summary.trades.length && (
           <Text>No trades for {symbol} in the last 5 minutes.</Text>
         )}
+
         {!!summary?.trades.length && (
           <LivePlotlyChart data={data} layout={layout} />
         )}
       </Box>
+
       <Text c="dimmed" mt="sm" mb={0}>
         Smaller horizontal gaps mean trades happen more frequently.
         <br />

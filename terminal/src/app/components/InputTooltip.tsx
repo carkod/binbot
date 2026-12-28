@@ -26,9 +26,11 @@ export const InputTooltip = ({
         {label}
       </Input.Label>
     </Tooltip>
+
     <Group gap="xs" wrap="nowrap" className="field-row">
       {children}
     </Group>
+
     {errors[name] && (
       <Input.Error>
         {String(errors[name]?.message ?? "Invalid value")}

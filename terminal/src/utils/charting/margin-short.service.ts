@@ -129,6 +129,7 @@ export default function marginTrading(
         color: dealColors.trailing_profit,
         lineStyle: 2,
       });
+
       totalOrderLines.push({
         id: "trailing_stop_loss",
         text: `Trailing stop loss -${bot.trailing_deviation}%`,

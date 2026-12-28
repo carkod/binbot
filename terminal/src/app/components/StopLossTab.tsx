@@ -56,6 +56,7 @@ const StopLossTab: FC = () => {
 
     return () => unsubscribe();
   }, [watch, dispatch]);
+
   useEffect(() => {
     setValue("stop_loss", bot.stop_loss);
   }, [bot.stop_loss, setValue]);
@@ -99,6 +100,7 @@ const StopLossTab: FC = () => {
                 *
               </Text>
             </Input.Label>
+
             <TextInput
               type="number"
               rightSection="%"
@@ -122,11 +124,13 @@ const StopLossTab: FC = () => {
               })}
               error={!!errors?.stop_loss}
             />
+
             {errors.stop_loss && (
               <Input.Error>{errors.stop_loss?.message}</Input.Error>
             )}
           </Box>
         </SimpleGrid>
+
         {recoveryEnabled && (
           <SimpleGrid
             cols={{ base: 1, [formGridBreakpoints.md]: 4 }}
@@ -137,6 +141,7 @@ const StopLossTab: FC = () => {
               <Input.Label htmlFor="recovery_stop_loss_pct">
                 Recovery stop loss
               </Input.Label>
+
               <TextInput
                 id="recovery_stop_loss_pct"
                 rightSection="%"

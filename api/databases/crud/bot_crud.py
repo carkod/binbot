@@ -300,11 +300,11 @@ class BotTableCrud:
         """Lower the bot's leverage to the most its market allows.
 
         The market's limit comes from the symbol link of the bot's exchange
-        (Hyperliquid lists it per market, for example 3x on GALA).
+        (it is per market, for example 3x on Hyperliquid's GALA).
         A higher leverage would be refused when the leverage is set before
         the entry. Lowering it keeps margin per contract higher, so notional
-        and the stop's risk budget only shrink. KuCoin links report no
-        limit, so KuCoin bots keep their leverage.
+        and the stop's risk budget only shrink. A link with no limit leaves
+        the leverage as it is.
         """
         exchange_id = bot.exchange_id
         max_leverage = next(
@@ -493,6 +493,12 @@ class BotTableCrud:
                 setattr(bot_row, field, getattr(merged, field))
             if "recovery_params" in sent:
                 self._apply_recovery_params(s, bot_row, merged.recovery_params)
+            # A submitted order already set the position's leverage.
+            unordered = bot_row.deal.entry_client_oid is None and not bot_row.orders
+            if unordered and bot_row.market_type == MarketType.FUTURES:
+                symbol = s.get(SymbolTable, bot_row.pair)
+                if symbol is not None:
+                    self.cap_leverage_to_exchange(bot_row, symbol)
             if s.is_modified(bot_row) or (
                 bot_row.recovery_params is not None
                 and s.is_modified(bot_row.recovery_params)

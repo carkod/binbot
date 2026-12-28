@@ -61,6 +61,7 @@ describe("spread and nearby depth chart", () => {
     vi.setSystemTime(now);
     props.onRetry.mockClear();
   });
+
   afterEach(() => vi.useRealTimers());
 
   it("charts USDT depth and percentage spread on separate axes", () => {
@@ -71,11 +72,13 @@ describe("spread and nearby depth chart", () => {
     const traces = JSON.parse(chart.textContent);
 
     expect(traces.map(({ y }) => y)).toEqual([[30], [20], [0.08]]);
+
     expect(traces.map(({ name }) => name)).toEqual([
       "Bid depth",
       "Ask depth",
       "Spread",
     ]);
+
     expect(traces[2].yaxis).toBe("y2");
 
     const layout = JSON.parse(chart.getAttribute("data-layout"));
@@ -96,6 +99,7 @@ describe("spread and nearby depth chart", () => {
     );
 
     act(() => vi.advanceTimersByTime(6 * 60_000));
+
     rerender(
       <SpreadAndDepthCard
         {...props}
@@ -109,6 +113,7 @@ describe("spread and nearby depth chart", () => {
     expect(JSON.parse(chart.textContent)[0].x).toEqual([
       new Date(now + 6 * 60_000).toISOString(),
     ]);
+
     expect(testingScreen.getByText(/Last 5 minutes/)).toBeInTheDocument();
 
     rerender(
@@ -118,11 +123,13 @@ describe("spread and nearby depth chart", () => {
         depthWindowMinutes={10}
       />,
     );
+
     expect(JSON.parse(chart.textContent)[0].x).toEqual([
       new Date(now).toISOString(),
       new Date(now + 15_000).toISOString(),
       new Date(now + 6 * 60_000).toISOString(),
     ]);
+
     expect(testingScreen.getByText(/Last 10 minutes/)).toBeInTheDocument();
   });
 
@@ -135,6 +142,7 @@ describe("spread and nearby depth chart", () => {
     fireEvent.click(testingScreen.getByRole("button", { name: "Retry" }));
     expect(props.onRetry).toHaveBeenCalledOnce();
     act(() => vi.advanceTimersByTime(60_000));
+
     rerender(
       <SpreadAndDepthCard
         {...props}
@@ -151,12 +159,14 @@ describe("spread and nearby depth chart", () => {
       [20, null, 20],
       [0.08, null, 0.08],
     ]);
+
     expect(traces.every(({ connectgaps }) => connectgaps === false)).toBe(true);
   });
 
   it("expires measurements after 15 minutes without new snapshots", () => {
     render(<SpreadAndDepthCard {...props} snapshot={snapshot} />);
     act(() => vi.advanceTimersByTime(OBI_WINDOW_MS + 15_000));
+
     expect(
       testingScreen.queryByTestId("spread-depth-chart"),
     ).not.toBeInTheDocument();
@@ -170,9 +180,11 @@ describe("spread and nearby depth chart", () => {
     rerender(
       <SpreadAndDepthCard {...props} snapshot={snapshot} enabled={false} />,
     );
+
     expect(
       testingScreen.queryByTestId("spread-depth-chart"),
     ).not.toBeInTheDocument();
+
     expect(testingScreen.getByText("Enter a symbol")).toBeInTheDocument();
   });
 });

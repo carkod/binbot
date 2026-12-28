@@ -115,16 +115,20 @@ function RankingChart({
       <Card mb="md">
         <Group justify="space-between" mb="xs">
           <Title order={4}>{title}</Title>
+
           {controls}
         </Group>
+
         <Text size="sm" c="dimmed" mb="sm">
           {description}
         </Text>
+
         {message && (
           <Alert color="warning" mb="sm">
             {message}
           </Alert>
         )}
+
         {rows.length ? (
           <PlotlyChart
             data={[
@@ -172,6 +176,7 @@ function RankingChart({
             No candidates with comparable history yet.
           </Text>
         )}
+
         <Box mt="sm">{footer}</Box>
       </Card>
     </motion.div>
@@ -320,6 +325,7 @@ export default function CandidateRankingCharts({
           only.
         </Text>
       )}
+
       {hasActivity && (
         <SimpleGrid cols={{ base: 1, lg: 2 }}>
           <RankingChart
@@ -331,6 +337,7 @@ export default function CandidateRankingCharts({
             message={sourceMessage}
             footer={coverage(turnoverActivity.length)}
           />
+
           <RankingChart
             title="Open-interest acceleration"
             axis="Change in OI growth (percentage points)"
@@ -356,6 +363,7 @@ export default function CandidateRankingCharts({
           />
         </SimpleGrid>
       )}
+
       <RankingChart
         title="Ranks 6–10 and rank acceleration"
         axis={
@@ -393,8 +401,10 @@ export default function CandidateRankingCharts({
           <Text size="xs" c="dimmed">
             {fastestMovers?.recorded_at &&
               `As of ${formatTimestamp(fastestMovers.recorded_at)}`}
+
             {comparable &&
               ` · Compared with ${formatTimestamp(previous.recorded_at)}`}
+
             {rankRows.some((row) => row.newlyRanked) &&
               " · New top-10 entrants have no measured rank climb."}
           </Text>

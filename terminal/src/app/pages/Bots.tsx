@@ -105,11 +105,13 @@ export const BotsPage: FC<{}> = () => {
 
   const handleSelection = (id: string) => {
     let newCards = [];
+
     if (selectedCards.includes(id)) {
       newCards = selectedCards.filter((x) => x !== id);
     } else {
       newCards = selectedCards.concat(id);
     }
+
     selectCards(newCards);
   };
 
@@ -129,6 +131,7 @@ export const BotsPage: FC<{}> = () => {
     } else {
       setBotToDelete(null);
     }
+
     return false;
   };
 
@@ -143,6 +146,7 @@ export const BotsPage: FC<{}> = () => {
         if (data?.bots?.ids.length > 0) {
           selectCards(Object.keys(data.bots.entities));
         }
+
         break;
       case BulkAction.COMPLETED:
         setBulkActions(BulkAction.COMPLETED);
@@ -162,6 +166,7 @@ export const BotsPage: FC<{}> = () => {
 
   const handleStartDate = (ts: number) => {
     setStartDate(ts);
+
     if (ts > endDate) {
       setDateFilterError("Start date cannot be greater than end date");
     } else {
@@ -172,6 +177,7 @@ export const BotsPage: FC<{}> = () => {
 
   const handleEndDate = (ts: number) => {
     setEndDate(ts);
+
     if (ts < startDate) {
       setDateFilterError("End date cannot be less than start date");
     } else {
@@ -188,13 +194,16 @@ export const BotsPage: FC<{}> = () => {
     if (isFetchingBots || isDeactivating || isDeleting) {
       setSpinner(true);
     }
+
     if (data?.bots || isDeleted || isDeactivated) {
       setSpinner(false);
     }
+
     // Get symbols for symbol search field
     if (isFetchingSymbols) {
       setSpinner(true);
     }
+
     if (allSymbols?.length > 0 && !isFetchingSymbols) {
       setSpinner(false);
     }
@@ -212,6 +221,7 @@ export const BotsPage: FC<{}> = () => {
     allSymbols,
     isFetchingSymbols,
   ]);
+
   return (
     <SpinnerContext.Provider value={{ spinner, setSpinner }}>
       <Box w="100%">
@@ -228,8 +238,10 @@ export const BotsPage: FC<{}> = () => {
                 color={data.totalProfit > 0 ? "success" : "danger"}
               >
                 <VisuallyHidden>Total bot profit</VisuallyHidden>
+
                 {(data.totalProfit || 0) + "%"}
               </Badge>
+
               <Badge
                 size="xl"
                 h={36}
@@ -240,10 +252,12 @@ export const BotsPage: FC<{}> = () => {
                 color={data.botNetCount > 0 ? "success" : "danger"}
               >
                 <VisuallyHidden>Winning bots minus losing bots</VisuallyHidden>
+
                 {data.botNetCount}
               </Badge>
             </>
           )}
+
           <Box w="25%" miw={200}>
             <SymbolSearch
               name="pair"
@@ -254,20 +268,24 @@ export const BotsPage: FC<{}> = () => {
             />
           </Box>
         </Flex>
+
         <Flex id="filters" w="100%" wrap="wrap" gap="md" align="end" mb="lg">
           <BotsActions
             defaultValue={bulkActions}
             handleChange={(e) => setBulkActions(e.target.value as BulkAction)}
           />
+
           <Button onClick={onSubmitBulkAction} mb="sm">
             Apply bulk action
           </Button>
+
           <BotsDateFilter
             title="Filter by start date"
             controlId="startDate"
             selectedDate={startDate}
             handleDateChange={handleStartDate}
           />
+
           <BotsDateFilter
             title="Filter by end date"
             controlId="endDate"
@@ -275,6 +293,7 @@ export const BotsPage: FC<{}> = () => {
             handleDateChange={handleEndDate}
           />
         </Flex>
+
         <SimpleGrid cols={{ base: 1, md: 3, lg: 4 }}>
           {data?.bots?.ids.length > 0
             ? Object.values(data.bots?.entities).map((x, i) => (
@@ -290,6 +309,7 @@ export const BotsPage: FC<{}> = () => {
               ))
             : ""}
         </SimpleGrid>
+
         <ConfirmModal
           show={!!botToDelete}
           onClose={() => setBotToDelete(null)}
@@ -297,12 +317,14 @@ export const BotsPage: FC<{}> = () => {
           primary={
             <>
               <i className="fa-solid fa-trash" />
+
               <VisuallyHidden>Delete</VisuallyHidden>
             </>
           }
           secondary={
             <>
               <i className="fa-solid fa-power-off" />
+
               <VisuallyHidden title="Deactivate">Deactivate</VisuallyHidden>
             </>
           }

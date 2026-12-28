@@ -22,6 +22,7 @@ import { setBot, setCurrentPrice } from "../../../features/bots/botSlice";
 import {
   BotStatus,
   EntryMode,
+  ExchangeId,
   MarketType,
   QuoteAsset,
   TabsKeys,
@@ -34,6 +35,21 @@ import PnlAnalysis from "../PnlAnalysis";
 const settingsResponse = vi.hoisted(() => ({
   data: { fiat: "USDT", base_order_size: 123 },
   isLoading: false,
+}));
+
+const symbolResponse = vi.hoisted(() => ({
+  currentData: undefined as { max_leverage: number | null } | undefined,
+}));
+
+const getOneSymbol = vi.hoisted(() => vi.fn());
+
+vi.mock("../../../features/symbolsApiSlice", async () => ({
+  ...(await vi.importActual("../../../features/symbolsApiSlice")),
+  useGetOneSymbolQuery: (...args: unknown[]) => {
+    getOneSymbol(...args);
+
+    return symbolResponse;
+  },
 }));
 
 vi.mock("../../../features/autotradeApiSlice", async () => {
@@ -75,6 +91,7 @@ function renderLeverage(
       },
     }),
   );
+
   render(
     <Provider store={store}>
       <SymbolContext.Provider
@@ -84,6 +101,7 @@ function renderLeverage(
           <Tabs value={TabsKeys.MAIN}>
             <Box>
               <BaseOrderTab fiatAvailable={fiatAvailable} />
+
               <PnlAnalysis />
             </Box>
           </Tabs>
@@ -91,10 +109,27 @@ function renderLeverage(
       </SymbolContext.Provider>
     </Provider>,
   );
+
   return store;
 }
 
 describe("BaseOrderTab", () => {
+  it("limits leverage to the most the exchange allows", () => {
+    symbolResponse.currentData = { max_leverage: 3 };
+
+    const store = renderLeverage({ futures_leverage: 5 });
+
+    const leverage = testingScreen.getByRole("combobox", { name: "Leverage" });
+
+    expect(
+      Array.from(leverage.querySelectorAll("option"), (option) => option.value),
+    ).toEqual(["1", "2", "3"]);
+
+    expect(store.getState().bot.bot.futures_leverage).toBe(3);
+
+    symbolResponse.currentData = undefined;
+  });
+
   it("updates preview PnLs after the margin input loses focus", async () => {
     const user = userEvent.setup();
 
@@ -182,6 +217,7 @@ describe("BaseOrderTab", () => {
     await user.clear(
       testingScreen.getByRole("spinbutton", { name: /Fiat order size/ }),
     );
+
     await user.tab();
 
     expect(store.getState().bot.bot.fiat_order_size).toBe(0);
@@ -223,10 +259,13 @@ describe("BaseOrderTab", () => {
     expect(testingScreen.getByLabelText("Entry")).toHaveValue(
       EntryMode.IMMEDIATE,
     );
+
     expect(store.getState().bot.bot.entry_price).toBeNull();
+
     expect(
       testingScreen.queryByLabelText("Entry limit price"),
     ).not.toBeInTheDocument();
+
     expect(
       testingScreen.queryByLabelText("Entry expires at"),
     ).not.toBeInTheDocument();
@@ -246,7 +285,9 @@ describe("BaseOrderTab", () => {
     fireEvent.change(testingScreen.getByLabelText("Entry"), {
       target: { value: EntryMode.CONDITIONAL_LIMIT },
     });
+
     expect(testingScreen.getByLabelText("Entry limit price")).toHaveValue(95);
+
     expect(store.getState().bot.bot.entry_expires_at).toBe(
       now + 15 * 60 * 1000,
     );
@@ -256,27 +297,35 @@ describe("BaseOrderTab", () => {
     expect(expiry).toHaveTextContent(
       moment(now + 15 * 60 * 1000).format("DD/MM/YYYY HH:mm:ss"),
     );
+
     clock.mockRestore();
 
     fireEvent.change(testingScreen.getByLabelText("Entry limit price"), {
       target: { value: "90" },
     });
+
     await user.click(expiry);
+
     await user.click(
       testingScreen.getByRole("button", { name: "14 November 2026" }),
     );
+
     fireEvent.change(
       testingScreen.getByRole("spinbutton", { name: "Expiry hours" }),
       { target: { value: "09" } },
     );
+
     fireEvent.change(
       testingScreen.getByRole("spinbutton", { name: "Expiry minutes" }),
       { target: { value: "30" } },
     );
+
     await user.click(
       testingScreen.getByRole("button", { name: "Apply entry expiry" }),
     );
+
     expect(store.getState().bot.bot.entry_price).toBe(90);
+
     expect(store.getState().bot.bot.entry_expires_at).toBe(
       new Date("2026-11-14T09:30").getTime(),
     );
@@ -284,18 +333,25 @@ describe("BaseOrderTab", () => {
     act(() => {
       store.dispatch(setCurrentPrice(100));
     });
+
     expect(testingScreen.getByLabelText("Entry limit price")).toHaveValue(90);
+
     fireEvent.change(testingScreen.getByLabelText("Entry"), {
       target: { value: EntryMode.IMMEDIATE },
     });
+
     expect(store.getState().bot.bot.entry_price).toBeNull();
+
     expect(
       testingScreen.queryByLabelText("Entry limit price"),
     ).not.toBeInTheDocument();
+
     fireEvent.change(testingScreen.getByLabelText("Entry"), {
       target: { value: EntryMode.CONDITIONAL_LIMIT },
     });
+
     expect(testingScreen.getByLabelText("Entry limit price")).toHaveValue(100);
+
     expect(store.getState().bot.bot.entry_expires_at).toBe(
       new Date("2026-11-14T09:30").getTime(),
     );
@@ -307,21 +363,29 @@ describe("BaseOrderTab", () => {
     fireEvent.change(testingScreen.getByLabelText("Entry"), {
       target: { value: EntryMode.CONDITIONAL_LIMIT },
     });
+
     expect(store.getState().bot.bot.entry_price).toBeNull();
+
     act(() => {
       store.dispatch(setCurrentPrice(95));
     });
+
     expect(testingScreen.getByLabelText("Entry limit price")).toHaveValue(95);
+
     act(() => {
       store.dispatch(setCurrentPrice(100));
     });
+
     expect(testingScreen.getByLabelText("Entry limit price")).toHaveValue(95);
+
     fireEvent.change(testingScreen.getByLabelText("Entry limit price"), {
       target: { value: "" },
     });
+
     act(() => {
       store.dispatch(setCurrentPrice(105));
     });
+
     expect(store.getState().bot.bot.entry_price).toBeNull();
   });
 
@@ -347,9 +411,11 @@ describe("BaseOrderTab", () => {
     fireEvent.click(recoveryToggle);
 
     expect(recoveryToggle).toBeChecked();
+
     expect(store.getState().bot.bot.recovery_params).toEqual(
       defaultRecoveryParams,
     );
+
     expect(store.getState().bot.bot.fiat_order_size).toBe(25);
     expect(testingScreen.queryByLabelText("Reversal path")).toBeNull();
     expect(testingScreen.queryByLabelText("Source contracts")).toBeNull();
@@ -374,6 +440,7 @@ describe("BaseOrderTab", () => {
     expect(
       testingScreen.getByRole("switch", { name: /^Recovery mode / }),
     ).toBeChecked();
+
     expect(store.getState().bot.bot.recovery_params).toEqual(recoveryParams);
   });
 
@@ -383,7 +450,37 @@ describe("BaseOrderTab", () => {
     expect(
       testingScreen.getByRole("combobox", { name: "Leverage" }),
     ).toHaveValue("3");
+
     expect(store.getState().bot.bot.futures_leverage).toBeUndefined();
+  });
+
+  it("shows and previews an inherited default capped by the exchange", () => {
+    symbolResponse.currentData = { max_leverage: 2 };
+
+    const store = renderLeverage({
+      fiat_order_size: 100,
+      stop_loss: 3,
+      take_profit: 6,
+      deal: { ...singleBot.deal, current_price: 0.027665 },
+    });
+
+    expect(
+      testingScreen.getByRole("combobox", { name: "Leverage" }),
+    ).toHaveValue("2");
+
+    expect(testingScreen.getByText("-6.00 USDT")).toBeInTheDocument();
+    expect(store.getState().bot.bot.futures_leverage).toBeUndefined();
+
+    symbolResponse.currentData = undefined;
+  });
+
+  it("reads the limit from the saved bot's own exchange", () => {
+    renderLeverage({ exchange_id: ExchangeId.HYPERLIQUID });
+
+    expect(getOneSymbol).toHaveBeenCalledWith(
+      { pair: "XBTUSDTM", exchangeId: ExchangeId.HYPERLIQUID },
+      { skip: false },
+    );
   });
 
   it("allows only 1x through 5x and stores the chosen leverage as a number", () => {
@@ -394,6 +491,7 @@ describe("BaseOrderTab", () => {
     expect(
       Array.from(leverage.querySelectorAll("option"), (option) => option.value),
     ).toEqual(["1", "2", "3", "4", "5"]);
+
     fireEvent.change(leverage, { target: { value: "5" } });
     expect(leverage).toHaveValue("5");
     expect(store.getState().bot.bot.futures_leverage).toBe(5);
@@ -405,6 +503,7 @@ describe("BaseOrderTab", () => {
     expect(
       testingScreen.getByRole("combobox", { name: "Leverage" }),
     ).toHaveValue("4");
+
     expect(store.getState().bot.bot.futures_leverage).toBe(4);
   });
 
@@ -412,6 +511,7 @@ describe("BaseOrderTab", () => {
     "locks leverage for a %s deal",
     (status) => {
       renderLeverage({ status, futures_leverage: 2 });
+
       expect(
         testingScreen.getByRole("combobox", { name: "Leverage" }),
       ).toBeDisabled();
@@ -420,6 +520,7 @@ describe("BaseOrderTab", () => {
 
   it("does not offer futures leverage for spot bots", () => {
     renderLeverage({ market_type: MarketType.SPOT });
+
     expect(
       testingScreen.queryByRole("combobox", { name: "Leverage" }),
     ).not.toBeInTheDocument();

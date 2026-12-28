@@ -19,6 +19,7 @@ describe("readApiResponse", () => {
         true,
       ),
     ).toBeNull();
+
     expect(errorToast).toHaveBeenCalledWith(
       "Order rejected",
       expect.any(Object),
@@ -31,6 +32,7 @@ describe("readApiResponse", () => {
     expect(readApiResponse({ data: 0, error: 0, message: "Saved" }, true)).toBe(
       0,
     );
+
     expect(successToast).toHaveBeenCalledWith("Saved", expect.any(Object));
   });
 });
@@ -116,10 +118,12 @@ describe("getApiErrorMessage", () => {
     expect(
       getApiErrorMessage({ status: 400, data: { msg: "Symbol not found" } }),
     ).toBe("Symbol not found");
+
     expect(
       getApiErrorMessage({ status: "CUSTOM_ERROR", error: "Symbol not found" }),
     ).toBe("Symbol not found");
   });
+
   it("reads FastAPI detail messages from RTK query errors", () => {
     expect(
       getApiErrorMessage(
@@ -161,6 +165,7 @@ describe("binbotBaseQuery", () => {
     window.history.pushState({}, "", "/login");
     window.localStorage.setItem("binbot-token", JSON.stringify("expired"));
     vi.stubGlobal("Request", MockRequest);
+
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {

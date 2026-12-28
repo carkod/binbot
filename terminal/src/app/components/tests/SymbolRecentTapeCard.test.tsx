@@ -14,6 +14,7 @@ vi.mock("../../../features/kucoinApiSlice", () => ({
   useHyperliquidTradesQuery: vi.fn(() => ({})),
   useFuturesContractQuery: vi.fn(),
 }));
+
 vi.mock("../LivePlotlyChart", () => ({
   default: (props: { data: unknown }) => (
     <div data-testid="chart">{JSON.stringify(props.data)}</div>
@@ -36,6 +37,7 @@ const respond = (
     isError: false,
     ...extra,
   } as ReturnType<typeof useFuturesTradesQuery>);
+
   vi.mocked(useFuturesContractQuery).mockReturnValue({
     refetch: refetchContract,
     currentData: { symbol: "SOLUSDTM", multiplier: 1 },
@@ -43,12 +45,14 @@ const respond = (
     isError: false,
     ...contractExtra,
   } as ReturnType<typeof useFuturesContractQuery>);
+
   return { refetchTrades, refetchContract };
 };
 
 describe("SymbolRecentTapeCard", () => {
   it("values Hyperliquid trades in USDC from coin sizes", () => {
     respond(undefined, {}, { currentData: undefined });
+
     vi.mocked(useHyperliquidTradesQuery).mockReturnValue({
       currentData: [
         {
@@ -60,6 +64,7 @@ describe("SymbolRecentTapeCard", () => {
         },
       ],
     } as unknown as ReturnType<typeof useHyperliquidTradesQuery>);
+
     render(
       <SymbolRecentTapeCard symbol="XBTUSDCM" hyperliquidName="BTC" enabled />,
     );
@@ -67,6 +72,7 @@ describe("SymbolRecentTapeCard", () => {
     expect(
       testingScreen.getAllByText("300")[0].parentElement,
     ).toHaveTextContent("Buy: 300 USDC");
+
     expect(useFuturesTradesQuery).toHaveBeenLastCalledWith(
       "XBTUSDCM",
       expect.objectContaining({ skip: true }),
@@ -128,6 +134,7 @@ describe("SymbolRecentTapeCard", () => {
     expect(testingScreen.getByRole("alert")).toHaveTextContent(
       "SOLUSDTM trades could not be refreshed.",
     );
+
     fireEvent.click(testingScreen.getByRole("button", { name: "Retry" }));
     expect(refetchTrades).toHaveBeenCalledOnce();
     expect(refetchContract).not.toHaveBeenCalled();
@@ -161,6 +168,7 @@ describe("SymbolRecentTapeCard", () => {
     expect(testingScreen.getByRole("alert")).toHaveTextContent(
       "SOLUSDTM contract details could not be loaded.",
     );
+
     fireEvent.click(testingScreen.getByRole("button", { name: "Retry" }));
     expect(refetchContract).toHaveBeenCalledOnce();
     expect(refetchTrades).not.toHaveBeenCalled();

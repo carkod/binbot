@@ -60,12 +60,15 @@ const Strategies = () => {
                       className="fa-solid fa-trophy"
                       component="i"
                     />
+
                     <span>Strategy ranking</span>
                   </Title>
+
                   <Text c="dimmed">
                     Strategies executed by Binquant and bots created in Terminal
                   </Text>
                 </Box>
+
                 <Box>
                   {strategyNamesError ? (
                     <Text role="alert" c="danger.8">
@@ -77,14 +80,19 @@ const Strategies = () => {
                         <Table.Thead>
                           <Table.Tr>
                             <Table.Th>#</Table.Th>
+
                             <Table.Th>Name</Table.Th>
+
                             <Table.Th ta="right">Count</Table.Th>
+
                             <Table.Th ta="right">
                               Profit ({accountData?.fiat_currency})
                             </Table.Th>
+
                             <Table.Th ta="right">Performance</Table.Th>
                           </Table.Tr>
                         </Table.Thead>
+
                         <Table.Tbody>
                           {filteredAlgoRanking.map(
                             ({ name, count, bot_profit }, index) => (
@@ -97,11 +105,15 @@ const Strategies = () => {
                                 }
                               >
                                 <Table.Td>{index + 1}</Table.Td>
+
                                 <Table.Td>{name}</Table.Td>
+
                                 <Table.Td ta="right">{count}</Table.Td>
+
                                 <Table.Td ta="right">
                                   {roundDecimals(bot_profit, 2)}%
                                 </Table.Td>
+
                                 <Table.Td ta="right">
                                   {count > 0
                                     ? ((bot_profit / count) * 100).toFixed(2) +

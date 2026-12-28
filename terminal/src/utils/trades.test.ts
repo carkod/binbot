@@ -46,6 +46,7 @@ describe("recent market trades", () => {
     expect(summary.buy).toBe(1000);
     expect(summary.sell).toBe(400);
     expect(summary.delta).toBe(600);
+
     expect(summary.trades.map(({ tradeId }) => tradeId)).toEqual([
       "buy",
       "sell",

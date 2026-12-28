@@ -32,6 +32,7 @@ const UsersPage: FC = () => {
     if (index === 1 && userToDelete) {
       await deleteUser(userToDelete.email).unwrap();
     }
+
     setUserToDelete(null);
   };
 
@@ -46,6 +47,7 @@ const UsersPage: FC = () => {
             }}
           >
             <Title order={4}>User</Title>
+
             <Box ta="right">
               <Button onClick={() => navigate("/user/new")} type="button">
                 Create User
@@ -53,27 +55,39 @@ const UsersPage: FC = () => {
             </Box>
           </SimpleGrid>
         </Box>
+
         <Box>
           <Box className="table-scroll">
             <Table highlightOnHover>
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>Email</Table.Th>
+
                   <Table.Th>Role</Table.Th>
+
                   <Table.Th>Full name</Table.Th>
+
                   <Table.Th>Username</Table.Th>
+
                   <Table.Th>Description</Table.Th>
+
                   <Table.Th>Actions</Table.Th>
                 </Table.Tr>
               </Table.Thead>
+
               <Table.Tbody>
                 {users.map((user) => (
                   <Table.Tr key={user.email}>
                     <Table.Td>{user.email}</Table.Td>
+
                     <Table.Td>{user.role}</Table.Td>
+
                     <Table.Td>{user.full_name}</Table.Td>
+
                     <Table.Td>{user.username}</Table.Td>
+
                     <Table.Td>{user.description}</Table.Td>
+
                     <Table.Td>
                       <Menu>
                         <Menu.Target>
@@ -86,6 +100,7 @@ const UsersPage: FC = () => {
                             Actions
                           </Button>
                         </Menu.Target>
+
                         <Menu.Dropdown>
                           <Menu.Item
                             onClick={() =>
@@ -96,6 +111,7 @@ const UsersPage: FC = () => {
                           >
                             Edit
                           </Menu.Item>
+
                           <Menu.Item
                             onClick={() => setUserToDelete(user)}
                             c="danger.8"
@@ -107,6 +123,7 @@ const UsersPage: FC = () => {
                     </Table.Td>
                   </Table.Tr>
                 ))}
+
                 {!isFetching && users.length === 0 && (
                   <Table.Tr>
                     <Table.Td colSpan={6} ta="center">
@@ -114,6 +131,7 @@ const UsersPage: FC = () => {
                     </Table.Td>
                   </Table.Tr>
                 )}
+
                 {isFetching && (
                   <Table.Tr>
                     <Table.Td colSpan={6} ta="center">
@@ -126,6 +144,7 @@ const UsersPage: FC = () => {
           </Box>
         </Box>
       </Card>
+
       <ConfirmModal
         show={Boolean(userToDelete)}
         onClose={() => setUserToDelete(null)}
@@ -133,6 +152,7 @@ const UsersPage: FC = () => {
         primary={
           <>
             <i className="fa-solid fa-trash" />
+
             <VisuallyHidden>Delete</VisuallyHidden>
           </>
         }

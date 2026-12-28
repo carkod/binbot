@@ -81,6 +81,7 @@ it("updates active bot order lines on blur and when saved prices arrive", () => 
   };
 
   store.dispatch(setBot({ bot }));
+
   render(
     <Provider store={store}>
       <BotChart />
@@ -98,6 +99,7 @@ it("updates active bot order lines on blur and when saved prices arrive", () => 
     "data-interval",
     "15",
   );
+
   expect(prices().trailing_profit).toBe(103);
   expect(prices().trailing_stop_loss).toBe(101);
 
@@ -105,6 +107,7 @@ it("updates active bot order lines on blur and when saved prices arrive", () => 
     store.dispatch(setField({ name: "trailing_profit", value: 5 }));
     store.dispatch(setField({ name: "trailing_deviation", value: 4 }));
   });
+
   expect(prices().trailing_profit).toBe(105);
   expect(prices().trailing_stop_loss).toBeCloseTo(100.8);
 
@@ -124,6 +127,7 @@ it("updates active bot order lines on blur and when saved prices arrive", () => 
       }),
     );
   });
+
   expect(prices().trailing_profit).toBe(105);
   expect(prices().trailing_stop_loss).toBeUndefined();
 });
@@ -132,6 +136,7 @@ it("accepts a chart interval independently of bot settings", () => {
   const store = makeStore();
 
   store.dispatch(setBot({ bot: { ...singleBot, pair: "BTCUSDC" } }));
+
   render(
     <Provider store={store}>
       <BotChart interval={"5" as ResolutionString} />

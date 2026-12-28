@@ -155,6 +155,7 @@ describe("BotsPage", () => {
       testingScreen.getByLabelText(/Bulk Actions/i),
       BulkAction.SELECT_ALL,
     );
+
     await user.click(testingScreen.getByText(/Apply bulk action/i));
 
     expect(testingScreen.getByText(/Apply bulk action/i)).toBeInTheDocument();
@@ -176,10 +177,13 @@ describe("BotsPage", () => {
     const end = moment().date(28);
 
     await user.click(startDateInput);
+
     await user.click(
       testingScreen.getByRole("button", { name: start.format("D MMMM YYYY") }),
     );
+
     await user.click(endDateInput);
+
     await user.click(
       testingScreen.getByRole("button", { name: end.format("D MMMM YYYY") }),
     );
@@ -196,7 +200,9 @@ describe("BotsPage", () => {
     if (!deleteBtn) {
       return;
     }
+
     await user.click(deleteBtn);
+
     expect(
       testingScreen.getByText(/To close orders, please deactivate/i),
     ).toBeInTheDocument();
@@ -215,6 +221,7 @@ describe("BotsPage", () => {
       onTestFinished(() => {
         vi.mocked(useGetBotsQuery).mockImplementation(defaultGetBots);
       });
+
       vi.mocked(useGetBotsQuery).mockReturnValue({
         refetch: mockRefetch,
         data: {
@@ -249,10 +256,12 @@ describe("BotsPage", () => {
         testingScreen.getByPlaceholderText(/Search by pair/i),
         "EDENUSDCM",
       );
+
       await user.tab();
 
       expect(testingScreen.getAllByText("EDEN")).toHaveLength(2);
       expect(testingScreen.queryByText("BTC")).not.toBeInTheDocument();
+
       expect(
         testingScreen.getByLabelText("Filter by start date"),
       ).toHaveTextContent(startBefore ?? "");
@@ -272,7 +281,9 @@ describe("BotsPage", () => {
         testingScreen.getByPlaceholderText(/Search by pair/i),
         "EDENUSDCM",
       );
+
       await user.tab();
+
       await user.click(
         testingScreen.getByRole("button", { name: "Clear pair" }),
       );

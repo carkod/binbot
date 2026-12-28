@@ -32,11 +32,13 @@ function renderBalanceAnalysis(bot: Partial<Bot>) {
   const store = makeStore();
 
   store.dispatch(resetBot(bot));
+
   render(
     <Provider store={store}>
       <BalanceAnalysis accountData={accountData} />
     </Provider>,
   );
+
   return store;
 }
 
@@ -52,7 +54,9 @@ describeBlock("BalanceAnalysis risk beta", () => {
     expectValue(
       rtlScreen.getByText("Symbol risk beta (BTC)"),
     ).toBeInTheDocument();
+
     expectValue(rtlScreen.getByText("0.46")).toBeInTheDocument();
+
     expectValue(useRiskBeta).toHaveBeenCalledWith(
       "ETHUSDT",
       MarketType.SPOT,
@@ -73,6 +77,7 @@ describeBlock("BalanceAnalysis risk beta", () => {
     });
 
     expectValue(rtlScreen.getByText("-1.23")).toBeInTheDocument();
+
     expectValue(useRiskBeta).toHaveBeenCalledWith(
       "HAEDALUSDTM",
       MarketType.FUTURES,

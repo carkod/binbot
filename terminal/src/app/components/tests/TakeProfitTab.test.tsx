@@ -22,6 +22,7 @@ function renderTakeProfitTab(botOverrides: Partial<Bot> = {}) {
   const store = makeStore();
 
   store.dispatch(setBot({ bot: { ...singleBot, ...botOverrides } }));
+
   render(
     <Provider store={store}>
       <Tabs value={TabsKeys.TAKEPROFIT}>
@@ -31,6 +32,7 @@ function renderTakeProfitTab(botOverrides: Partial<Bot> = {}) {
       </Tabs>
     </Provider>,
   );
+
   return store;
 }
 
@@ -56,13 +58,17 @@ describe("TakeProfitTab trailing", () => {
 
       expect(toggle).toBeChecked();
       expect(store.getState().bot.bot.trailing).toBe(true);
+
       fireEvent.change(testingScreen.getByLabelText(/Trail profit at/), {
         target: { value: "4.5" },
       });
+
       fireEvent.blur(testingScreen.getByLabelText(/Trail profit at/));
+
       fireEvent.change(testingScreen.getByLabelText("Trailing deviation"), {
         target: { value: "1.25" },
       });
+
       fireEvent.blur(testingScreen.getByLabelText("Trailing deviation"));
 
       expect(store.getState().bot.bot.trailing_profit).toBe(4.5);
@@ -75,6 +81,7 @@ describe("TakeProfitTab trailing", () => {
       expect(store.getState().bot.bot.recovery_params).toEqual(recoveryParams);
       expect(testingScreen.queryByLabelText(/Trail profit at/)).toBeNull();
       expect(testingScreen.queryByLabelText("Trailing deviation")).toBeNull();
+
       expect(
         testingScreen.getByLabelText(/Take profit at/),
       ).toBeInTheDocument();
@@ -87,14 +94,19 @@ describe("TakeProfitTab trailing", () => {
     expect(
       testingScreen.queryByRole("switch", { name: /^Recovery trailing / }),
     ).toBeNull();
+
     fireEvent.click(testingScreen.getByRole("switch", { name: /^Trailing / }));
+
     fireEvent.change(testingScreen.getByLabelText(/Trail profit at/), {
       target: { value: "0" },
     });
+
     fireEvent.blur(testingScreen.getByLabelText(/Trail profit at/));
+
     fireEvent.change(testingScreen.getByLabelText("Trailing deviation"), {
       target: { value: "0" },
     });
+
     fireEvent.blur(testingScreen.getByLabelText("Trailing deviation"));
 
     expect(store.getState().bot.bot.trailing).toBe(true);
@@ -113,9 +125,11 @@ describe("TakeProfitTab trailing", () => {
     act(() => {
       store.dispatch(setRecoveryParams({ ...defaultRecoveryParams }));
     });
+
     expect(
       testingScreen.getByRole("switch", { name: /^Trailing / }),
     ).toBeChecked();
+
     expect(testingScreen.queryByText("Recovery trailing")).toBeNull();
     expect(testingScreen.getByLabelText(/Trail profit at/)).toHaveValue(4);
     expect(testingScreen.getByLabelText("Trailing deviation")).toHaveValue(1.5);
@@ -123,9 +137,11 @@ describe("TakeProfitTab trailing", () => {
     act(() => {
       store.dispatch(setRecoveryParams(null));
     });
+
     expect(
       testingScreen.getByRole("switch", { name: /^Trailing / }),
     ).toBeChecked();
+
     expect(store.getState().bot.bot.trailing_profit).toBe(4);
     expect(store.getState().bot.bot.trailing_deviation).toBe(1.5);
   });
@@ -155,6 +171,7 @@ describe("TakeProfitTab trailing", () => {
 
     expect(profit).toHaveValue(4.5);
     expect(deviation).toHaveValue(1.25);
+
     expect(store.getState().bot.bot).toMatchObject({
       trailing_profit: 4.5,
       trailing_deviation: 1.25,

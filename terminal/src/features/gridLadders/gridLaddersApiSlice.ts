@@ -78,6 +78,7 @@ export const gridLaddersApiSlice = userApiSlice.injectEndpoints({
       ],
       transformResponse: ({ detail }: GridLadderResponse) => {
         notifification("success", "Grid ladder closed");
+
         return detail;
       },
     }),

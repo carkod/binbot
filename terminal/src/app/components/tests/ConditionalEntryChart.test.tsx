@@ -98,6 +98,7 @@ async function readyChart(container: HTMLElement) {
           this.text = properties.text;
         },
       });
+
       return id;
     },
     getShapeById: (id: number) => shapes.get(id),
@@ -120,13 +121,16 @@ async function readyChart(container: HTMLElement) {
       activeChart: () => chart,
     },
   });
+
   // Keep the stub window available during cleanup, including older packages.
   Object.defineProperty(iframe, "contentWindow", { get: () => frameWindow });
+
   await act(async () => {
     frameWindow.dispatchEvent(
       new CustomEvent("innerWindowLoad", { detail: {} }),
     );
   });
+
   return {
     shapes,
     emit: (event: string, ...args: unknown[]) => events.get(event)?.(...args),
@@ -177,6 +181,7 @@ it.each([BotPosition.LONG, BotPosition.SHORT])(
                 <BaseOrderTab />
               </Box>
             </Tabs>
+
             <BotChart />
           </MemoryRouter>
         </SymbolContext.Provider>
@@ -193,6 +198,7 @@ it.each([BotPosition.LONG, BotPosition.SHORT])(
     expect(
       [...shapes.values()].filter((shape) => shape.points[0].price === 100),
     ).toEqual([entry]);
+
     expect(entry.editable && entry.selectable).toBe(true);
 
     const input = testingScreen.getByLabelText("Entry limit price");
@@ -200,6 +206,7 @@ it.each([BotPosition.LONG, BotPosition.SHORT])(
     await waitFor(() => expect(entry.editable && entry.selectable).toBe(true));
     fireEvent.change(input, { target: { value: "98" } });
     await waitFor(() => expect(entry.points[0].price).toBe(98));
+
     await act(async () => {
       emit("mouse_down", {});
       entry.setPoints([{ time: 1800000000, price: 99 }]);
@@ -207,6 +214,7 @@ it.each([BotPosition.LONG, BotPosition.SHORT])(
       expect(store.getState().bot.bot.entry_price).toBe(98);
       emit("mouse_up", {});
     });
+
     await waitFor(() => expect(input).toHaveValue(99));
     expect(store.getState().bot.bot.entry_price).toBe(99);
     expect(entry.points[0].price).toBe(99);
@@ -214,17 +222,21 @@ it.each([BotPosition.LONG, BotPosition.SHORT])(
     await waitFor(() => expect(entry.editable).toBe(true));
     fireEvent.focus(input);
     await waitFor(() => expect(entry.editable).toBe(true));
+
     fireEvent.change(testingScreen.getByLabelText("Entry"), {
       target: { value: EntryMode.IMMEDIATE },
     });
+
     await waitFor(() => expect(entry.editable || entry.selectable).toBe(false));
     expect(store.getState().bot.bot.entry_price).toBeNull();
     expect(store.getState().bot.focusedOrderLine).toBeNull();
     expect(entry.points[0].price).toBe(100);
     expect(shapes.get(entityId)).toBe(entry);
+
     fireEvent.change(testingScreen.getByLabelText("Entry"), {
       target: { value: EntryMode.CONDITIONAL_LIMIT },
     });
+
     await waitFor(() => expect(entry.points[0].price).toBe(100));
     expect(entry.editable).toBe(true);
     fireEvent.focus(testingScreen.getByLabelText("Entry limit price"));

@@ -39,6 +39,7 @@ export default function GainersLosers({
             >
               <span>{roundDecimals(gainerAccumulator)}</span>
             </div>
+
             <div
               style={{ "--market-share": perLosers } as CSSProperties}
               className="p-line-chart--right"
@@ -46,10 +47,12 @@ export default function GainersLosers({
               <span>{roundDecimals(loserAccumulator)}</span>
             </div>
           </div>
+
           <div className="p-line-chart--legend">
             <div>
               Gainers: <span>{perGainers}</span>
             </div>
+
             <div>
               Losers: <span>{perLosers}</span>
             </div>
@@ -62,6 +65,7 @@ export default function GainersLosers({
             market_type={market_type}
             title="Today's gainers"
           />
+
           <GainersLosersCard
             data={losersData}
             market_type={market_type}

@@ -63,13 +63,16 @@ const BotCard: FC<BotCardProps> = ({
               <Title order={3} size="h5" mt={0} c="dimmed">
                 {bot.pair.replace(`${bot.quote_asset}M`, "")}
               </Title>
+
               <Text c="dimmed">
                 {bot.market_type === MarketType.FUTURES
                   ? `${bot.quote_asset}M`
                   : bot.quote_asset}
               </Text>
+
               <Text c="dimmed">{bot.name}</Text>
             </Grid.Col>
+
             <Grid.Col span={{ base: 12, md: 5 }}>
               <Badge
                 color={botProfit > 0 ? "success" : "danger"}
@@ -77,7 +80,9 @@ const BotCard: FC<BotCardProps> = ({
               >
                 {roundDecimals(botProfit)}%
               </Badge>
+
               <br />
+
               <Badge
                 color={
                   bot.status === "active"
@@ -94,35 +99,44 @@ const BotCard: FC<BotCardProps> = ({
               >
                 <span>{bot.status && bot.status.toUpperCase()}</span>
               </Badge>
+
               <br />
+
               <Badge color="secondary" variant="light">
                 {(bot.market_type || MarketType.SPOT).toUpperCase()}
               </Badge>
             </Grid.Col>
           </Grid>
+
           <Divider my="sm" />
+
           <Stack gap="xs">
             <Grid>
               <Grid.Col span={{ base: 7, md: 6 }}>
                 <Text>Mode</Text>
               </Grid.Col>
+
               <Grid.Col span={{ base: 5, md: 6 }}>
                 <Text tt="capitalize">{bot.mode ? bot.mode : "Unknown"}</Text>
               </Grid.Col>
             </Grid>
+
             <Grid>
               <Grid.Col span={{ base: 7, md: 6 }}>
                 <Text>Position</Text>
               </Grid.Col>
+
               <Grid.Col span={{ base: 5, md: 6 }}>
                 <Text tt="capitalize">{bot.position}</Text>
               </Grid.Col>
             </Grid>
+
             {bot.market_type === MarketType.FUTURES && (
               <Grid>
                 <Grid.Col span={{ base: 7, md: 6 }}>
                   <Text>Leverage</Text>
                 </Grid.Col>
+
                 <Grid.Col span={{ base: 5, md: 6 }}>
                   <Text>
                     {bot.futures_leverage != null
@@ -132,10 +146,12 @@ const BotCard: FC<BotCardProps> = ({
                 </Grid.Col>
               </Grid>
             )}
+
             <Grid>
               <Grid.Col span={{ base: 7, md: 6 }}>
                 <Text>Open @</Text>
               </Grid.Col>
+
               <Grid.Col span={{ base: 5, md: 6 }}>
                 <Text>
                   {(bot.deal?.opening_price &&
@@ -144,30 +160,36 @@ const BotCard: FC<BotCardProps> = ({
                 </Text>
               </Grid.Col>
             </Grid>
+
             {bot.deal?.opening_timestamp > 0 && (
               <Grid>
                 <Grid.Col span={{ base: 7, md: 6 }}>
                   <Text>Open time</Text>
                 </Grid.Col>
+
                 <Grid.Col span={{ base: 5, md: 6 }}>
                   <Text>{formatTimestamp(bot.deal.opening_timestamp)}</Text>
                 </Grid.Col>
               </Grid>
             )}
+
             {bot.trailing ? (
               <>
                 <Grid>
                   <Grid.Col span={{ base: 7, md: 6 }}>
                     <Text>Trailing profit</Text>
                   </Grid.Col>
+
                   <Grid.Col span={{ base: 5, md: 6 }}>
                     <Text>{roundDecimals(bot.trailing_profit) + "%"}</Text>
                   </Grid.Col>
                 </Grid>
+
                 <Grid>
                   <Grid.Col span={{ base: 7, md: 6 }}>
                     <Text>Trailing deviation</Text>
                   </Grid.Col>
+
                   <Grid.Col span={{ base: 5, md: 6 }}>
                     <Text>{roundDecimals(bot.trailing_deviation) + "%"}</Text>
                   </Grid.Col>
@@ -178,6 +200,7 @@ const BotCard: FC<BotCardProps> = ({
                 <Grid.Col span={{ base: 7, md: 6 }}>
                   <Text>Take profit</Text>
                 </Grid.Col>
+
                 <Grid.Col span={{ base: 5, md: 6 }}>
                   <Text>{roundDecimals(bot.take_profit) + "%"}</Text>
                 </Grid.Col>
@@ -189,6 +212,7 @@ const BotCard: FC<BotCardProps> = ({
                 <Grid.Col span={{ base: 7, md: 6 }}>
                   <Text>Stop loss</Text>
                 </Grid.Col>
+
                 <Grid.Col span={{ base: 5, md: 6 }}>
                   <Text>{roundDecimals(bot.stop_loss) + "%"}</Text>
                 </Grid.Col>
@@ -200,6 +224,7 @@ const BotCard: FC<BotCardProps> = ({
                 <Grid.Col span={{ base: 7, md: 6 }}>
                   <Text>Interests</Text>
                 </Grid.Col>
+
                 <Grid.Col span={{ base: 5, md: 6 }}>
                   <Text>{`${bot.deal.total_interests} ${bot.quote_asset}`}</Text>
                 </Grid.Col>
@@ -211,26 +236,31 @@ const BotCard: FC<BotCardProps> = ({
                 <Grid.Col span={{ base: 7, md: 6 }}>
                   <Text>Close @</Text>
                 </Grid.Col>
+
                 <Grid.Col span={{ base: 5, md: 6 }}>
                   <Text>{roundDecimals(bot.deal.closing_price, 6)}</Text>
                 </Grid.Col>
               </Grid>
             )}
+
             {bot.deal?.closing_timestamp > 0 && (
               <Grid>
                 <Grid.Col span={{ base: 7, md: 6 }}>
                   <Text>Close time</Text>
                 </Grid.Col>
+
                 <Grid.Col span={{ base: 5, md: 6 }}>
                   <Text>{formatTimestamp(bot.deal.closing_timestamp)}</Text>
                 </Grid.Col>
               </Grid>
             )}
+
             {bot.deal?.closing_timestamp > 0 && (
               <Grid>
                 <Grid.Col span={{ base: 7, md: 6 }}>
                   <Text>Duration</Text>
                 </Grid.Col>
+
                 <Grid.Col span={{ base: 5, md: 6 }}>
                   <Text>{renderDuration(bot)}</Text>
                 </Grid.Col>
@@ -239,7 +269,9 @@ const BotCard: FC<BotCardProps> = ({
           </Stack>
         </Box>
       </Box>
+
       <Divider my="sm" />
+
       <Group
         mt="sm"
         display="flex"
@@ -266,22 +298,26 @@ const BotCard: FC<BotCardProps> = ({
         >
           <i className="fa-solid fa-edit bot-edit-icon" />
         </Button>
+
         <Button
           onClick={() => handleSelection(bot.id)}
           color="success"
           type="button"
         >
           <i className="fa-solid fa-check" />
+
           <VisuallyHidden>
             {selectedIds.includes(bot.id) ? "Deselect" : "Select"}
           </VisuallyHidden>
         </Button>
+
         <Button
           onClick={() => handleDelete(bot.id)}
           color="danger"
           type="button"
         >
           <i className="fa-solid fa-trash" />
+
           <VisuallyHidden>Delete</VisuallyHidden>
         </Button>
       </Group>

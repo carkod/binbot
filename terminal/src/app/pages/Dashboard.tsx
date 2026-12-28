@@ -93,10 +93,12 @@ export const DashboardPage: FC<{}> = () => {
           >
             Account overview
           </Title>
+
           {autotradeSettings && (
             <Badge variant="light">{autotradeSettings.exchange_id}</Badge>
           )}
         </Group>
+
         <Grid>
           <Grid.Col span={{ base: 12, lg: 3 }}>
             {loadingEstimates ? (
@@ -121,10 +123,12 @@ export const DashboardPage: FC<{}> = () => {
                           <i className="fa-solid fa-money-bill" />
                         </Box>
                       </Grid.Col>
+
                       <Grid.Col span={{ base: 7, md: 8 }}>
                         <Text c="dimmed" ta="right">
                           Total Balance
                         </Text>
+
                         <Title order={3} fz="1.25rem" ta="right" c="info.8">
                           {roundDecimals(netTotalBalance, 2)}{" "}
                           {accountData.fiat_currency}
@@ -132,11 +136,14 @@ export const DashboardPage: FC<{}> = () => {
                       </Grid.Col>
                     </Grid>
                   </Box>
+
                   <Divider my="sm" />
+
                   <SimpleGrid cols={2}>
                     <Text c="dimmed" fz=".75rem">
                       Left to allocate:
                     </Text>
+
                     <Text c="dimmed" ta="right">
                       {roundDecimals(accountData.fiat_available)}{" "}
                       {accountData.fiat_currency}
@@ -145,6 +152,7 @@ export const DashboardPage: FC<{}> = () => {
                 </Card>
               )
             )}
+
             {loadingEstimates || loadingBenchmark ? (
               <CardLoadingSpinner label="profit and loss" />
             ) : (
@@ -165,6 +173,7 @@ export const DashboardPage: FC<{}> = () => {
                         />
                       </Box>
                     </Grid.Col>
+
                     <Grid.Col span={{ base: 7, md: 8 }}>
                       <div>
                         <Text ta="right" c="dimmed">
@@ -177,6 +186,7 @@ export const DashboardPage: FC<{}> = () => {
                           Profit &amp; Loss
                         </Text>
                       </div>
+
                       <Title
                         className={`${portfolioPnlClass} metric-value value-right`}
                         order={3}
@@ -184,13 +194,17 @@ export const DashboardPage: FC<{}> = () => {
                         {portfolioPnlPercentage !== undefined &&
                           `${roundDecimals(portfolioPnlPercentage)}%`}
                       </Title>
+
                       <Text />
                     </Grid.Col>
                   </Grid>
                 </Box>
+
                 <Divider my="sm" />
+
                 <SimpleGrid cols={2}>
                   <Text>(Last balance - Current real time)</Text>
+
                   <Text ta="right">
                     {portfolioPnlValue !== undefined &&
                       `${roundDecimals(portfolioPnlValue)} USDC`}
@@ -198,6 +212,7 @@ export const DashboardPage: FC<{}> = () => {
                 </SimpleGrid>
               </Card>
             )}
+
             {loadingBenchmark ? (
               <CardLoadingSpinner label="Sharpe ratio" />
             ) : (
@@ -222,12 +237,14 @@ export const DashboardPage: FC<{}> = () => {
                         />
                       </Box>
                     </Grid.Col>
+
                     <Grid.Col span={{ base: 7, md: 8 }}>
                       <div>
                         <Text ta="right" c="dimmed">
                           Sharpe ratio
                         </Text>
                       </div>
+
                       <Title
                         className={`${
                           (portfolioSharpe ?? 0) > 0
@@ -240,13 +257,17 @@ export const DashboardPage: FC<{}> = () => {
                           ? roundDecimals(portfolioSharpe)
                           : ""}
                       </Title>
+
                       <Text />
                     </Grid.Col>
                   </Grid>
                 </Box>
+
                 <Divider my="sm" />
+
                 <SimpleGrid cols={2}>
                   <Text>(How efficient are we with risk?)</Text>
+
                   <Text ta="right">
                     {btcSharpe !== undefined
                       ? `${roundDecimals(btcSharpe)} BTC`
@@ -255,6 +276,7 @@ export const DashboardPage: FC<{}> = () => {
                 </SimpleGrid>
               </Card>
             )}
+
             {loadingActiveBots ? (
               <CardLoadingSpinner
                 label="active bots"
@@ -283,8 +305,10 @@ export const DashboardPage: FC<{}> = () => {
                             />
                           </div>
                         </Grid.Col>
+
                         <Grid.Col span={{ base: 7, md: 8 }}>
                           <Text ta="right">Active bots</Text>
+
                           <Title order={3} ta="right">
                             {activeBotsCount}
                           </Title>
@@ -292,11 +316,13 @@ export const DashboardPage: FC<{}> = () => {
                       </Grid>
                     </div>
                   </Box>
+
                   <Divider mt="sm" />
                 </Card>
               )
             )}
           </Grid.Col>
+
           <Grid.Col span={{ base: 12, lg: 9 }} className="dashboard-benchmark">
             {loadingBenchmark ? (
               <CardLoadingSpinner label="portfolio benchmark" />
@@ -316,6 +342,7 @@ export const DashboardPage: FC<{}> = () => {
           </Grid.Col>
         </Grid>
       </Box>
+
       <Box
         aria-labelledby="market-analysis-heading"
         mb={48}
@@ -331,6 +358,7 @@ export const DashboardPage: FC<{}> = () => {
         >
           Market analysis
         </Title>
+
         <SimpleGrid cols={{ base: 1, lg: 2 }}>
           <Box className="dashboard-movers">
             {loadingFastestMovers ? (
@@ -339,6 +367,7 @@ export const DashboardPage: FC<{}> = () => {
               <FastestMovers data={fastestMovers} />
             )}
           </Box>
+
           <Box className="dashboard-movers">
             {loadingFuturesRankings ? (
               <CardLoadingSpinner label="futures gainers and losers" />
@@ -358,6 +387,7 @@ export const DashboardPage: FC<{}> = () => {
             )}
           </Box>
         </SimpleGrid>
+
         <SimpleGrid cols={{ base: 1, lg: 2 }}>
           <Box className="dashboard-trend">
             {loadingGainersLosersHistory ? (
@@ -374,6 +404,7 @@ export const DashboardPage: FC<{}> = () => {
               )
             )}
           </Box>
+
           <Box className="dashboard-trend">
             {loadingBtcWeekCloseSeries ? (
               <CardLoadingSpinner label="Bitcoin price trend" />
@@ -390,6 +421,7 @@ export const DashboardPage: FC<{}> = () => {
             )}
           </Box>
         </SimpleGrid>
+
         <CandidateRankingCharts fastestMovers={fastestMovers} />
       </Box>
     </div>

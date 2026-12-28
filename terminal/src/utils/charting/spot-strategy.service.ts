@@ -12,11 +12,13 @@ import {
 
 const getBaseOrderQuoteAsset = (bot: Bot): number => {
   let baseOrderSize = 0;
+
   bot.orders.forEach((element) => {
     if (element.deal_type === DealType.CONVERSION) {
       baseOrderSize = element.qty;
     }
   });
+
   return baseOrderSize;
 };
 
@@ -130,6 +132,7 @@ export default function spotTrading(
           price: trailingProfitPrice,
           color: dealColors.trailing_profit,
         });
+
         if (previewTrailingSettings || previewTrailingDeviationSettings) {
           totalOrderLines.push({
             id: "trailing_stop_loss",
@@ -153,6 +156,7 @@ export default function spotTrading(
           color: dealColors.trailing_profit,
           lineStyle: 2,
         });
+
         totalOrderLines.push({
           id: "trailing_stop_loss",
           text: `Trailing stop loss -${bot.trailing_deviation}%`,

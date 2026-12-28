@@ -61,6 +61,7 @@ const GainersLosersHistoryCard: FC<GainersLosersHistoryCardProps> = ({
               component="i"
             />
           </Grid.Col>
+
           <Grid.Col span={{ base: 12, sm: 11 }}>
             <Title
               order={5}
@@ -72,6 +73,7 @@ const GainersLosersHistoryCard: FC<GainersLosersHistoryCardProps> = ({
               }}
             >
               <span>Gainers vs Losers Trend</span>
+
               {latest?.balance !== null && latest?.balance !== undefined && (
                 <Badge
                   color={
@@ -88,6 +90,7 @@ const GainersLosersHistoryCard: FC<GainersLosersHistoryCardProps> = ({
                 </Badge>
               )}
             </Title>
+
             <Text mb={0}>
               Every 15 minutes, this samples the rolling 24h moves of all
               registered, active futures contracts. The line shows gain
@@ -97,6 +100,7 @@ const GainersLosersHistoryCard: FC<GainersLosersHistoryCardProps> = ({
           </Grid.Col>
         </Grid>
       </Box>
+
       <Box>
         {hasHistory ? (
           <PlotlyChart
@@ -150,8 +154,10 @@ const GainersLosersHistoryCard: FC<GainersLosersHistoryCardProps> = ({
           </Box>
         )}
       </Box>
+
       <Group mt="sm" c="dimmed">
         <hr />
+
         {latest && (
           <div>
             <i className="fa fa-check" /> Last updated{" "}

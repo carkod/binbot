@@ -279,6 +279,27 @@ def test_futures_leverage_is_capped_at_the_markets_limit(
     assert any("Leverage capped" in log for log in data["logs"]) is capped
 
 
+def test_an_edit_cannot_raise_leverage_past_the_markets_limit(
+    client: TestClient, create_test_tables
+):
+    pair = "EDITCAPUSDCM"
+    add_futures_symbol_with_limit(create_test_tables, pair, max_leverage=3)
+    payload = {
+        "pair": pair,
+        "fiat": "USDT",
+        "market_type": "FUTURES",
+        "futures_leverage": 2,
+    }
+    bot_id = client.post("/bot", json=payload).json()["data"]["id"]
+
+    data = client.put(f"/bot/{bot_id}", json={**payload, "futures_leverage": 5}).json()[
+        "data"
+    ]
+
+    assert data["futures_leverage"] == 3
+    assert any("Leverage capped" in log for log in data["logs"])
+
+
 def test_a_new_bot_takes_its_exchange_from_the_settings(
     client: TestClient, create_test_tables
 ):

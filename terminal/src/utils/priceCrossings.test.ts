@@ -75,6 +75,7 @@ describe("priceCrossingsSeries", () => {
 
     expect(completed).toHaveLength(6);
     expect(forming).toHaveLength(5);
+
     expect(forming.at(-1)?.timestamp).toBe(
       new Date(29 * CANDLE_MS).toISOString(),
     );

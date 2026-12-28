@@ -71,6 +71,7 @@ export function stopLossReferencePrice(bot: Bot, currentPrice: number): number {
     if (fill <= 0 || (fill - invalidation) * direction > 0)
       return bot.entry_price;
   }
+
   return entryReferencePrice(bot, currentPrice);
 }
 

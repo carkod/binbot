@@ -14,6 +14,7 @@ describe("BotInfo", () => {
         .getByRole("tab", { name: "Deal information" })
         .getAttribute("aria-selected"),
     ).toBe("true");
+
     expect(view.getByText("opening_price")).toBeTruthy();
   });
 
@@ -77,6 +78,7 @@ describe("BotInfo", () => {
         .getByRole("tab", { name: "Orders information" })
         .getAttribute("aria-selected"),
     ).toBe("true");
+
     expect(view.getByText("order-1")).toBeTruthy();
     expect(view.queryByText("opening_price")).toBeNull();
 
@@ -89,11 +91,13 @@ describe("BotInfo", () => {
     expect(view.queryByText("opening_price")).toBeNull();
 
     fireEvent.click(view.getByRole("button", { name: "Show" }));
+
     expect(
       view
         .getByRole("tab", { name: "Deal information" })
         .getAttribute("aria-selected"),
     ).toBe("true");
+
     expect(view.getByText("opening_price")).toBeTruthy();
   });
 

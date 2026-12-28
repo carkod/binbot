@@ -7,6 +7,7 @@ import { FlatCompat } from "@eslint/eslintrc";
 
 import { fileURLToPath } from "url";
 import path from "path";
+import jsxSiblingSpacing from "./eslint-jsx-spacing.js";
 
 const _dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -36,6 +37,7 @@ const config = [
   {
     plugins: {
       "@typescript-eslint": typescriptEslint,
+      local: { rules: { "jsx-sibling-spacing": jsxSiblingSpacing } },
     },
     languageOptions: {
       globals: {
@@ -66,7 +68,18 @@ const config = [
           prev: ["const", "function", "class", "export"],
           next: "*",
         },
+        {
+          blankLine: "always",
+          prev: "*",
+          next: ["multiline-block-like", "multiline-expression", "return"],
+        },
+        {
+          blankLine: "always",
+          prev: ["multiline-block-like", "multiline-expression"],
+          next: "*",
+        },
       ],
+      "local/jsx-sibling-spacing": "error",
       "no-unused-vars": "off",
       "@typescript-eslint/no-unused-vars": "off",
       "@typescript-eslint/consistent-type-imports": [

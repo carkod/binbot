@@ -125,13 +125,16 @@ describe("Hyperliquid market data", () => {
     const stop = streamHyperliquidTrades("BTC", onTrades);
 
     sockets[0].onopen();
+
     expect(JSON.parse(sockets[0].send.mock.calls[0][0])).toEqual({
       method: "subscribe",
       subscription: { type: "trades", coin: "BTC" },
     });
+
     sockets[0].onmessage({
       data: JSON.stringify({ channel: "trades", data: [trade(1, NOW)] }),
     });
+
     expect(onTrades).toHaveBeenCalledWith([trade(1, NOW)]);
 
     sockets[0].onclose();

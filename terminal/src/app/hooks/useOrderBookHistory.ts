@@ -45,6 +45,7 @@ export const useOrderBookHistory = (
       const currentTime = Date.now();
 
       setNow(currentTime);
+
       setHistory((previous) =>
         updateObiHistory(previous, undefined, currentTime),
       );
@@ -72,8 +73,10 @@ export const useOrderBookHistory = (
           askDepth: null,
         });
       }
+
       points.push(point);
     });
+
     return points;
   }, [history]);
 

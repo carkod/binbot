@@ -80,6 +80,7 @@ describe("SymbolSearch component", () => {
     renderWithSymbolProvider(
       <SymbolSearch name="pair" options={["BTCUSDT"]} />,
     );
+
     // Should not find any label element
     expect(rtlScreen.queryByText(/Select pair/i)).not.toBeInTheDocument();
   });
@@ -88,6 +89,7 @@ describe("SymbolSearch component", () => {
     renderWithSymbolProvider(
       <SymbolSearch name="pair" label="Select pair" options={["BTCUSDT"]} />,
     );
+
     expect(rtlScreen.getByText("Select pair")).toBeInTheDocument();
   });
 
@@ -99,6 +101,7 @@ describe("SymbolSearch component", () => {
         placeholder="Search by pair"
       />,
     );
+
     expect(
       rtlScreen.getByPlaceholderText("Search by pair"),
     ).toBeInTheDocument();
@@ -113,6 +116,7 @@ describe("SymbolSearch component", () => {
         required={true}
       />,
     );
+
     expect(rtlScreen.getByText("Invalid symbol")).toBeInTheDocument();
   });
 

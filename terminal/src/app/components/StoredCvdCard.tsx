@@ -114,22 +114,28 @@ const StoredCvdCard = ({
     <Container mb={embedded ? 0 : "md"}>
       <Box mb="sm">
         <Title order={5}>Cumulative Volume Delta</Title>
+
         <Text c="dimmed" mb={0}>
           Aggressive buy minus sell {currency} notional, weighted by traded
           size.
         </Text>
       </Box>
+
       <Box mih={layout.height}>
         {isLoading && <Text role="status">Loading {subject}…</Text>}
+
         {isError && <Text role="alert">{subject} could not be refreshed.</Text>}
+
         {result?.stale && (
           <Text role="status" c="warning.9">
             Collector checkpoint is stale. Recent executions may be missing.
           </Text>
         )}
+
         {!isLoading && !isError && !result?.data.length && (
           <Text>Collection has no observations yet for {symbol}.</Text>
         )}
+
         {result?.partial && (
           <Text c="warning.9">
             Partial coverage: open diamonds mark incomplete intervals. Lines
@@ -137,10 +143,12 @@ const StoredCvdCard = ({
             observed trades.
           </Text>
         )}
+
         {!!result?.data.length && (
           <LivePlotlyChart data={data} layout={layout} />
         )}
       </Box>
+
       <Group mt="sm" c="dimmed">
         Rolling 15-minute window; CVD starts at zero at{" "}
         {result?.reset_at

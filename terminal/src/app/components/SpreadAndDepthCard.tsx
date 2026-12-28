@@ -118,12 +118,14 @@ const SpreadAndDepthCard = ({
         <Title order={5} mt={0}>
           Spread and Nearby Depth
         </Title>
+
         <Text c="dimmed" mb={0}>
           Last {depthWindowMinutes} minutes. Spread as a percentage of the
           midpoint; bid and ask depth within ±0.5% of the midpoint, valued in
           USDT.
         </Text>
       </Box>
+
       <Box>
         {!enabled ? (
           <Text c="dimmed">Enter a symbol</Text>
@@ -137,6 +139,7 @@ const SpreadAndDepthCard = ({
                 </Button>
               </Box>
             )}
+
             {visiblePoints.length > 0 ? (
               <LivePlotlyChart data={data} layout={layout} />
             ) : (
@@ -151,6 +154,7 @@ const SpreadAndDepthCard = ({
           </>
         )}
       </Box>
+
       <Group mt="sm" c="dimmed">
         Visible depth from up to 100 levels per side. History collects across
         navigation while the terminal is open for the selected symbol. Resets on

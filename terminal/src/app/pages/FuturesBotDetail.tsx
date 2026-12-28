@@ -42,6 +42,7 @@ export const FuturesBotDetail: FC<{}> = () => {
 
         if (value === null || value === defaultValue) next.delete(key);
         else next.set(key, value);
+
         return next;
       },
       { replace: true },
@@ -87,6 +88,7 @@ export const FuturesBotDetail: FC<{}> = () => {
         }),
       );
     }
+
     if (!loadingBot && !loadingEstimates) {
       setSpinner(false);
     } else {
@@ -101,6 +103,7 @@ export const FuturesBotDetail: FC<{}> = () => {
     setSpinner,
     symbol,
   ]);
+
   return (
     <SymbolProvider marketType={currentMarketType}>
       <div className="content">
@@ -113,6 +116,7 @@ export const FuturesBotDetail: FC<{}> = () => {
             activeTab={chartTab}
             onTabChange={(tab) => setTab("chartTab", tab, "chart")}
           />
+
           {bot && id && (
             <Grid>
               <Grid.Col span={{ base: 12, md: 7 }}>
@@ -122,6 +126,7 @@ export const FuturesBotDetail: FC<{}> = () => {
                   onTabChange={(tab) => setTab("infoTab", tab, "orders")}
                 />
               </Grid.Col>
+
               <Grid.Col span={{ base: 12, md: 5 }}>
                 {bot.logs?.length > 0 && <LogsInfo events={bot.logs} />}
               </Grid.Col>
@@ -143,8 +148,10 @@ export const FuturesBotDetail: FC<{}> = () => {
                 </Box>
               </Card>
             </Grid.Col>
+
             <Grid.Col span={{ base: 12, md: 5 }}>
               <PnlAnalysis />
+
               {accountData && <BalanceAnalysis accountData={accountData} />}
             </Grid.Col>
           </Grid>

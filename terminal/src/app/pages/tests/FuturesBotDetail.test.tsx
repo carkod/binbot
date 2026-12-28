@@ -90,13 +90,16 @@ vi.mock("../../components/BotChartTabs", () => {
   const ChartContainer = ({ activeTab, onTabChange }: any) => (
     <div data-testid="chart-container" data-active-tab={activeTab}>
       <button onClick={() => onTabChange("analysis")}>Select analysis</button>
+
       <button onClick={() => onTabChange("chart")}>Select chart</button>
     </div>
   );
 
   ChartContainer.displayName = "ChartContainer";
+
   return { default: ChartContainer };
 });
+
 vi.mock("../../components/BotInfo", () => {
   const BotInfo = ({ activeTab, onTabChange }: any) => (
     <div data-testid="bot-info" data-active-tab={activeTab}>
@@ -105,18 +108,23 @@ vi.mock("../../components/BotInfo", () => {
   );
 
   BotInfo.displayName = "BotInfo";
+
   return { default: BotInfo };
 });
+
 vi.mock("../../components/LogsInfo", () => {
   const LogsInfo = (_props: any) => <div data-testid="logs-info" />;
 
   LogsInfo.displayName = "LogsInfo";
+
   return { default: LogsInfo };
 });
+
 vi.mock("../../components/BotDetailTabs", () => {
   const BotDetailTabs = ({ activeTab, onTabChange }: any) => (
     <div data-testid="bot-detail-tabs" data-active-tab={activeTab}>
       <button onClick={() => onTabChange("stop-loss")}>Select stop loss</button>
+
       <button onClick={() => onTabChange("take-profit")}>
         Select take profit
       </button>
@@ -124,12 +132,15 @@ vi.mock("../../components/BotDetailTabs", () => {
   );
 
   BotDetailTabs.displayName = "BotDetailTabs";
+
   return { default: BotDetailTabs };
 });
+
 vi.mock("../../components/BalanceAnalysis", () => {
   const BalanceAnalysis = () => <div data-testid="balance-analysis" />;
 
   BalanceAnalysis.displayName = "BalanceAnalysis";
+
   return { default: BalanceAnalysis };
 });
 
@@ -164,6 +175,7 @@ const renderDetailAt = (url: string) =>
     <Provider store={store}>
       <MemoryRouter initialEntries={[url]}>
         <CurrentLocation />
+
         <Routes>
           <Route path="/bots/futures/edit/:id" element={<FuturesBotDetail />} />
         </Routes>
@@ -174,6 +186,7 @@ const renderDetailAt = (url: string) =>
 describe("FuturesBotDetail page", () => {
   beforeEach(() => {
     store.dispatch(resetBot({ market_type: MarketType.FUTURES }));
+
     mockUseGetSingleBotQuery.mockReturnValue({
       data: undefined,
       isLoading: false,
@@ -192,15 +205,18 @@ describe("FuturesBotDetail page", () => {
     expect(new URL(url, "http://localhost").searchParams.get("source")).toBe(
       "bots",
     );
+
     view.unmount();
     renderDetailAt(url);
 
     expect(
       rtlScreen.getByTestId("chart-container").getAttribute("data-active-tab"),
     ).toBe("analysis");
+
     expect(
       rtlScreen.getByTestId("bot-detail-tabs").getAttribute("data-active-tab"),
     ).toBe("take-profit");
+
     expect(
       rtlScreen.getByTestId("bot-info").getAttribute("data-active-tab"),
     ).toBe("deal");
@@ -210,6 +226,7 @@ describe("FuturesBotDetail page", () => {
     renderDetailAt(
       "/bots/futures/edit/123?chartTab=analysis&settingsTab=take-profit&infoTab=deal",
     );
+
     fireEvent.click(rtlScreen.getByText("Select stop loss"));
     fireEvent.click(rtlScreen.getByText("Select chart"));
 
@@ -231,9 +248,11 @@ describe("FuturesBotDetail page", () => {
     expect(
       rtlScreen.getByTestId("chart-container").getAttribute("data-active-tab"),
     ).toBe("chart");
+
     expect(
       rtlScreen.getByTestId("bot-detail-tabs").getAttribute("data-active-tab"),
     ).toBe("main");
+
     expect(
       rtlScreen.getByTestId("bot-info").getAttribute("data-active-tab"),
     ).toBe("orders");
@@ -373,11 +392,13 @@ describe("FuturesBotDetail page", () => {
         >
           <MemoryRouter initialEntries={["/bots/futures/edit/123"]}>
             <NavigateToNew />
+
             <Routes>
               <Route
                 path="/bots/futures/edit/:id"
                 element={<FuturesBotDetail />}
               />
+
               <Route path="/bots/futures/new" element={<FuturesBotDetail />} />
             </Routes>
           </MemoryRouter>

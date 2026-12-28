@@ -32,6 +32,7 @@ export const balancesApiSlice = userApiSlice.injectEndpoints({
           btcSeries: [],
           fiatSeries: [],
         };
+
         series.btc.forEach((element: number, index: number) => {
           if (index > 0) {
             const previousQty = series.btc[index - 1];
@@ -41,6 +42,7 @@ export const balancesApiSlice = userApiSlice.injectEndpoints({
             percentageSeries.btcSeries.push(diff * 100);
           }
         });
+
         series.fiat.forEach((element: number, index: number) => {
           if (index > 0) {
             const previousQty = series.fiat[index - 1];

@@ -20,6 +20,7 @@ const GainersLosersCard = ({
   return (
     <Box>
       <Title order={4}>{title}</Title>
+
       <Stack gap={0}>
         {data.map((x, i) => {
           const priceChangePercent = normalizePriceChangePercent(x);
@@ -28,6 +29,7 @@ const GainersLosersCard = ({
             parseFloat(priceChangePercent) !== 0 && (
               <Box key={i} className="detail-row">
                 <Anchor href={getNewBotPath(x.symbol)}>{x.symbol}</Anchor>
+
                 <Badge
                   color={
                     parseFloat(priceChangePercent) > 0 ? "success" : "danger"

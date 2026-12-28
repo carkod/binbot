@@ -71,6 +71,7 @@ const UserFormPage: FC<UserFormPageProps> = ({ mode }) => {
       reset(defaultValues);
     }
   }, [mode, reset]);
+
   useEffect(() => {
     if (user) {
       reset({
@@ -99,11 +100,13 @@ const UserFormPage: FC<UserFormPageProps> = ({ mode }) => {
     if (mode === "edit" && !payload.password) {
       delete payload.password;
     }
+
     if (mode === "edit") {
       await editUser(payload).unwrap();
     } else {
       await registerUser(payload).unwrap();
     }
+
     navigate("/user");
   };
 
@@ -116,14 +119,17 @@ const UserFormPage: FC<UserFormPageProps> = ({ mode }) => {
               {mode === "edit" ? "Edit User" : "Create User"}
             </Title>
           </Box>
+
           <Box>
             <Box w="100%">
               {mode === "edit" && !email && (
                 <Text c="danger.8">Select a user to edit first.</Text>
               )}
+
               <SimpleGrid cols={{ base: 1, md: 3 }}>
                 <Stack gap={4} mb={16}>
                   <Input.Label htmlFor="email">Email</Input.Label>
+
                   <TextInput
                     id="email"
                     type="email"
@@ -131,21 +137,29 @@ const UserFormPage: FC<UserFormPageProps> = ({ mode }) => {
                     {...register("email", { required: "Email is required" })}
                     error={Boolean(errors.email)}
                   />
+
                   {errors.email && (
                     <Input.Error>{errors.email.message as string}</Input.Error>
                   )}
                 </Stack>
+
                 <Stack gap={4} mb={16}>
                   <Input.Label htmlFor="role">Role</Input.Label>
+
                   <NativeSelect id="role" {...register("role")}>
                     <option value="user">user</option>
+
                     <option value="admin">admin</option>
+
                     <option value="customer">customer</option>
                   </NativeSelect>
                 </Stack>
+
                 <Stack gap={4} mb={16}>
                   <Input.Label htmlFor="is_active">Active?</Input.Label>
+
                   <br />
+
                   <LightSwitch
                     value={Boolean(isActive)}
                     name="is_active"
@@ -159,25 +173,31 @@ const UserFormPage: FC<UserFormPageProps> = ({ mode }) => {
                   />
                 </Stack>
               </SimpleGrid>
+
               <SimpleGrid cols={{ base: 1, md: 3 }}>
                 <Stack gap={4} mb={16}>
                   <Input.Label htmlFor="full_name">Full name</Input.Label>
+
                   <TextInput
                     id="full_name"
                     type="text"
                     {...register("full_name")}
                   />
                 </Stack>
+
                 <Stack gap={4} mb={16}>
                   <Input.Label htmlFor="username">Username</Input.Label>
+
                   <TextInput
                     id="username"
                     type="text"
                     {...register("username")}
                   />
                 </Stack>
+
                 <Stack gap={4} mb={16}>
                   <Input.Label htmlFor="password">Password</Input.Label>
+
                   <TextInput
                     id="password"
                     type="password"
@@ -194,6 +214,7 @@ const UserFormPage: FC<UserFormPageProps> = ({ mode }) => {
                     })}
                     error={Boolean(errors.password)}
                   />
+
                   {errors.password && (
                     <Input.Error>
                       {errors.password.message as string}
@@ -201,14 +222,17 @@ const UserFormPage: FC<UserFormPageProps> = ({ mode }) => {
                   )}
                 </Stack>
               </SimpleGrid>
+
               <Stack gap={4} mb={16}>
                 <Input.Label htmlFor="description">Description</Input.Label>
+
                 <Textarea
                   id="description"
                   rows={4}
                   {...register("description")}
                 />
               </Stack>
+
               <Box
                 display="flex"
                 style={{
@@ -227,6 +251,7 @@ const UserFormPage: FC<UserFormPageProps> = ({ mode }) => {
                 >
                   {mode === "edit" ? "Save User" : "Create User"}
                 </Button>
+
                 <Button
                   type="button"
                   onClick={() => navigate("/user")}

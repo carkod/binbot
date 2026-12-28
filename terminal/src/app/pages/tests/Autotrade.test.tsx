@@ -90,6 +90,7 @@ describe("Autotrade page", () => {
       rtlScreen.getByLabelText("Select Exchange"),
       "hyperliquid",
     );
+
     await waitFor(() => expect(options(/Fiat currency/)).toEqual(["USDC"]));
     await user.click(rtlScreen.getByRole("button", { name: "Save" }));
 
@@ -113,6 +114,7 @@ describe("Autotrade page", () => {
 
     expect(rtlScreen.getByText("Grid trading")).toBeTruthy();
     expect(rtlScreen.getByLabelText("Enable grid ladders?")).toBeTruthy();
+
     [
       "Grid allocation pct",
       "Grid cash reserve pct",
@@ -149,20 +151,25 @@ describe("Autotrade page", () => {
       (rtlScreen.getByLabelText("Grid allocation pct") as HTMLInputElement)
         .value,
     ).toBe(String(initialAutotradeSettings.grid_allocation_pct * 100));
+
     expect(
       (rtlScreen.getByLabelText("Grid cash reserve pct") as HTMLInputElement)
         .value,
     ).toBe(String(initialAutotradeSettings.grid_cash_reserve_pct * 100));
+
     expect(
       (rtlScreen.getByLabelText("Grid total margin") as HTMLInputElement).value,
     ).toBe(String(initialAutotradeSettings.grid_total_margin));
+
     expect(
       (rtlScreen.getByLabelText("Grid level count") as HTMLInputElement).value,
     ).toBe(String(initialAutotradeSettings.grid_level_count));
+
     expect(
       (rtlScreen.getByLabelText("Grid max active ladders") as HTMLInputElement)
         .value,
     ).toBe(String(initialAutotradeSettings.grid_max_active_ladders));
+
     expect(
       (
         rtlScreen.getByLabelText(
@@ -209,9 +216,11 @@ describe("Autotrade page", () => {
     await user.clear(allocation);
     await user.type(allocation, "65.5");
     await user.tab();
+
     expect(
       store.getState().autotradeSettings.settings.grid_allocation_pct,
     ).toBe(0.655);
+
     expect((allocation as HTMLInputElement).value).toBe("65.5");
 
     const reserve = rtlScreen.getByLabelText("Grid cash reserve pct");
@@ -219,6 +228,7 @@ describe("Autotrade page", () => {
     await user.clear(reserve);
     await user.type(reserve, "0");
     await user.tab();
+
     expect(
       store.getState().autotradeSettings.settings.grid_cash_reserve_pct,
     ).toBe(0);
@@ -228,9 +238,11 @@ describe("Autotrade page", () => {
     await user.clear(perLadder);
     await user.type(perLadder, "25.5");
     await user.tab();
+
     expect(
       store.getState().autotradeSettings.settings.max_margin_per_ladder_pct,
     ).toBe(0.255);
+
     await user.click(rtlScreen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>

@@ -45,6 +45,7 @@ describeBlock("15-minute beta candle requests", () => {
     expectValue(candles).toEqual([
       { timestamp: completedBefore - 900_000, close: 105 },
     ]);
+
     expectValue(fetchMock.mock.calls[0][0]).toContain("interval=15m");
     expectValue(fetchMock.mock.calls[0][0]).toContain("symbol=BTCUSDT");
   });
@@ -73,6 +74,7 @@ describeBlock("15-minute beta candle requests", () => {
       expectValue(candles).toEqual([
         { timestamp: completedBefore - 900_000, close: 106 },
       ]);
+
       expectValue(fetchMock.mock.calls[0][0]).toContain("type=15min");
     },
   );
@@ -98,6 +100,7 @@ describeBlock("15-minute beta candle requests", () => {
     expectValue(candles).toEqual([
       { timestamp: completedBefore - 900_000, close: 107 },
     ]);
+
     expectValue(fetchMock.mock.calls[0][0]).toContain("granularity=15");
   });
 });
@@ -108,6 +111,7 @@ describeBlock("selected symbol beta", () => {
 
     return Array.from({ length: 97 }, (_, index) => {
       if (index > 0) close *= 1 + beta * [0.01, -0.02, 0.02, -0.01][index % 4];
+
       return [
         completedBefore - (97 - index) * FIFTEEN_MINUTES_MS,
         0,
@@ -125,6 +129,7 @@ describeBlock("selected symbol beta", () => {
 
   beforeEachTest(() => {
     vi.spyOn(Date, "now").mockReturnValue(completedBefore);
+
     useGetSettingsQuery.mockReturnValue({
       data: { exchange_id: ExchangeId.KUCOIN, fiat: "USDT" },
       isLoading: false,
@@ -147,6 +152,7 @@ describeBlock("selected symbol beta", () => {
       expectValue(result.current.isLoading).toBe(true);
       await waitFor(() => expectValue(result.current.isLoading).toBe(false));
       expectValue(result.current.beta).toBeCloseTo(1.5, 10);
+
       expectValue(
         fetchMock.mock.calls.map(([url]) =>
           new URL(url, "http://localhost").searchParams.get("symbol"),
@@ -183,6 +189,7 @@ describeBlock("selected symbol beta", () => {
 
       const fetchMock = vi.fn((url: string, _options: RequestInit) => {
         if (url.includes("symbol=HAEDALUSDTM")) return oldRequest;
+
         return Promise.resolve(
           response(url.includes("symbol=ETHUSDTM") ? -0.5 : 1),
         );
@@ -231,6 +238,7 @@ describeBlock("selected symbol beta", () => {
     rerender({ name: "kPEPE" });
     await waitFor(() => expectValue(result.current.isLoading).toBe(false));
     expectValue(result.current.beta).toBeCloseTo(2, 10);
+
     expectValue(fetchMock.mock.calls[0][0]).toBe(
       "https://api.hyperliquid.xyz/info",
     );

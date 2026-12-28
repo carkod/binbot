@@ -51,6 +51,7 @@ export const BotDetail: FC<{}> = () => {
         }),
       );
     }
+
     if (!loadingBot && !loadingEstimates) {
       setSpinner(false);
     } else {
@@ -65,6 +66,7 @@ export const BotDetail: FC<{}> = () => {
     setSpinner,
     symbol,
   ]);
+
   return (
     <SymbolProvider marketType={currentMarketType}>
       <div className="content">
@@ -74,11 +76,13 @@ export const BotDetail: FC<{}> = () => {
             setCurrentPrice={setCurrentPrice}
             marketType={currentMarketType}
           />
+
           {bot && id && (
             <Grid>
               <Grid.Col span={{ base: 12, md: 7 }}>
                 <BotInfo bot={bot} />
               </Grid.Col>
+
               <Grid.Col span={{ base: 12, md: 5 }}>
                 {bot.logs?.length > 0 && <LogsInfo events={bot.logs} />}
               </Grid.Col>
@@ -96,8 +100,10 @@ export const BotDetail: FC<{}> = () => {
                 </Box>
               </Card>
             </Grid.Col>
+
             <Grid.Col span={{ base: 12, md: 5 }}>
               <PnlAnalysis />
+
               {accountData && <BalanceAnalysis accountData={accountData} />}
             </Grid.Col>
           </Grid>

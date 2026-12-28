@@ -49,6 +49,7 @@ const BitcoinPriceCard: FC<BitcoinPriceCardProps> = ({ btcCloseSeries }) => {
               component="i"
             />
           </Grid.Col>
+
           <Grid.Col span={{ base: 12, sm: 11 }}>
             <Title
               order={5}
@@ -60,6 +61,7 @@ const BitcoinPriceCard: FC<BitcoinPriceCardProps> = ({ btcCloseSeries }) => {
               }}
             >
               <span>BTC Price Trend</span>
+
               {percentChange !== undefined && (
                 <Badge
                   color={
@@ -76,6 +78,7 @@ const BitcoinPriceCard: FC<BitcoinPriceCardProps> = ({ btcCloseSeries }) => {
                 </Badge>
               )}
             </Title>
+
             <Text>
               {btcCloseSeries.symbol} 15-minute candle closes over the past 7
               days, the same window as the gainers vs losers trend.
@@ -83,6 +86,7 @@ const BitcoinPriceCard: FC<BitcoinPriceCardProps> = ({ btcCloseSeries }) => {
           </Grid.Col>
         </Grid>
       </Box>
+
       <Box>
         <PlotlyChart
           data={[
@@ -140,6 +144,7 @@ const BitcoinPriceCard: FC<BitcoinPriceCardProps> = ({ btcCloseSeries }) => {
           useResizeHandler={true}
         />
       </Box>
+
       {crossings.length > 0 && (
         <Text c="dimmed" fz=".75rem" mt="sm">
           Shaded: {CHOP_CROSSING_THRESHOLD} or more price crossings in the
@@ -147,8 +152,10 @@ const BitcoinPriceCard: FC<BitcoinPriceCardProps> = ({ btcCloseSeries }) => {
           bars).
         </Text>
       )}
+
       <Group mt="sm" c="dimmed">
         <hr />
+
         {btcCloseSeries.timestamp.length > 0 && (
           <div>
             <i className="fa fa-check" /> Last updated{" "}

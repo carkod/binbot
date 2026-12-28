@@ -79,6 +79,7 @@ describeBlock("BitcoinPriceCard", () => {
     expectValue(props.data[0].name).toBe("BTC close");
     expectValue(props.data[0].x).toEqual(btcCloseSeries.timestamp);
     expectValue(props.data[0].y).toEqual([64800, 65000, 65125.5]);
+
     expectValue(props.layout.yaxis?.title).toEqual({
       text: "Close price",
       standoff: 14,
@@ -132,6 +133,7 @@ describeBlock("BitcoinPriceCard", () => {
           fillcolor: CHOP_SHADE,
         }),
       ]);
+
       expectValue(
         rtlScreen.getByText(/Shaded: 3 or more price crossings/),
       ).toHaveTextContent("(2 of 2 bars)");
@@ -146,6 +148,7 @@ describeBlock("BitcoinPriceCard", () => {
     );
 
     expectValue(latestPlotlyProps().layout.shapes).toEqual([]);
+
     expectValue(
       rtlScreen.getByText(/Shaded: 3 or more price crossings/),
     ).toHaveTextContent("(0 of 2 bars)");

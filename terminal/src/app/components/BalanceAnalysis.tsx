@@ -33,9 +33,11 @@ const BalanceAnalysis: FC<{
       >
         <Title order={5}>Account breakdown</Title>
       </Box>
+
       <Box>
         <Grid mb="lg">
           <Grid.Col span={6}>Available fiat</Grid.Col>
+
           <Grid.Col span={6} ta="right">
             <Box c="primary.8" component="div">
               <strong>{`${
@@ -46,8 +48,10 @@ const BalanceAnalysis: FC<{
             </Box>
           </Grid.Col>
         </Grid>
+
         <Grid mb="lg">
           <Grid.Col span={6}>Total fiat value</Grid.Col>
+
           <Grid.Col span={6} ta="right">
             <Box c="primary.8" component="div">
               <strong>{`${
@@ -58,6 +62,7 @@ const BalanceAnalysis: FC<{
             </Box>
           </Grid.Col>
         </Grid>
+
         <Grid mb="lg">
           <Grid.Col span={6}>
             <Tooltip
@@ -68,6 +73,7 @@ const BalanceAnalysis: FC<{
               <span>Symbol risk beta (BTC)</span>
             </Tooltip>
           </Grid.Col>
+
           <Grid.Col span={6} ta="right">
             <Box c="primary.8" component="div">
               <strong>
@@ -80,12 +86,14 @@ const BalanceAnalysis: FC<{
             </Box>
           </Grid.Col>
         </Grid>
+
         <Grid>
           <Grid.Col span={6}>
             Portfolio of assets
             <br />
             (actual)
           </Grid.Col>
+
           <Grid.Col span={6} ta="right">
             {Object.entries(accountData.balances).map(([asset, amount], i) => (
               <Box key={i} c="primary.8" component="div">

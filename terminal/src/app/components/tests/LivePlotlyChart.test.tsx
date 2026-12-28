@@ -7,6 +7,7 @@ const { plot } = vi.hoisted(() => ({ plot: vi.fn() }));
 vi.mock("../PlotlyChart", () => ({
   default: (props: Record<string, unknown>) => {
     plot(props);
+
     return <div data-testid="live-chart" />;
   },
 }));
@@ -42,6 +43,7 @@ describe("live chart updates", () => {
     const props = plot.mock.lastCall[0];
 
     expect(props.data).toBe(data);
+
     expect(props.layout).toMatchObject({
       ...layout,
       uirevision: "microstructure",

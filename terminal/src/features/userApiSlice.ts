@@ -77,6 +77,7 @@ export const userMutationQuery = async <T>(
 
   if (result.error) {
     notifification("error", getApiErrorMessage(result.error, fallbackMessage));
+
     return { error: result.error };
   }
 
@@ -97,6 +98,7 @@ export const userMutationQuery = async <T>(
   }
 
   notifification("success", response.message);
+
   return { data: response.data as T };
 };
 
@@ -129,7 +131,9 @@ export const userApiSlice = createApi({
         } else {
           notifification("success", message);
         }
+
         if (data.access_token) setToken(data.access_token);
+
         return data;
       },
       async onQueryStarted(_, { queryFulfilled }) {
@@ -150,6 +154,7 @@ export const userApiSlice = createApi({
         if (error && error === 1) {
           notifification("error", message);
         }
+
         return data;
       },
     }),
@@ -163,6 +168,7 @@ export const userApiSlice = createApi({
         if (error && error === 1) {
           notifification("error", message);
         }
+
         return data;
       },
     }),
