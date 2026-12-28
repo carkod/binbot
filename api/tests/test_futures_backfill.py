@@ -6,8 +6,11 @@ import pytest
 from pybinbot import (
     BotModel,
     DealType,
+    ExchangeId,
     Fill,
+    MarketType,
     OrderSide,
+    OrderStatus,
     Position,
     RecoveryParams,
     Status,
@@ -16,6 +19,7 @@ from pybinbot.models.deal import ConditionalCloseOrder
 
 from streaming.lifecycle import Lifecycle
 from streaming.base import BaseStreaming
+from streaming.futures_position import FuturesPosition
 from tests.test_kucoin_futures_stop_loss import _exchange_order
 from tests.test_kucoin_futures_take_profit import (
     _take_profit_deal,
@@ -272,3 +276,128 @@ def test_backfilled_stop_is_confirmed_when_hyperliquid_reports_the_id_as_hex():
     assert bot.deal.conditional_close_order.order_id == "native-stop"
     assert bot.orders[0].deal_type == DealType.stop_loss
     assert bot.deal.closing_qty == 10
+
+
+def _flat_short_deal(monkeypatch, now_ms):
+    """A short whose position reads flat, on a clock the test controls."""
+    deal = _take_profit_deal(Position.short)
+    bot = deal.active_bot
+    bot.status = Status.active
+    bot.deal.opening_qty = 10
+    bot.deal.current_position_qty = 10
+    deal.controller = Mock()
+    deal.cleanup_native_protection_after_close = Mock(return_value=True)
+    deal.futures_api.list_fills = Mock(return_value=[])
+    monkeypatch.setattr(
+        "api.deals.futures.protective_orders.time", lambda: now_ms[0] / 1000
+    )
+    return deal
+
+
+def test_late_closing_fill_completes_the_bot_instead_of_erroring(monkeypatch):
+    now_ms = [1_000_000]
+    deal = _flat_short_deal(monkeypatch, now_ms)
+    bot = deal.active_bot
+
+    deal.backfill_position_from_fills()
+
+    assert bot.status == Status.active
+    assert deal.close_fill_missing()
+
+    now_ms[0] += 15_000
+    deal.futures_api.list_fills.return_value = [
+        fill("manual", "late-fill", 10, 98, side=OrderSide.buy)
+    ]
+    deal.backfill_position_from_fills()
+
+    assert bot.status == Status.completed
+    assert bot.deal.closing_price == 98
+    assert not deal.close_fill_missing()
+
+
+@pytest.mark.parametrize(
+    "elapsed_ms,status",
+    [
+        # Enough searches, but the history has not had a minute to catch up.
+        ([0, 15_000, 15_000], Status.active),
+        # A minute has passed, but only one repeat search has run.
+        ([0, 90_000], Status.active),
+        ([0, 30_000, 30_000], Status.error),
+    ],
+)
+def test_bot_errors_only_after_repeated_misses_over_a_minute(
+    monkeypatch, elapsed_ms, status
+):
+    now_ms = [1_000_000]
+    deal = _flat_short_deal(monkeypatch, now_ms)
+
+    for elapsed in elapsed_ms:
+        now_ms[0] += elapsed
+        deal.backfill_position_from_fills()
+
+    assert deal.active_bot.status == status
+    assert deal.close_fill_missing() == (status == Status.active)
+
+
+def test_stop_fill_read_after_a_history_miss_still_starts_recovery(monkeypatch):
+    deal = _flat_short_deal(monkeypatch, [1_000_000])
+    bot = deal.active_bot
+    bot.market_type = MarketType.FUTURES
+    bot.deal.base_order_size = 10
+    bot.recovery_params = RecoveryParams()
+    bot.orders = [
+        _take_profit_row(
+            order_id="native-stop", deal_type=DealType.stop_loss, order_side="buy"
+        )
+    ]
+    deal.price_precision = 2
+    deal.symbol_info = SimpleNamespace(qty_precision=0)
+    api = deal.futures_api
+    api.get_position = Mock(return_value=None)
+    api.get_ticker_price = Mock(return_value=102)
+    api.get_order = Mock(
+        side_effect=[
+            # First tick: the stop still reads as resting.
+            _exchange_order("native-stop", side=OrderSide.buy),
+            _exchange_order(
+                "native-stop",
+                status=OrderStatus.FILLED,
+                side=OrderSide.buy,
+                size=10,
+                filled_size=10,
+                avg_price=102,
+                updated_at=2000,
+            ),
+        ]
+    )
+    deal.matching_exchange_fill_timestamp = Mock(return_value=2000)
+    monkeypatch.setattr(FuturesPosition, "dataframe_ops", lambda *_, **__: ([], []))
+    monkeypatch.setattr(FuturesPosition, "df", None, raising=False)
+    monkeypatch.setattr(FuturesPosition, "btc_df", None, raising=False)
+    monkeypatch.setattr(FuturesPosition, "build_bb_metrics", lambda _: None)
+    lifecycle = Lifecycle(
+        deal,
+        cast(
+            BaseStreaming,
+            SimpleNamespace(
+                interval=SimpleNamespace(get_ms=lambda: 900000),
+                exchange=ExchangeId.KUCOIN,
+                futures_api=api,
+                symbols_crud=SimpleNamespace(get_symbol=lambda _: deal.symbol_info),
+            ),
+        ),
+    )
+    recover = Mock(return_value=bot)
+    monkeypatch.setattr(lifecycle, "lifecycle_candle_interval", Mock())
+    monkeypatch.setattr(lifecycle, "recover_closed_position", recover)
+
+    lifecycle.process_tick()
+
+    assert deal.close_fill_missing()
+    recover.assert_not_called()
+
+    lifecycle.process_tick()
+
+    assert bot.deal.closing_qty == 10
+    assert not deal.close_fill_missing()
+    recover.assert_called_once()

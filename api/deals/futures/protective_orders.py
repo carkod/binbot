@@ -67,6 +67,12 @@ class ProtectiveOrders(KucoinBaseBalance):
     # How long to wait after the first (limit) close leg before checking its
     # fill status: KuCoin's order/position endpoints can lag fill processing.
     CLOSE_ALL_FILL_CHECK_SLEEP_S = 5.0
+    # A position can read flat before the fill history lists the close.
+    MISSING_CLOSE_FILL_ATTEMPTS = 3
+    MISSING_CLOSE_FILL_WINDOW_MS = 60_000
+    # Bot id to (first miss in ms, misses). Shared by all instances in the
+    # process; a restart only restarts the wait.
+    missing_close_fills: dict[str, tuple[int, int]] = {}
 
     def __init__(
         self,
@@ -206,6 +212,13 @@ class ProtectiveOrders(KucoinBaseBalance):
             return self.active_bot.deal.current_position_qty
         return self.active_bot.deal.opening_qty
 
+    def close_fill_missing(self) -> bool:
+        """The position read flat and its closing fill is still being awaited."""
+        return str(self.active_bot.id) in self.missing_close_fills
+
+    def clear_missing_close_fill(self) -> None:
+        self.missing_close_fills.pop(str(self.active_bot.id), None)
+
     def backfill_position_from_fills(self) -> BotModel:
         self.active_bot.add_log(
             "Position not found in exchange, cannot update size. ADL might have happened, or position might have been closed without bot's knowledge."
@@ -238,6 +251,7 @@ class ProtectiveOrders(KucoinBaseBalance):
             f"Fetched fills history to check for position updates. Number of fills found: {len(history)}."
         )
         if closing_fills:
+            self.clear_missing_close_fill()
             bot = self.active_bot
             intent = bot.deal.conditional_close_order
             if intent is not None and intent.order_id is None:
@@ -353,6 +367,19 @@ class ProtectiveOrders(KucoinBaseBalance):
             return self.active_bot
 
         else:
+            bot_id = str(self.active_bot.id)
+            first_miss_ms, misses = self.missing_close_fills.get(bot_id, (now_ms, 0))
+            misses += 1
+            if (
+                misses < self.MISSING_CLOSE_FILL_ATTEMPTS
+                or now_ms - first_miss_ms < self.MISSING_CLOSE_FILL_WINDOW_MS
+            ):
+                self.missing_close_fills[bot_id] = (first_miss_ms, misses)
+                self.active_bot.add_log(
+                    "Closing fill not in history yet; it will be checked again."
+                )
+                return self.active_bot
+            self.clear_missing_close_fill()
             self.active_bot.add_log(
                 "No fills found in history, cannot update position size. ADL might have happened, or position might have been closed without bot's knowledge."
             )
