@@ -8,6 +8,8 @@ credentials and inherits only the public client, so it cannot send an order.
 Fill rules:
 - A marketable order takes the current order book.
 - A resting limit fills only when the price trades through it, not on a touch.
+- A take profit with the same trigger and limit price can trigger on a touch,
+  but must trade through its limit to fill.
 - A stop triggers when the price reaches it. A stop-limit whose limit the
   price has already passed rests until the price trades back through it.
 - When one candle reaches both a stop loss and a take profit, the stop loss
@@ -491,7 +493,16 @@ class SimulatedHyperliquidFutures(HyperliquidFuturesPublic):
             return
         order.triggered = True
         order.updated_at = at_ms
-        # Prices from before the trigger must not fill the resting limit.
+        if (
+            order.price == order.trigger_price
+            and self.match_priority(order) == 1
+            and not self.reached(order, high=high, low=low)
+        ):
+            # Keep this minute eligible for replay. A trade through this limit
+            # also satisfies the trigger, so the candle cannot fill it too early.
+            return
+        # For other conditional orders, prices before the trigger cannot fill
+        # the resting limit.
         order.checked_at = max(order.checked_at, at_ms)
         # A range that opens beyond the trigger gapped past it.
         if order.trigger_direction == StopDirection.down.value:
