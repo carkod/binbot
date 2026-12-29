@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from streaming.base import BaseStreaming
+    from streaming.paper import PaperStreaming
 
 HEARTBEAT_PATH = Path("/tmp/binbot_streaming.heartbeat")
 SWEEP_INTERVAL_SECONDS = 15
@@ -39,17 +40,30 @@ def touch_heartbeat() -> None:
 def report_position_failure(bs: "BaseStreaming", symbol: str, failure: str) -> None:
     """Record a failed position sweep on the bot and alert once on Telegram."""
     bot = bs.get_current_bot(symbol)
-    message = f"#{escape(symbol)}\nStreaming failed: {escape(failure)}"
+    message = f"{bs.alert_prefix}#{escape(symbol)}\nStreaming failed: {escape(failure)}"
     if bot is not None:
         bs.bot_controller.update_logs(f"Streaming failed: {failure}", bot)
-        dashboard = (
-            f"{bs.config.frontend_domain.rstrip('/')}/bots/futures/edit/{bot.id}"
-        )
-        message = (
-            f"<strong>{escape(bot.name)}</strong> {message}\n"
-            f'<a href="{escape(dashboard, quote=True)}">Dashboard</a>'
-        )
+        message = f"<strong>{escape(bot.name)}</strong> {message}"
+        if bs.bot_page is not None:
+            dashboard = (
+                f"{bs.config.frontend_domain.rstrip('/')}/{bs.bot_page}/{bot.id}"
+            )
+            message += f'\n<a href="{escape(dashboard, quote=True)}">Dashboard</a>'
     bs.telegram_delivery.send_once(message)
+
+
+def paper_streaming(live: "BaseStreaming") -> "PaperStreaming | None":
+    """The paper bot sweep, or None when it cannot run. Paper trading never
+    stops live streaming."""
+    from streaming.paper import PaperStreaming
+
+    try:
+        return PaperStreaming(live)
+    except NotImplementedError as error:
+        log.info("%s", error)
+    except Exception:
+        log.exception("Paper trading could not start")
+    return None
 
 
 def run_positions(stop: Event) -> None:
@@ -60,10 +74,23 @@ def run_positions(stop: Event) -> None:
     from streaming.position_manager import BaseStreaming, PositionManager
 
     bs = BaseStreaming()
-    # Last failure reported per symbol: a repeating error alerts once, and a
-    # symbol that recovers will alert again if it fails again.
+    paper = paper_streaming(bs)
+    # Last failure reported per bot set and symbol: a repeating error alerts
+    # once, and a symbol that recovers will alert again if it fails again.
     reported_failures: dict[str, str] = {}
     weight_logged_at = monotonic()
+
+    def record(streaming: "BaseStreaming", symbol: str, error: Exception) -> None:
+        log.exception("Position processing failed for %s", symbol)
+        key = streaming.alert_prefix + symbol
+        failure = f"{type(error).__name__}: {error}"[:300]
+        if reported_failures.get(key) != failure:
+            reported_failures[key] = failure
+            try:
+                report_position_failure(streaming, symbol, failure)
+            except Exception:
+                log.exception("Unable to report failure for %s", symbol)
+
     try:
         while not stop.is_set():
             sweep_started_at = monotonic()
@@ -89,17 +116,23 @@ def run_positions(stop: Event) -> None:
                     with get_db_session() as session:
                         GridLadderLifecycle(bs, session).process_symbol(symbol)
                 except Exception as error:
-                    log.exception("Position processing failed for %s", symbol)
-                    failure = f"{type(error).__name__}: {error}"[:300]
-                    if reported_failures.get(symbol) != failure:
-                        reported_failures[symbol] = failure
-                        try:
-                            report_position_failure(bs, symbol, failure)
-                        except Exception:
-                            log.exception("Unable to report failure for %s", symbol)
+                    record(bs, symbol, error)
                 else:
                     reported_failures.pop(symbol, None)
                 touch_heartbeat()
+
+            # Paper bots run after the live ones, so they never delay them.
+            if paper is not None:
+                for symbol in tuple(paper.active_bot_pairs):
+                    if stop.is_set():
+                        return
+                    try:
+                        PositionManager(paper, symbol).process_deal()
+                    except Exception as error:
+                        record(paper, symbol, error)
+                    else:
+                        reported_failures.pop(paper.alert_prefix + symbol, None)
+                    touch_heartbeat()
 
             if stop.is_set():
                 return
@@ -108,8 +141,14 @@ def run_positions(stop: Event) -> None:
                 log.warning("Exchange or fiat changed; rebuilding the clients")
                 bs.swing_protection_feed.close()
                 bs = BaseStreaming()
+                paper = paper_streaming(bs)
             else:
                 bs.get_all_active_pairs()
+                if paper is not None:
+                    try:
+                        paper.get_all_active_pairs()
+                    except Exception:
+                        log.exception("Unable to read the paper bot pairs")
             touch_heartbeat()
             stop.wait(
                 max(0.0, SWEEP_INTERVAL_SECONDS - (monotonic() - sweep_started_at))

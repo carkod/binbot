@@ -38,7 +38,6 @@ from api.tools.constants import (
 )
 from api.tools.price_grid import take_profit_price, to_decimal
 from api.tools.utils import submission_guard
-from api.databases.crud.autotrade_crud import AutotradeCrud
 
 
 class FuturesPositionDeal(OrderExecution):
@@ -183,7 +182,7 @@ class FuturesPositionDeal(OrderExecution):
             # Handle conditional limit entry separately
             return ConditionalEntry(self).submit()
 
-        with submission_guard(self.active_bot.id) as (bot, session):
+        with submission_guard(self.active_bot.id, self.crud_class) as (bot, session):
             self.active_bot = bot
             if (
                 bot.entry_mode != EntryMode.immediate
@@ -197,7 +196,7 @@ class FuturesPositionDeal(OrderExecution):
                     return bot
                 order, contracts, entry_limit_price = restored
             else:
-                mismatch = AutotradeCrud(session).venue_mismatch(bot.exchange_id)
+                mismatch = self.settings_crud(session).venue_mismatch(bot.exchange_id)
                 if mismatch:
                     raise BinbotErrors(mismatch)
                 if bot.fiat_order_size <= 0:

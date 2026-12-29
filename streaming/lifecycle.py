@@ -26,7 +26,6 @@ from pybinbot import (
     round_numbers,
 )
 
-from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.deals.conditional_entry import ConditionalEntryStopped
 from api.deals.futures.entry_pricing import EntryLiquidityError
 from api.deals.futures.futures_deal import FuturesPositionDeal
@@ -443,7 +442,9 @@ class Lifecycle:
             pair=source.pair,
             fiat=source.fiat,
             quote_asset=source.quote_asset,
-            fiat_order_size=AutotradeCrud().get_settings().base_order_size,
+            fiat_order_size=self.execution.settings_crud()
+            .get_settings()
+            .base_order_size,
             futures_leverage=source.futures_leverage,
             candlestick_interval=source.candlestick_interval,
             market_type=source.market_type,

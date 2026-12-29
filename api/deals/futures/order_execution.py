@@ -163,7 +163,10 @@ class OrderExecution(TakeProfit):
         if self.active_bot.entry_mode == EntryMode.conditional_limit:
             # Reload under the same lock as submission before claiming that a
             # waiting candidate is stopped. A stale request may have lost the race.
-            with submission_guard(self.active_bot.id) as (bot, _session):
+            with submission_guard(self.active_bot.id, self.crud_class) as (
+                bot,
+                _session,
+            ):
                 self.active_bot = bot
                 if (
                     bot.entry_mode == EntryMode.conditional_limit

@@ -121,6 +121,12 @@ The paper trading tables `paper_bot`, `paper_deal`, `paper_order` and
 Paper bots have no recovery, so `paper_bot` has no `recovery_mode_id`. No
 foreign key joins a paper table to a live table.
 
+Paper bots trade on a simulated Hyperliquid, which fills orders from real public
+market data. `paper_exchange_order` is that exchange's order book. It has no
+foreign key: like a real exchange, it knows orders by symbol and order ID only.
+Streaming runs paper bots after the live ones, only when the live exchange is
+Hyperliquid.
+
 ### Table usage
 
 The active tables used by the API, streaming service, cron jobs, terminal,
@@ -129,7 +135,7 @@ brochure site, and shared `pybinbot` client are listed below:
 | Tables | Current use |
 | --- | --- |
 | `bot`, `deal`, `exchange_order`, `recovery_bot_table` | Trading state, orders, and recovery. |
-| `paper_bot`, `paper_deal`, `paper_order`, `paper_autotrade` | Paper trading bots, simulated orders, and paper settings. Kept apart from live trading. |
+| `paper_bot`, `paper_deal`, `paper_order`, `paper_autotrade`, `paper_exchange_order` | Paper trading bots, simulated orders, and paper settings. Kept apart from live trading. |
 | `grid_ladder`, `grid_level`, `grid_order` | Grid trading lifecycle and order tracking. |
 | `symbol`, `symbol_exchange`, `autotrade` | Exchange symbol metadata and trading settings. |
 | `consolidated_balances`, `balances` | Scheduled balance snapshots and portfolio history. |

@@ -65,6 +65,7 @@ class MarketFeed:
         self.hyperliquid = hyperliquid
         self.series: dict[SeriesKey, CandleSeries] = {}
         self.mids: dict[str, float] = {}
+        self.mids_read_ms = 0
         # Series that a bot read in the current sweep.
         self.read: set[SeriesKey] = set()
 
@@ -200,6 +201,7 @@ class MarketFeed:
         """
         self.mids.update(mids)
         now_ms = int(time() * 1000)
+        self.mids_read_ms = now_ms
         for (symbol, interval), series in self.series.items():
             price = mids.get(symbol)
             if price is None or not series.candles:

@@ -23,9 +23,6 @@ from pybinbot import (
 from sqlalchemy import or_
 from sqlmodel import Session, col, func, select
 
-from api.databases.crud.autotrade_crud import AutotradeCrud
-from api.databases.tables.bot_table import BotTable
-from api.databases.tables.deal_table import DealTable
 from api.tools.utils import submission_guard
 
 if TYPE_CHECKING:
@@ -73,7 +70,9 @@ class ConditionalEntry:
     def entry_submission(
         self, *, check_capacity: bool = True
     ) -> Generator[tuple[BotModel, Session]]:
-        with submission_guard(self.execution.active_bot.id) as (bot, session):
+        with submission_guard(
+            self.execution.active_bot.id, self.execution.crud_class
+        ) as (bot, session):
             self.execution.active_bot = bot
             try:
                 if (
@@ -84,21 +83,21 @@ class ConditionalEntry:
                     and not bot.orders
                     and timestamp() < bot.entry_expires_at
                 ):
-                    settings = AutotradeCrud(session).get_settings()
+                    settings = self.execution.settings_crud(session).get_settings()
+                    bots = self.execution.crud_class.bot_table
+                    deals = self.execution.crud_class.deal_table
                     occupied = session.exec(
                         select(func.count())
-                        .select_from(BotTable)
-                        .join(DealTable)
-                        .where(BotTable.id != bot.id)
-                        .where(
-                            col(BotTable.status).in_((Status.active, Status.pending))
-                        )
+                        .select_from(bots)
+                        .join(deals)
+                        .where(bots.id != bot.id)
+                        .where(col(bots.status).in_((Status.active, Status.pending)))
                         .where(
                             or_(
-                                col(BotTable.status) == Status.active,
-                                col(BotTable.entry_mode) == EntryMode.immediate,
-                                col(DealTable.entry_client_oid).is_not(None),
-                                col(DealTable.opening_qty) > 0,
+                                col(bots.status) == Status.active,
+                                col(bots.entry_mode) == EntryMode.immediate,
+                                col(deals.entry_client_oid).is_not(None),
+                                col(deals.opening_qty) > 0,
                             )
                         )
                     ).one()
@@ -152,7 +151,9 @@ class ConditionalEntry:
             if bot.deal.entry_client_oid is None and not bot.orders:
                 # A pending bot blocks an exchange change and cannot be
                 # deactivated on another exchange, so check before arming.
-                mismatch = AutotradeCrud(session).venue_mismatch(bot.exchange_id)
+                mismatch = self.execution.settings_crud(session).venue_mismatch(
+                    bot.exchange_id
+                )
                 if mismatch:
                     raise BinbotErrors(mismatch)
                 if timestamp() >= bot.entry_expires_at:
@@ -183,7 +184,9 @@ class ConditionalEntry:
             client_oid = bot.deal.entry_client_oid
             if client_oid is None:
                 # Read under the submission lock, so it cannot change now.
-                mismatch = AutotradeCrud(session).venue_mismatch(bot.exchange_id)
+                mismatch = self.execution.settings_crud(session).venue_mismatch(
+                    bot.exchange_id
+                )
                 if mismatch:
                     raise BinbotErrors(mismatch)
             if client_oid is not None:

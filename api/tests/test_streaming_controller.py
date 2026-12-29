@@ -300,9 +300,7 @@ class TestPositionManager:
                 fp.qty_precision = 4
                 return FuturesPosition.order_updates(fp)
 
-        monkeypatch.setattr(
-            "streaming.position_manager.FuturesPositionDeal", FakeExecution
-        )
+        monkeypatch.setattr("streaming.base.BaseStreaming.deal_class", FakeExecution)
         monkeypatch.setattr("streaming.position_manager.Lifecycle", FakeLifecycle)
 
         sc.process_deal()
@@ -405,9 +403,7 @@ class TestPositionManager:
                 fp.qty_precision = 4
                 return FuturesPosition.order_updates(fp)
 
-        monkeypatch.setattr(
-            "streaming.position_manager.FuturesPositionDeal", FakeExecution
-        )
+        monkeypatch.setattr("streaming.base.BaseStreaming.deal_class", FakeExecution)
         monkeypatch.setattr("streaming.position_manager.Lifecycle", FakeLifecycle)
 
         sc.process_deal()

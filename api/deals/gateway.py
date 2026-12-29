@@ -3,7 +3,7 @@ from typing import Type
 from pybinbot import BotModel, ExchangeId, MarketType
 
 from api.databases.crud.autotrade_crud import AutotradeCrud
-from api.databases.tables.bot_table import BotTable
+from api.databases.tables.bot_table import BotTable, PaperBotTable
 from api.deals.futures.futures_deal import FuturesPositionDeal
 
 
@@ -64,7 +64,7 @@ class DealGateway:
         """
         return self.deal.open_deal()
 
-    def update_logs(self, message: str | list[str]) -> BotTable:
+    def update_logs(self, message: str | list[str]) -> BotTable | PaperBotTable:
         """
         Abstract method for updating logs during bot runtime
         """
@@ -76,7 +76,7 @@ class DealGateway:
         """
         return self.deal.close_all(algorithmic_close=algorithmic_close)
 
-    def save(self, bot: BotModel) -> BotTable:
+    def save(self, bot: BotModel) -> BotTable | PaperBotTable:
         """
         Abstract method for saving bot state
         """

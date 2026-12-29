@@ -455,9 +455,11 @@ def test_persisted_full_fill_respects_recovery_policy_after_worker_restart(
             lifecycle, "compute_recovery_stop_loss_pct", lambda *args: 3
         )
         monkeypatch.setattr(
-            "streaming.lifecycle.AutotradeCrud",
-            lambda: SimpleNamespace(
-                get_settings=lambda: SimpleNamespace(base_order_size=20)
+            "api.deals.futures.futures_deal.FuturesPositionDeal.settings_crud",
+            staticmethod(
+                lambda: SimpleNamespace(
+                    get_settings=lambda: SimpleNamespace(base_order_size=20)
+                )
             ),
         )
         result = lifecycle.exit(98)
@@ -613,9 +615,11 @@ def test_confirmed_native_close_creates_opposite_pending_bot_then_uses_normal_en
             lambda reference_price, target_position: 3,
         )
         monkeypatch.setattr(
-            "streaming.lifecycle.AutotradeCrud",
-            lambda: SimpleNamespace(
-                get_settings=lambda: SimpleNamespace(base_order_size=20)
+            "api.deals.futures.futures_deal.FuturesPositionDeal.settings_crud",
+            staticmethod(
+                lambda: SimpleNamespace(
+                    get_settings=lambda: SimpleNamespace(base_order_size=20)
+                )
             ),
         )
         child = lifecycle.exit(98)
