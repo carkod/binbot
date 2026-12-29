@@ -1,3 +1,4 @@
+from typing import TYPE_CHECKING
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -11,6 +12,11 @@ from sqlalchemy.types import JSON
 from sqlmodel import Session
 
 from api.databases.utils import get_db_session
+
+if TYPE_CHECKING:
+    # This module is imported by table definitions, so CRUD imports stay lazy.
+    from api.databases.crud.bot_crud import BotTableCrud
+    from api.databases.crud.paper_bot_crud import PaperBotCrud
 
 
 _entry_lock = RLock()
@@ -61,12 +67,10 @@ def submission_lock(session: Session) -> Generator[None]:
 
 
 @contextmanager
-def submission_guard(bot_id: UUID) -> Generator[tuple[BotModel, Session]]:
-    # This module is also imported by table definitions, so defer CRUD imports.
-    from api.databases.crud.bot_crud import BotTableCrud
-
+def submission_guard(
+    bot_id: UUID, crud_class: "type[BotTableCrud] | type[PaperBotCrud]"
+) -> Generator[tuple[BotModel, Session]]:
+    """Lock order submission and reload the bot from its own tables."""
     with get_db_session() as session, submission_lock(session):
-        bot = BotModel.dump_from_table(
-            BotTableCrud(session).get_one(bot_id=str(bot_id))
-        )
+        bot = BotModel.dump_from_table(crud_class(session).get_one(bot_id=str(bot_id)))
         yield bot, session

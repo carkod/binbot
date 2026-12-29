@@ -13,3 +13,4 @@ from .grid_ladder_table import *  # noqa
 from .top_gainers_losers_series_table import *  # noqa
 from .futures_price_sample_table import *  # noqa
 from .weekly_report_table import *  # noqa
+from .paper_exchange_order_table import *  # noqa

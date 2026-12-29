@@ -11,11 +11,14 @@ from pybinbot import (
 )
 from pybinbot.shared.telegram_delivery import TelegramDelivery
 
-from api.databases.crud.autotrade_crud import AutotradeCrud
+from api.databases.crud.autotrade_crud import AutotradeCrud, PaperAutotradeCrud
 from api.databases.crud.bot_crud import BotTableCrud
+from api.databases.crud.paper_bot_crud import PaperBotCrud
 from api.databases.crud.grid_ladder_crud import GridLadderCrud
 from api.databases.crud.symbols_crud import SymbolsCrud
+from api.databases.tables.autotrade_table import AutotradeTable, PaperAutotradeTable
 from api.databases.utils import get_db_session
+from api.deals.futures.futures_deal import FuturesPositionDeal
 from api.exchange_apis.futures_exchange import futures_exchange
 from api.tools.config import Config
 from streaming.kucoin_rate_limiter import KucoinRateLimiter
@@ -32,9 +35,16 @@ class BaseStreaming:
     Static data that doesn't change often, loaded once on startup and used across the application
     """
 
+    # How a position sweep runs this set of bots; PaperStreaming overrides them.
+    deal_class: type[FuturesPositionDeal] = FuturesPositionDeal
+    alert_prefix = ""
+    bot_page: str | None = "bots/futures/edit"
+
     def __init__(self) -> None:
-        self.autotrade_crud = AutotradeCrud()
-        self.autotrade_settings = self.autotrade_crud.get_settings()
+        self.autotrade_crud: AutotradeCrud | PaperAutotradeCrud = AutotradeCrud()
+        self.autotrade_settings: AutotradeTable | PaperAutotradeTable = (
+            self.autotrade_crud.get_settings()
+        )
         self.exchange = ExchangeId(self.autotrade_settings.exchange_id)
         if self.exchange not in STREAMING_EXCHANGES:
             raise NotImplementedError(
@@ -54,7 +64,9 @@ class BaseStreaming:
             transport_option = getattr(api, "http_transport_option", None)
             if transport_option is not None:
                 transport_option.interceptors.append(self.kucoin_rate_limiter)
-        self.bot_controller = BotTableCrud(runtime_only=True)
+        self.bot_controller: BotTableCrud | PaperBotCrud = BotTableCrud(
+            runtime_only=True
+        )
         self.symbols_crud = SymbolsCrud()
         with get_db_session() as session:
             self.active_grid_ladder_pairs = GridLadderCrud(session).get_active_symbols()

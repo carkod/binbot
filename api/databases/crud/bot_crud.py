@@ -384,7 +384,8 @@ class BotCrudBase[
 
             # Update deal fields (preserve existing deal.id)
             for field_name in self.deal_table.model_fields.keys():
-                if field_name in {"id", "bot"}:
+                # total_funding is not part of BotModel: record_funding writes it.
+                if field_name in {"id", "bot", "total_funding"}:
                     continue
                 if hasattr(data_table.deal, field_name):
                     setattr(

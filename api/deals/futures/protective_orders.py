@@ -29,7 +29,9 @@ from pybinbot import (
 )
 from pybinbot.models.deal import ConditionalCloseOrder
 
+from api.databases.crud.autotrade_crud import AutotradeCrud, PaperAutotradeCrud
 from api.databases.crud.bot_crud import BotTableCrud
+from api.databases.crud.paper_bot_crud import PaperBotCrud
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.tables.bot_table import BotTable
 from api.exchange_apis.futures_exchange import futures_exchange, same_client_oid
@@ -55,6 +57,12 @@ class ProtectiveOrders(KucoinBaseBalance):
     and fill backfill. StopLoss, TakeProfit and OrderExecution build on it.
     """
 
+    # Where this deal's bots and settings are stored. SimulatedPositionDeal
+    # points both at the paper tables.
+    crud_class: type[BotTableCrud] | type[PaperBotCrud] = BotTableCrud
+    settings_crud: type[AutotradeCrud] | type[PaperAutotradeCrud] = AutotradeCrud
+    controller: BotTableCrud | PaperBotCrud
+
     STOP_LOSS_REPLACE_MIN_MOVE_RATIO = 0.0015  # 0.15% of price
     STOP_LOSS_REPLACE_MIN_TICKS = 2
     STOP_LOSS_REPLACE_COOLDOWN_MS = 30_000
@@ -79,7 +87,7 @@ class ProtectiveOrders(KucoinBaseBalance):
         bot: BotModel,
         db_table: Type[BotTable] = BotTable,
         futures_api: FuturesExchange | None = None,
-        controller: BotTableCrud | None = None,
+        controller: BotTableCrud | PaperBotCrud | None = None,
         symbols_crud: SymbolsCrud | None = None,
         interval_ms: int | None = None,
     ) -> None:
@@ -89,10 +97,7 @@ class ProtectiveOrders(KucoinBaseBalance):
         self.futures_api = futures_api or futures_exchange(
             ExchangeId(self.autotrade_settings.exchange_id), self.config
         )
-        if controller is not None:
-            self.controller = controller
-        else:
-            self.controller = BotTableCrud()
+        self.controller = controller or self.crud_class()
 
         self.symbols_crud = symbols_crud or SymbolsCrud()
         self.interval_ms = (

@@ -17,6 +17,7 @@ from pybinbot import (
 )
 
 from api.databases.crud.bot_crud import BotTableCrud
+from api.databases.crud.paper_bot_crud import PaperBotCrud
 from api.deals.futures.liquidity import load_futures_order_book
 from api.tools.constants import (
     TOP_GAINER_EARLY_MOMENTUM_ALGO,
@@ -76,7 +77,7 @@ class EntryPricing:
         exchange_symbol: str,
         contract_spec: ContractSpec,
         tick_size: float,
-        controller: BotTableCrud,
+        controller: BotTableCrud | PaperBotCrud,
     ) -> None:
         self.active_bot = bot
         self.futures_api = futures_api

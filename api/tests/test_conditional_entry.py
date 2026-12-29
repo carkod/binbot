@@ -84,13 +84,15 @@ def conditional_deal(monkeypatch):
     session.exec.return_value.one.return_value = 0
     monkeypatch.setattr(
         "api.deals.conditional_entry.submission_guard",
-        lambda _bot_id: nullcontext((bot, session)),
+        lambda *_: nullcontext((bot, session)),
     )
     monkeypatch.setattr(
-        "api.deals.conditional_entry.AutotradeCrud",
-        lambda _session: SimpleNamespace(
-            get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=10),
-            venue_mismatch=lambda _exchange: None,
+        "api.deals.futures.futures_deal.FuturesPositionDeal.settings_crud",
+        staticmethod(
+            lambda _session: SimpleNamespace(
+                get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=10),
+                venue_mismatch=lambda _exchange: None,
+            )
         ),
     )
     monkeypatch.setattr("api.deals.conditional_entry.timestamp", lambda: 2000)
@@ -152,10 +154,14 @@ def test_activation_without_a_free_slot_waits_and_streaming_submits_later(
 
     def slots(limit):
         monkeypatch.setattr(
-            "api.deals.conditional_entry.AutotradeCrud",
-            lambda _session: SimpleNamespace(
-                get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=limit),
-                venue_mismatch=lambda _exchange: None,
+            "api.deals.futures.futures_deal.FuturesPositionDeal.settings_crud",
+            staticmethod(
+                lambda _session: SimpleNamespace(
+                    get_settings=lambda: SimpleNamespace(
+                        max_active_autotrade_bots=limit
+                    ),
+                    venue_mismatch=lambda _exchange: None,
+                )
             ),
         )
 
@@ -263,7 +269,7 @@ def test_mode_changed_after_dispatch_never_submits_using_the_stale_workflow(
     persisted.entry_mode = persisted_mode
     monkeypatch.setattr(
         "api.deals.futures.futures_deal.submission_guard",
-        lambda _bot_id: nullcontext((persisted, None)),
+        lambda *_: nullcontext((persisted, None)),
     )
     monkeypatch.setattr(
         ConditionalEntry,
@@ -485,12 +491,12 @@ def test_waiting_candidates_do_not_take_slots_but_submitted_entries_do(
             yield session
 
     monkeypatch.setattr("api.tools.utils.get_db_session", database_session)
-    monkeypatch.setattr(
-        "api.deals.conditional_entry.AutotradeCrud",
-        lambda session: SimpleNamespace(
+
+    def two_slots(session):
+        return SimpleNamespace(
             get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=2)
-        ),
-    )
+        )
+
     barrier = Barrier(3) if concurrent else None
 
     def submit(bot_id):
@@ -499,7 +505,11 @@ def test_waiting_candidates_do_not_take_slots_but_submitted_entries_do(
             barrier.wait(timeout=5)
         try:
             conditional_entry = ConditionalEntry(
-                Mock(active_bot=SimpleNamespace(id=bot_id))
+                Mock(
+                    active_bot=SimpleNamespace(id=bot_id),
+                    crud_class=BotTableCrud,
+                    settings_crud=two_slots,
+                )
             )
             with conditional_entry.entry_submission() as (bot, _):
                 with Session(engine) as session:
@@ -540,7 +550,7 @@ def test_stale_worker_does_not_revive_a_candidate_deactivated_meanwhile(
     deactivated.status = Status.inactive
     monkeypatch.setattr(
         "api.deals.conditional_entry.submission_guard",
-        lambda _bot_id: nullcontext((deactivated, Mock())),
+        lambda *_: nullcontext((deactivated, Mock())),
     )
     result = execution.open_deal()
     assert result.status == Status.inactive
@@ -558,7 +568,7 @@ def test_deactivation_uses_fresh_entry_state_before_reporting_success(
         fresh.deal.entry_client_oid = "submission-in-progress"
     monkeypatch.setattr(
         "api.deals.futures.order_execution.submission_guard",
-        lambda _bot_id: nullcontext((fresh, None)),
+        lambda *_: nullcontext((fresh, None)),
     )
     if entry_started:
         with pytest.raises(BinbotErrors, match="deactivation is not confirmed"):
@@ -585,7 +595,7 @@ def test_expired_bot_deactivation_leaves_replacement_position_open(
     expired.orders[0].status = OrderStatus.CANCELED
     monkeypatch.setattr(
         "api.deals.futures.order_execution.submission_guard",
-        lambda bot_id: nullcontext((expired, None)),
+        lambda *_: nullcontext((expired, None)),
     )
     api = execution.futures_api
     api.get_position = Mock(return_value=live_position(-5))
@@ -627,10 +637,10 @@ def test_deactivation_and_submission_serialize_before_claiming_a_candidate_stopp
     release_first = Event()
 
     @contextmanager
-    def stop_guard(bot_id):
+    def stop_guard(bot_id, crud_class):
         if not stop_first:
             second_attempting.set()
-        with submission_guard(bot_id) as guarded:
+        with submission_guard(bot_id, crud_class) as guarded:
             if stop_first:
                 first_locked.set()
                 assert release_first.wait(5)
@@ -644,7 +654,10 @@ def test_deactivation_and_submission_serialize_before_claiming_a_candidate_stopp
         if stop_first:
             second_attempting.set()
         try:
-            with submission_guard(execution.active_bot.id) as (bot, _session):
+            with submission_guard(execution.active_bot.id, BotTableCrud) as (
+                bot,
+                _session,
+            ):
                 if not stop_first:
                     first_locked.set()
                     assert release_first.wait(5)
@@ -701,9 +714,11 @@ def test_submission_failures_are_timestamped_persisted_and_still_abort(
         execution.active_bot.fiat_order_size = 0
     elif failure == "capacity":
         monkeypatch.setattr(
-            "api.deals.conditional_entry.AutotradeCrud",
-            lambda _session: SimpleNamespace(
-                get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=0)
+            "api.deals.futures.futures_deal.FuturesPositionDeal.settings_crud",
+            staticmethod(
+                lambda _session: SimpleNamespace(
+                    get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=0)
+                )
             ),
         )
     else:
@@ -915,10 +930,12 @@ def test_only_an_unknown_outcome_keeps_the_order_identity(
 def test_a_bot_of_another_exchange_is_never_submitted(conditional_deal, monkeypatch):
     execution, _ = conditional_deal
     monkeypatch.setattr(
-        "api.deals.conditional_entry.AutotradeCrud",
-        lambda _session: SimpleNamespace(
-            get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=10),
-            venue_mismatch=lambda _exchange: "created for KuCoin",
+        "api.deals.futures.futures_deal.FuturesPositionDeal.settings_crud",
+        staticmethod(
+            lambda _session: SimpleNamespace(
+                get_settings=lambda: SimpleNamespace(max_active_autotrade_bots=10),
+                venue_mismatch=lambda _exchange: "created for KuCoin",
+            )
         ),
     )
 
@@ -1038,7 +1055,10 @@ def test_an_exchange_switch_before_arming_leaves_the_bot_inactive(
     monkeypatch.setattr(
         "api.deals.conditional_entry.submission_guard", submission_guard
     )
-    monkeypatch.setattr("api.deals.conditional_entry.AutotradeCrud", AutotradeCrud)
+    monkeypatch.setattr(
+        "api.deals.futures.futures_deal.FuturesPositionDeal.settings_crud",
+        AutotradeCrud,
+    )
     with Session(engine) as session:
         execution.active_bot = BotModel.dump_from_table(session.get(BotTable, bot_id))
 

@@ -417,7 +417,7 @@ class FuturesPosition(PositionMarket):
                     if system_order is None:
                         raise order_not_found(str(order.order_id))
                     if is_expired and self.should_expire_order_by_age(order):
-                        self.execution.bot_crud.delete_order(
+                        self.execution.controller.delete_order(
                             order_id=str(order.order_id),
                             bot_id=str(self.execution.active_bot.id),
                         )
@@ -720,7 +720,7 @@ class FuturesPosition(PositionMarket):
                                     data=self.execution.active_bot
                                 )
                             else:
-                                self.execution.bot_crud.delete_order(
+                                self.execution.controller.delete_order(
                                     order_id=str(order.order_id),
                                     bot_id=str(self.execution.active_bot.id),
                                 )

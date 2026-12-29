@@ -1,6 +1,7 @@
 from typing import Any, cast
+from uuid import UUID
 
-from pybinbot import BotBase, BotModel, RecoveryParams, Status
+from pybinbot import BotBase, BotModel, RecoveryParams, SaveBotError, Status
 from sqlalchemy.orm import QueryableAttribute
 from sqlmodel import Session
 
@@ -9,6 +10,7 @@ from api.databases.crud.bot_crud import BotCrudBase
 from api.databases.tables.bot_table import PaperBotTable
 from api.databases.tables.deal_table import PaperDealTable
 from api.databases.tables.order_table import PaperOrderTable
+from api.databases.utils import get_db_session
 
 # Deal with SQLModel vs mypy issues
 PAPER_BOT_DEAL_REL = cast(QueryableAttribute[Any], PaperBotTable.deal)
@@ -48,3 +50,14 @@ class PaperBotCrud(BotCrudBase[PaperBotTable, PaperDealTable, PaperOrderTable]):
         """
         source.status = Status.completed
         return self.save(source)
+
+    def record_funding(self, bot_id: UUID, funding: float) -> None:
+        """Set the funding of the bot's position: positive was received."""
+        with get_db_session(self._external_session) as s:
+            row = s.get(PaperBotTable, UUID(str(bot_id)))
+            if row is None:
+                raise SaveBotError("Bot not found")
+            row.deal.total_funding = funding
+            s.add(row.deal)
+            if self._commit:
+                s.commit()

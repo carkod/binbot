@@ -132,7 +132,11 @@ def run_failing_sweeps(
 
     stop = Event()
     bot = SimpleNamespace(id="bot-1", name="agent")
-    base = Mock(active_bot_pairs=["STRKUSDTM", "KOMAUSDTM"])
+    base = Mock(
+        active_bot_pairs=["STRKUSDTM", "KOMAUSDTM"],
+        alert_prefix="",
+        bot_page="bots/futures/edit",
+    )
     base.get_current_bot.return_value = bot
     base.settings_changed.return_value = False
     base.config.frontend_domain = "https://terminal.example/"

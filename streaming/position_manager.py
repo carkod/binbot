@@ -4,9 +4,6 @@ from pybinbot import (
     MarketType,
 )
 
-from api.databases.crud.autotrade_crud import AutotradeCrud
-from api.databases.tables.bot_table import BotTable
-from api.deals.futures.futures_deal import FuturesPositionDeal
 from streaming.apex_flow_closing import ApexFlowClose
 from streaming.base import BaseStreaming
 from streaming.lifecycle import Lifecycle
@@ -15,10 +12,7 @@ from streaming.lifecycle import Lifecycle
 class PositionManager:
     def __init__(self, base: BaseStreaming, symbol: str) -> None:
         super().__init__()
-        # Gets any signal to restart streaming
-        self.autotrade_controller = AutotradeCrud()
         self.symbol_data = base.symbols_crud.get_symbol(symbol)
-        self.autotrade_settings = self.autotrade_controller.get_settings()
         self.price_precision = self.symbol_data.price_precision
         self.qty_precision = self.symbol_data.qty_precision
         self.base_streaming = base
@@ -51,9 +45,8 @@ class PositionManager:
         if bot is None or bot.market_type != MarketType.FUTURES:
             return
 
-        execution = FuturesPositionDeal(
+        execution = self.base_streaming.deal_class(
             bot=bot,
-            db_table=BotTable,
             futures_api=self.base_streaming.futures_api,
             controller=self.base_streaming.bot_controller,
             symbols_crud=self.base_streaming.symbols_crud,

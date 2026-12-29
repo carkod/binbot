@@ -56,7 +56,7 @@ def isolate_entry_submission(monkeypatch):
     _sizing_bots.clear()
     monkeypatch.setattr(
         "api.deals.futures.futures_deal.submission_guard",
-        lambda bot_id: nullcontext((_sizing_bots[bot_id], None)),
+        lambda bot_id, _crud: nullcontext((_sizing_bots[bot_id], None)),
     )
     conditional_entry = Mock(
         side_effect=AssertionError(
