@@ -493,16 +493,17 @@ class SimulatedHyperliquidFutures(HyperliquidFuturesPublic):
             return
         order.triggered = True
         order.updated_at = at_ms
-        # Prices from before the trigger must not fill the resting limit.
-        order.checked_at = max(order.checked_at, at_ms)
         if (
             order.price == order.trigger_price
             and self.match_priority(order) == 1
             and not self.reached(order, high=high, low=low)
         ):
-            # The take-profit trigger was touched. With triggered set, reached()
-            # now checks whether the price actually traded through the limit.
+            # Keep this minute eligible for replay. A trade through this limit
+            # also satisfies the trigger, so the candle cannot fill it too early.
             return
+        # For other conditional orders, prices before the trigger cannot fill
+        # the resting limit.
+        order.checked_at = max(order.checked_at, at_ms)
         # A range that opens beyond the trigger gapped past it.
         if order.trigger_direction == StopDirection.down.value:
             price = min(open_price, order.trigger_price)

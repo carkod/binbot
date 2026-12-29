@@ -241,9 +241,11 @@ def test_a_wick_between_two_checks_fills_the_stop(market, symbol):
 
 
 @pytest.mark.parametrize("position", [Position.long, Position.short])
-@pytest.mark.parametrize("touch_first", [False, True])
+@pytest.mark.parametrize(
+    "first_observation", ["crossing", "candle_touch", "live_touch"]
+)
 def test_a_take_profit_fills_only_after_price_trades_through(
-    market, symbol, position, touch_first
+    market, symbol, position, first_observation
 ):
     api = SimulatedHyperliquidFutures()
     long = position == Position.long
@@ -265,7 +267,7 @@ def test_a_take_profit_fills_only_after_price_trades_through(
         stop_price=target_price,
     )
 
-    if touch_first:
+    if first_observation == "candle_touch":
         market.minutes = [
             market.candle(
                 open=100, high=max(100, target_price), low=min(100, target_price)
@@ -279,9 +281,19 @@ def test_a_take_profit_fills_only_after_price_trades_through(
         assert read(api, symbol, target.order_id).status == OrderStatus.NEW
 
     through = target_price + (1 if long else -1)
-    market.minutes.append(
-        market.candle(open=100, high=max(100, through), low=min(100, through))
-    )
+    crossing = market.candle(open=100, high=max(100, through), low=min(100, through))
+    if first_observation == "live_touch":
+        market.now_ms = crossing[0] + 15_000
+        market.price = target_price
+        touched = read(api, symbol, target.order_id)
+        assert touched.status == OrderStatus.NEW
+        assert touched.triggered is True
+
+        # The next quote misses the later crossing in the same minute.
+        market.now_ms = crossing[-1] + 1
+        market.price = 100
+
+    market.minutes.append(crossing)
     market.pass_minutes(15)
     filled = read(api, symbol, target.order_id)
     assert filled.status == OrderStatus.FILLED
