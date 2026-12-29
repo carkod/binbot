@@ -240,6 +240,55 @@ def test_a_wick_between_two_checks_fills_the_stop(market, symbol):
     assert api.get_position(symbol) is None
 
 
+@pytest.mark.parametrize("position", [Position.long, Position.short])
+@pytest.mark.parametrize("touch_first", [False, True])
+def test_a_take_profit_fills_only_after_price_trades_through(
+    market, symbol, position, touch_first
+):
+    api = SimulatedHyperliquidFutures()
+    long = position == Position.long
+    api.place_futures_limit_order(
+        symbol=symbol,
+        side=OrderSide.buy if long else OrderSide.sell,
+        size=1,
+        leverage=1,
+        price=105 if long else 95,
+    )
+    target_price = 103 if long else 97
+    target = api.place_futures_stop_limit_order(
+        symbol=symbol,
+        side=OrderSide.sell if long else OrderSide.buy,
+        size=1,
+        leverage=1,
+        price=target_price,
+        stop=StopDirection.up if long else StopDirection.down,
+        stop_price=target_price,
+    )
+
+    if touch_first:
+        market.minutes = [
+            market.candle(
+                open=100, high=max(100, target_price), low=min(100, target_price)
+            )
+        ]
+        market.pass_minutes(15)
+        touched = read(api, symbol, target.order_id)
+        assert touched.status == OrderStatus.NEW
+        assert touched.triggered is True
+        market.price = target_price
+        assert read(api, symbol, target.order_id).status == OrderStatus.NEW
+
+    through = target_price + (1 if long else -1)
+    market.minutes.append(
+        market.candle(open=100, high=max(100, through), low=min(100, through))
+    )
+    market.pass_minutes(15)
+    filled = read(api, symbol, target.order_id)
+    assert filled.status == OrderStatus.FILLED
+    assert filled.avg_price == target_price
+    assert api.get_position(symbol) is None
+
+
 def test_the_stop_loss_fills_first_when_one_candle_reaches_both(market, symbol):
     api = SimulatedHyperliquidFutures()
     buy(api, symbol, 105)
