@@ -23,6 +23,8 @@ export interface Deal {
   margin_loan_id: number;
   total_interests: number;
   total_commissions: number;
+  /** Paper bots only: funding paid (negative) or received, in fiat. */
+  total_funding?: number;
 }
 
 export type ReversalPath = "source" | "recovery";

@@ -11,7 +11,7 @@ import {
   Title,
   VisuallyHidden,
 } from "@mantine/core";
-import { type FC } from "react";
+import { type FC, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { type Bot } from "../../features/bots/botInitialState";
 import { computeSingleBotProfit } from "../../features/bots/profits";
@@ -20,13 +20,21 @@ import { roundDecimals } from "../../utils/math";
 import { formatTimestamp, renderDuration } from "../../utils/time";
 
 type handleCallback = (id: string) => void;
-interface BotCardProps {
+type BotCardProps = {
   bot: Bot;
   botIndex?: number; // Selected bot index, this can be one of the selectedCards array
   selectedCards?: string[]; // Collection of selected cards
   handleSelection?: handleCallback;
   handleDelete?: handleCallback;
-}
+  /** Offered while the bot holds a trade. */
+  handleDeactivate?: handleCallback;
+  /** A read-only page for the bot, instead of the edit form. */
+  detailPath?: string;
+  /** Percent to show instead of the price change. */
+  profit?: number;
+  /** Extra rows of the card. */
+  children?: ReactNode;
+};
 
 /**
  * Dump component that displays bots
@@ -41,8 +49,12 @@ const BotCard: FC<BotCardProps> = ({
   selectedCards,
   handleSelection,
   handleDelete,
+  handleDeactivate,
+  detailPath,
+  profit,
+  children,
 }) => {
-  const botProfit = computeSingleBotProfit(bot);
+  const botProfit = profit ?? computeSingleBotProfit(bot);
 
   const navigate = useNavigate();
 
@@ -266,6 +278,8 @@ const BotCard: FC<BotCardProps> = ({
                 </Grid.Col>
               </Grid>
             )}
+
+            {children}
           </Stack>
         </Box>
       </Box>
@@ -281,9 +295,11 @@ const BotCard: FC<BotCardProps> = ({
         }}
       >
         <Button
-          title="Edit this bot"
+          title={detailPath ? "View this bot" : "Edit this bot"}
           onClick={() => {
-            if (bot.market_type === MarketType.FUTURES) {
+            if (detailPath) {
+              navigate(detailPath);
+            } else if (bot.market_type === MarketType.FUTURES) {
               navigate(`/bots/futures/edit/${bot.id}`, {
                 state: { bot: bot },
               });
@@ -296,30 +312,51 @@ const BotCard: FC<BotCardProps> = ({
           color="info"
           type="button"
         >
-          <i className="fa-solid fa-edit bot-edit-icon" />
+          <i
+            className={
+              detailPath ? "fa-solid fa-eye" : "fa-solid fa-edit bot-edit-icon"
+            }
+          />
         </Button>
 
-        <Button
-          onClick={() => handleSelection(bot.id)}
-          color="success"
-          type="button"
-        >
-          <i className="fa-solid fa-check" />
+        {handleSelection && (
+          <Button
+            onClick={() => handleSelection(bot.id)}
+            color="success"
+            type="button"
+          >
+            <i className="fa-solid fa-check" />
 
-          <VisuallyHidden>
-            {selectedIds.includes(bot.id) ? "Deselect" : "Select"}
-          </VisuallyHidden>
-        </Button>
+            <VisuallyHidden>
+              {selectedIds.includes(bot.id) ? "Deselect" : "Select"}
+            </VisuallyHidden>
+          </Button>
+        )}
 
-        <Button
-          onClick={() => handleDelete(bot.id)}
-          color="danger"
-          type="button"
-        >
-          <i className="fa-solid fa-trash" />
+        {handleDelete && (
+          <Button
+            onClick={() => handleDelete(bot.id)}
+            color="danger"
+            type="button"
+          >
+            <i className="fa-solid fa-trash" />
 
-          <VisuallyHidden>Delete</VisuallyHidden>
-        </Button>
+            <VisuallyHidden>Delete</VisuallyHidden>
+          </Button>
+        )}
+
+        {handleDeactivate &&
+          (bot.status === "active" || bot.status === "pending") && (
+            <Button
+              onClick={() => handleDeactivate(bot.id)}
+              color="danger"
+              type="button"
+            >
+              <i className="fa-solid fa-power-off" />
+
+              <VisuallyHidden>Deactivate</VisuallyHidden>
+            </Button>
+          )}
       </Group>
     </Card>
   );

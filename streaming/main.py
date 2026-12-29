@@ -44,12 +44,10 @@ def report_position_failure(bs: "BaseStreaming", symbol: str, failure: str) -> N
     if bot is not None:
         bs.bot_controller.update_logs(f"Streaming failed: {failure}", bot)
         message = f"<strong>{escape(bot.name)}</strong> {message}"
-        if bs.bot_page is not None:
-            dashboard = (
-                f"{bs.config.frontend_domain.rstrip('/')}/{bs.bot_page}/{bot.id}"
-            )
-            message += f'\n<a href="{escape(dashboard, quote=True)}">Dashboard</a>'
-    bs.telegram_delivery.send_once(message)
+        dashboard = f"{bs.config.frontend_domain.rstrip('/')}/{bs.bot_page}/{bot.id}"
+        message += f'\n<a href="{escape(dashboard, quote=True)}">Dashboard</a>'
+    if bs.alerts_enabled():
+        bs.telegram_delivery.send_once(message)
 
 
 def paper_streaming(live: "BaseStreaming") -> "PaperStreaming | None":

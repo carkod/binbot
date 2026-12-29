@@ -38,7 +38,11 @@ class BaseStreaming:
     # How a position sweep runs this set of bots; PaperStreaming overrides them.
     deal_class: type[FuturesPositionDeal] = FuturesPositionDeal
     alert_prefix = ""
-    bot_page: str | None = "bots/futures/edit"
+    bot_page = "bots/futures/edit"
+
+    def alerts_enabled(self) -> bool:
+        """Failures of live bots are always sent."""
+        return True
 
     def __init__(self) -> None:
         self.autotrade_crud: AutotradeCrud | PaperAutotradeCrud = AutotradeCrud()

@@ -1,22 +1,16 @@
-import json
 from time import time
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
 from sqlmodel import Session
 from pybinbot import (
     BotBase,
     BotUpdate,
     Status,
     BinbotErrors,
-    BinanceErrors,
     MarketType,
     EntryMode,
     ExchangeId,
-    HyperliquidErrors,
-    DealType,
-    OrderStatus,
 )
 from api.user.models.user import UserTokenData
 from pybinbot import (
@@ -27,35 +21,21 @@ from pybinbot import (
     BotModel,
     ErrorsRequestBody,
 )
-from api.databases.crud.bot_crud import BotEditRejected, BotTableCrud
+from api.bots.handlers import (
+    activate,
+    deactivate,
+    edit_configuration,
+    inactive_symbol_message,
+)
+from api.databases.crud.bot_crud import BotTableCrud
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.crud.grid_ladder_crud import GridLadderCrud
 from api.databases.utils import get_session
 from api.deals.gateway import DealGateway
-from api.deals.conditional_entry import ConditionalEntryStopped
-from api.databases.tables.bot_table import BotTable
-from api.databases.tables.symbol_table import SymbolTable
-from api.deals.futures.entry_pricing import EntryLiquidityError
-from kucoin_universal_sdk.model.common import RestError
 from api.user.services.auth import get_current_user
 from uuid import UUID
 
 bot_blueprint = APIRouter()
-
-
-def inactive_symbol_message(session: Session, pair: str) -> str | None:
-    """
-    Explain why a symbol cannot take a new trade, or None if it can.
-
-    Re-ingestion deactivates delisted, scheduled-for-delisting, pre-market and
-    closed contracts. Positions already open on them keep running; only new
-    entries are refused.
-    """
-    symbol = session.get(SymbolTable, pair)
-    if symbol is None or symbol.active:
-        return None
-    reason = f": {symbol.blacklist_reason}" if symbol.blacklist_reason else ""
-    return f"{pair} is not an active symbol and cannot open a new trade{reason}"
 
 
 @bot_blueprint.get("/bot", response_model=BotListResponse, tags=["bots"])
@@ -260,18 +240,7 @@ def edit_bot(
     The terminal sends a whole bot, so it still replaces everything it sends; a
     caller that sends only some fields no longer resets the rest to defaults.
     """
-    crud = BotTableCrud(session)
-    try:
-        updated_row = crud.update_configuration(bot_id, bot_item)
-    except ValidationError as error:
-        # A rule that spans fields, checked on the bot as it would be saved.
-        raise HTTPException(
-            status_code=422, detail=json.loads(error.json(include_url=False))
-        ) from None
-    except BotEditRejected as error:
-        raise HTTPException(status_code=422, detail=str(error)) from None
-    bot_model = BotModel.dump_from_table(updated_row)
-    return BotResponse(message="Successfully edited bot.", data=bot_model)
+    return edit_configuration(bot_id, bot_item, BotTableCrud(session))
 
 
 @bot_blueprint.delete("/bot", response_model=BotResponse, tags=["bots"])
@@ -291,67 +260,12 @@ def activate_bot(
     session: Session = Depends(get_session),
     _: UserTokenData = Depends(get_current_user),
 ):
-    crud = BotTableCrud(session)
-    bot_row = crud.get_one(bot_id=bot_id)
-    bot_model = BotModel.dump_from_table(bot_row)
-    # Bots are ephemeral: a completed trade is never reopened.
-    if bot_row.status == Status.completed:
-        return BotResponse(
-            message="Completed bots can't be reactivated; create a new bot.",
-            data=bot_model,
-            error=1,
-        )
-    # Before the deal is built: it looks the pair up on the configured exchange.
-    mismatch = AutotradeCrud(session).venue_mismatch(bot_row.exchange_id)
-    if mismatch:
-        crud.update_logs(log_message=mismatch, bot=bot_model)
-        return BotResponse(message=mismatch, data=bot_model, error=1)
-    deal_gateway = DealGateway(bot_model, db_table=BotTable)
-    # Activating an active or pending bot updates the trade it already has;
-    # any other status opens a new one, which an inactive symbol refuses.
-    if bot_row.status not in (Status.active, Status.pending):
-        inactive_reason = inactive_symbol_message(session, bot_row.pair)
-        if inactive_reason:
-            deal_gateway.update_logs(inactive_reason)
-            return BotResponse(message=inactive_reason, data=bot_model, error=1)
-    try:
-        activated_bot = deal_gateway.open_deal()
-        message = "Successfully activated bot."
-        if activated_bot.status == Status.pending:
-            message = "Entry order submitted; bot pending exchange fill."
-        elif bot_row.status == Status.active:
-            message = "Successfully updated bot."
-        for order in activated_bot.orders:
-            if (
-                order.deal_type == DealType.take_profit
-                and order.status == OrderStatus.NEW
-                and str(order.order_id) == f"pending:{order.client_oid}"
-                and (
-                    activated_bot.trailing
-                    or activated_bot.take_profit <= 0
-                    or order.stop_price != activated_bot.deal.take_profit_price
-                )
-            ):
-                return BotResponse(
-                    message="Stop-loss updates applied; take-profit change is deferred until acknowledgement resolves. Activate again after order_updates.",
-                    data=activated_bot,
-                    error=1,
-                )
-        return BotResponse(message=message, data=activated_bot)
-    except ConditionalEntryStopped as e:
-        return BotResponse(message=str(e), data=deal_gateway.deal.active_bot, error=1)
-    except EntryLiquidityError as e:
-        updated_bot = BotModel.dump_from_table(BotTableCrud().get_one(bot_id=bot_id))
-        return BotResponse(message=str(e), data=updated_bot, error=1)
-    except (BinbotErrors, BinanceErrors, RestError, HyperliquidErrors) as e:
-        if bot_model.entry_mode == EntryMode.conditional_limit:
-            current_bot = deal_gateway.deal.active_bot
-            if current_bot.logs and current_bot.logs[-1].partition("] ")[2] == (
-                f"Conditional entry deferred: {e}"
-            ):
-                return BotResponse(message=str(e), data=current_bot, error=1)
-        deal_gateway.update_logs(str(e))
-        return BotResponse(message=str(e), data=bot_model, error=1)
+    return activate(
+        bot_id,
+        crud=BotTableCrud(session),
+        gateway_class=DealGateway,
+        session=session,
+    )
 
 
 @bot_blueprint.post(
@@ -371,24 +285,12 @@ def deactivate_bot(
         - Panic close. We need to cut loses, this is the drastic measure that will stop everything and deposses the asset
         - Algorithmic close. A Binquant strategy has decided to close due to market conditions or rules
     """
-    crud = BotTableCrud(session)
-    bot_row = crud.get_one(bot_id=bot_id)
-    if not isinstance(bot_row, BotTable):
-        return BotResponse(message="Invalid bot data.", error=1)
-
-    bot_model = BotModel.dump_from_table(bot_row)
-    mismatch = AutotradeCrud(session).venue_mismatch(bot_row.exchange_id)
-    if mismatch:
-        return BotResponse(message=mismatch, data=bot_model, error=1)
-    deal_gateway = DealGateway(bot_model, db_table=BotTable)
-    try:
-        deactivated_bot = deal_gateway.deactivation(algorithmic_close=algorithmic_close)
-        return BotResponse(
-            message="Successfully triggered panic sell! Bot deactivated.",
-            data=deactivated_bot,
-        )
-    except BinbotErrors as e:
-        return BotResponse(message=e.message, data=bot_model, error=1)
+    return deactivate(
+        bot_id,
+        algorithmic_close=algorithmic_close,
+        crud=BotTableCrud(session),
+        gateway_class=DealGateway,
+    )
 
 
 @bot_blueprint.post("/bot/errors/{bot_id}", response_model=BotResponse, tags=["bots"])
