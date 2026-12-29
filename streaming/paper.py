@@ -18,8 +18,7 @@ from streaming.base import BaseStreaming
 class PaperStreaming(BaseStreaming):
     deal_class = SimulatedPositionDeal
     alert_prefix = "[PAPER] "
-    # The terminal has no paper bot page yet.
-    bot_page = None
+    bot_page = "paper-trading"
 
     def __init__(self, live: BaseStreaming) -> None:
         if not isinstance(live.futures_api, HyperliquidFutures):
@@ -39,6 +38,10 @@ class PaperStreaming(BaseStreaming):
         self.bot_controller = PaperBotCrud(runtime_only=True)
         self.active_grid_ladder_pairs = []
         self.active_bot_pairs = self.get_all_active_pairs()
+
+    def alerts_enabled(self) -> bool:
+        """Read now, so that the switch applies without a restart."""
+        return self.autotrade_crud.get_settings().telegram_signals
 
     def current_quote(self, symbol: str) -> tuple[float, int]:
         """The sweep's mid and when it was read, else the exchange ticker."""

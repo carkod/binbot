@@ -1,7 +1,6 @@
 import logging
 from decimal import ROUND_DOWN, Decimal
 from time import time
-from typing import Type
 from uuid import uuid4
 
 from pybinbot import (
@@ -33,7 +32,6 @@ from api.databases.crud.autotrade_crud import AutotradeCrud, PaperAutotradeCrud
 from api.databases.crud.bot_crud import BotTableCrud
 from api.databases.crud.paper_bot_crud import PaperBotCrud
 from api.databases.crud.symbols_crud import SymbolsCrud
-from api.databases.tables.bot_table import BotTable
 from api.exchange_apis.futures_exchange import futures_exchange, same_client_oid
 from api.exchange_apis.kucoin.deals.base import KucoinBaseBalance
 
@@ -85,7 +83,6 @@ class ProtectiveOrders(KucoinBaseBalance):
     def __init__(
         self,
         bot: BotModel,
-        db_table: Type[BotTable] = BotTable,
         futures_api: FuturesExchange | None = None,
         controller: BotTableCrud | PaperBotCrud | None = None,
         symbols_crud: SymbolsCrud | None = None,
@@ -93,7 +90,6 @@ class ProtectiveOrders(KucoinBaseBalance):
     ) -> None:
         super().__init__()
         self.active_bot = bot
-        self.db_table = db_table
         self.futures_api = futures_api or futures_exchange(
             ExchangeId(self.autotrade_settings.exchange_id), self.config
         )

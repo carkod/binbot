@@ -41,6 +41,7 @@ from api.deals.futures.futures_deal import FuturesPositionDeal
 from api.deals.futures.simulated_deal import SimulatedPositionDeal
 from api.exchange_apis.simulated.hyperliquid import SimulatedHyperliquidFutures
 from streaming.base import BaseStreaming
+from streaming.main import report_position_failure
 from streaming.market_feed import MarketFeed
 from streaming.paper import PaperStreaming
 from streaming.position_manager import PositionManager
@@ -497,3 +498,19 @@ def test_paper_trading_needs_hyperliquid_as_the_live_exchange():
 
     with pytest.raises(NotImplementedError, match="Hyperliquid"):
         PaperStreaming(live)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_paper_failure_alerts_follow_the_saved_paper_switch(enabled):
+    paper: Any = object.__new__(PaperStreaming)
+    paper.autotrade_crud = Mock()
+    paper.autotrade_crud.get_settings.return_value = SimpleNamespace(
+        telegram_signals=enabled
+    )
+    paper.bot_controller = Mock()
+    paper.telegram_delivery = Mock()
+    paper.get_current_bot = Mock(return_value=None)
+
+    report_position_failure(paper, "SOLUSDCM", "boom")
+
+    assert paper.telegram_delivery.send_once.called is enabled

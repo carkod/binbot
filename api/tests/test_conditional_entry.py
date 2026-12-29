@@ -835,7 +835,12 @@ def test_activation_returns_current_conditional_failure_logs_without_double_logg
     loaded_bot = execution.active_bot.model_copy(deep=True)
     monkeypatch.setattr(
         "api.bots.routes.BotTableCrud",
-        lambda _session: SimpleNamespace(get_one=lambda **kwargs: loaded_bot),
+        lambda _session: SimpleNamespace(
+            get_one=lambda **kwargs: loaded_bot,
+            settings_crud=lambda _session: SimpleNamespace(
+                venue_mismatch=lambda _exchange: None
+            ),
+        ),
     )
     monkeypatch.setattr(BotModel, "dump_from_table", staticmethod(lambda row: row))
     gateway = SimpleNamespace(
@@ -844,10 +849,6 @@ def test_activation_returns_current_conditional_failure_logs_without_double_logg
         update_logs=Mock(),
     )
     monkeypatch.setattr("api.bots.routes.DealGateway", lambda *args, **kwargs: gateway)
-    monkeypatch.setattr(
-        "api.bots.routes.AutotradeCrud",
-        lambda _session: SimpleNamespace(venue_mismatch=lambda _exchange: None),
-    )
 
     with Session() as session:
         response = activate_bot(str(loaded_bot.id), session=session)

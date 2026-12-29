@@ -477,15 +477,27 @@ class BotCrudBase[
             ).first()
             if bot_row is None or bot_row.status == Status.closed:
                 raise BinbotErrors("Bot not found")
-            entry_fields = {"entry_mode", "entry_price", "entry_expires_at"}
-            if bot_row.deal.entry_client_oid is not None or bot_row.orders:
-                if any(
-                    field in sent and getattr(update, field) != getattr(bot_row, field)
-                    for field in entry_fields
-                ):
-                    raise BotEditRejected(
-                        "Entry settings cannot change after order submission"
-                    )
+            changed = {
+                field
+                for field in sent & self.bot_table.model_fields.keys()
+                if getattr(update, field) != getattr(bot_row, field)
+            }
+            ordered = bot_row.deal.entry_client_oid is not None or bool(bot_row.orders)
+            if ordered and changed & {"entry_mode", "entry_price", "entry_expires_at"}:
+                raise BotEditRejected(
+                    "Entry settings cannot change after order submission"
+                )
+            # The orders and position stay on the market they were opened on, so
+            # a bot that moved away would leave them unmanaged.
+            # A pending bot counts as open before it sends an order: a pair
+            # change could give one pair two open bots.
+            if (ordered or bot_row.status in ACTIVE_BOT_STATUSES) and changed & {
+                "pair",
+                "market_type",
+            }:
+                raise BotEditRejected(
+                    "The pair and market cannot change after the trade starts"
+                )
             saved = BotModel.dump_from_table(bot_row).model_dump()
             merged = BotBase.model_validate(
                 {**saved, **update.model_dump(include=sent)}

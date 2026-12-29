@@ -104,6 +104,35 @@ export function computeSingleBotProfit(
   return roundDecimals(profitChange, 2);
 }
 
+/**
+ * PnL of a closed futures position in fiat and as a percent of its entry
+ * value, after fees and funding. Leverage does not change it. Quantities are
+ * in the coin, as on Hyperliquid (contract multiplier 1).
+ */
+export function computeNetPnl(bot: Bot) {
+  const {
+    opening_price,
+    closing_price,
+    closing_qty,
+    total_commissions,
+    total_funding = 0,
+  } = bot.deal;
+
+  if (!opening_price || !closing_price || !closing_qty) return null;
+
+  const direction = bot.position === BotPosition.SHORT ? -1 : 1;
+
+  const amount =
+    direction * (closing_price - opening_price) * closing_qty -
+    total_commissions +
+    total_funding;
+
+  return {
+    amount,
+    percent: roundDecimals((amount / (opening_price * closing_qty)) * 100, 2),
+  };
+}
+
 /** Sum of each bot's card profit (`computeSingleBotProfit`), ignoring position size. */
 export function computeTotalProfit(bots: Bot[] = []) {
   const totalProfit = bots.reduce(

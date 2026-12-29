@@ -7,6 +7,8 @@ import FuturesBotDetail from "./pages/FuturesBotDetail";
 import GridLadderDetail from "./pages/GridLadderDetail";
 import GridLaddersPage from "./pages/GridLadders";
 import NotFound from "./pages/NotFound";
+import PaperBotDetail from "./pages/PaperBotDetail";
+import PaperTradingPage from "./pages/PaperTrading";
 import StrategiesPage from "./pages/Strategies";
 import SymbolsPage from "./pages/Symbols";
 import UserFormPage from "./pages/UserForm";
@@ -102,6 +104,24 @@ export const routes: AppRoute[] = [
     element: <AutotradePage />,
     id: "autotrade",
     nav: true,
+  },
+  {
+    path: "paper-trading",
+    link: "/paper-trading",
+    icon: "fas fa-flask",
+    name: "Paper Trading",
+    element: <PaperTradingPage />,
+    id: "paper-trading",
+    nav: true,
+  },
+  {
+    path: "paper-trading/:id",
+    link: "/paper-trading/:id",
+    icon: undefined,
+    name: "View Paper Bot",
+    element: <PaperBotDetail />,
+    id: "paper-bot-detail",
+    nav: false,
   },
   {
     path: "strategies",
