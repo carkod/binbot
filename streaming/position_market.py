@@ -82,16 +82,15 @@ class PositionMarket:
     ) -> tuple[list, list]:
         """
         Converts raw klines to DataFrames for indicator calculations.
+        Candles come from the sweep's shared market feed.
         """
         market_interval = interval or self.base_streaming.interval
-        # Get klines from the appropriate exchange
-        self.klines = self.api.get_ui_klines(
-            symbol=self.market_symbol,
-            interval=str(market_interval.value),
-        )
-        self.btc_klines = self.base_streaming.benchmark_api.get_ui_klines(
-            symbol=self.base_streaming.benchmark_symbol,
-            interval=market_interval.value,
+        market_feed = self.base_streaming.market_feed
+        self.klines = market_feed.klines(self.api, self.market_symbol, market_interval)
+        self.btc_klines = market_feed.klines(
+            self.base_streaming.benchmark_api,
+            self.base_streaming.benchmark_symbol,
+            market_interval,
         )
 
         raw_candles = Candles(

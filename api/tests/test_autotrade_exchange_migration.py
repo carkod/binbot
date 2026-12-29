@@ -28,7 +28,7 @@ def test_settings_can_store_hyperliquid_on_postgres(monkeypatch, already_migrate
         pytest.skip("Set TEST_POSTGRES_URL to run PostgreSQL enum migration tests")
     schema = f"autotrade_exchange_{uuid4().hex}"
     engine = create_engine(url)
-    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+    with engine.connect() as conn:
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))
         try:
             conn.execute(text(f'SET search_path TO "{schema}"'))
@@ -38,14 +38,18 @@ def test_settings_can_store_hyperliquid_on_postgres(monkeypatch, already_migrate
             conn.execute(text(f"CREATE TYPE exchangeid AS ENUM ({values})"))
             conn.execute(text("CREATE TABLE settings (exchange_id exchangeid)"))
             conn.execute(text("INSERT INTO settings VALUES ('KUCOIN')"))
-            monkeypatch.setattr(
-                migration, "op", Operations(MigrationContext.configure(conn))
-            )
-            migration.upgrade()
-            migration.upgrade()
-            conn.execute(text("UPDATE settings SET exchange_id = 'HYPERLIQUID'"))
+            conn.commit()
+            # As the runner does it: Alembic owns the transaction.
+            context = MigrationContext.configure(conn)
+            monkeypatch.setattr(migration, "op", Operations(context))
+            with context.begin_transaction():
+                migration.upgrade()
+                migration.upgrade()
+                conn.execute(text("UPDATE settings SET exchange_id = 'HYPERLIQUID'"))
             stored = conn.execute(text("SELECT exchange_id::text FROM settings"))
             assert stored.scalar_one() == "HYPERLIQUID"
         finally:
+            conn.rollback()
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+            conn.commit()
     engine.dispose()

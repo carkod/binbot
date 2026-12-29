@@ -20,6 +20,7 @@ from pybinbot.models.deal import ConditionalCloseOrder
 from streaming.lifecycle import Lifecycle
 from streaming.base import BaseStreaming
 from streaming.futures_position import FuturesPosition
+from streaming.market_feed import MarketFeed
 from tests.test_kucoin_futures_stop_loss import _exchange_order
 from tests.test_kucoin_futures_take_profit import (
     _take_profit_deal,
@@ -383,6 +384,7 @@ def test_stop_fill_read_after_a_history_miss_still_starts_recovery(monkeypatch):
                 interval=SimpleNamespace(get_ms=lambda: 900000),
                 exchange=ExchangeId.KUCOIN,
                 futures_api=api,
+                market_feed=MarketFeed(hyperliquid=None),
                 symbols_crud=SimpleNamespace(get_symbol=lambda _: deal.symbol_info),
             ),
         ),

@@ -2,6 +2,7 @@ from pybinbot import (
     BotModel,
     ExchangeId,
     FuturesExchange,
+    HyperliquidFutures,
     KucoinApi,
     KucoinKlineIntervals,
     MarketType,
@@ -18,6 +19,7 @@ from api.databases.utils import get_db_session
 from api.exchange_apis.futures_exchange import futures_exchange
 from api.tools.config import Config
 from streaming.kucoin_rate_limiter import KucoinRateLimiter
+from streaming.market_feed import MarketFeed
 from streaming.swing_protection import SwingProtectionFeed
 
 
@@ -69,6 +71,11 @@ class BaseStreaming:
         else:
             self.benchmark_api = self.futures_api
             self.benchmark_symbol = "BTC"
+        self.market_feed = MarketFeed(
+            hyperliquid=self.futures_api
+            if isinstance(self.futures_api, HyperliquidFutures)
+            else None
+        )
 
         self.interval = KucoinKlineIntervals.FIFTEEN_MINUTES
 
