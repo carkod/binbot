@@ -14,12 +14,19 @@ from pybinbot import (
     MarketBreadthSeries,
     MarketType,
     Position,
+    Status,
 )
 from pybinbot.strategy.swing_protection import SwingProtection
 
 from streaming.context_evaluator import LifecycleContextEvaluator, LifecycleEvaluation
 from streaming.lifecycle import Lifecycle
-from streaming.strategies.base import LifecycleContext, LifecycleExitKind
+from streaming.strategies.base import (
+    LifecycleContext,
+    LifecycleExitIntent,
+    LifecycleExitKind,
+    LifecyclePolicy,
+    LifecycleSignal,
+)
 from streaming.strategies.top_gainer_short import TopGainerShortLifecycleStrategy
 
 INTERVAL_MS = 15 * 60 * 1000
@@ -368,3 +375,246 @@ def test_top_gainer_short_does_not_invent_crossings_from_invalid_history(case):
         TopGainerShortLifecycleStrategy().signal(replace(context, df=frame)).exit_intent
         is None
     )
+
+
+def _trailing_lifecycle(position: Position, ticker: float) -> Any:
+    """A bot whose trail has not armed: entry 100, trigger 5% beyond it."""
+    direction = 1 if position == Position.long else -1
+    bot = BotModel(
+        pair="SOL",
+        market_type=MarketType.FUTURES,
+        position=position,
+        status=Status.active,
+        trailing=True,
+        trailing_profit=5,
+        trailing_deviation=2,
+        deal=DealModel(opening_price=100, stop_loss_price=100 - 4 * direction),
+    )
+    lifecycle = cast(Any, Lifecycle.__new__(Lifecycle))
+    lifecycle.execution = Mock(
+        active_bot=bot,
+        price_precision=2,
+        exchange_symbol="SOL",
+        contract_spec=types.SimpleNamespace(tick_size=0.01),
+    )
+    lifecycle.execution._direction_multiplier.return_value = direction
+    lifecycle.execution.last_trailing_stop_replace_ts_ms.return_value = None
+    lifecycle.execution.futures_api.get_ticker_price.return_value = ticker
+    return lifecycle
+
+
+@pytest.mark.parametrize(
+    "position,sweep_price,ticker",
+    [(Position.long, 108.0, 104.0), (Position.short, 92.0, 96.0)],
+)
+def test_a_stale_sweep_price_never_replaces_the_live_stop(
+    position, sweep_price, ticker
+):
+    lifecycle = _trailing_lifecycle(position, ticker)
+    bot = lifecycle.execution.active_bot
+    stop = bot.deal.stop_loss_price
+
+    lifecycle.execute_trailing(sweep_price)
+
+    lifecycle.execution.place_trailing_stop_loss.assert_not_called()
+    assert bot.deal.stop_loss_price == stop
+
+
+@pytest.mark.parametrize(
+    "position,sweep_price,ticker,stop",
+    [(Position.long, 108.0, 106.0, 103.88), (Position.short, 92.0, 94.0, 95.88)],
+)
+def test_the_new_trailing_stop_is_measured_from_a_fresh_price(
+    position, sweep_price, ticker, stop
+):
+    lifecycle = _trailing_lifecycle(position, ticker)
+
+    lifecycle.execute_trailing(sweep_price)
+
+    lifecycle.execution.futures_api.get_ticker_price.assert_called_once_with("SOL")
+    lifecycle.execution.place_trailing_stop_loss.assert_called_once_with()
+    assert lifecycle.execution.active_bot.deal.stop_loss_price == stop
+
+
+def test_no_price_is_read_while_the_stop_stays_put():
+    lifecycle = _trailing_lifecycle(Position.long, ticker=104.0)
+
+    lifecycle.execute_trailing(104.0)
+
+    lifecycle.execution.futures_api.get_ticker_price.assert_not_called()
+
+
+def _closing_lifecycle(ticker: float, *, held_days: float) -> Any:
+    """A long bought at 100, ready for one exit decision."""
+    bot = BotModel(
+        pair="SOL",
+        market_type=MarketType.FUTURES,
+        position=Position.long,
+        status=Status.active,
+        deal=DealModel(
+            opening_price=100,
+            opening_timestamp=int((time() - held_days * 24 * 60 * 60) * 1000),
+            stop_loss_price=90,
+        ),
+    )
+    lifecycle = cast(Any, Lifecycle.__new__(Lifecycle))
+    lifecycle.klines = []
+    lifecycle.execution = Mock(active_bot=bot, price_precision=2, exchange_symbol="SOL")
+    lifecycle.execution._direction_multiplier.return_value = 1
+    lifecycle.execution._is_recovery_bot.return_value = False
+    lifecycle.execution.awaiting_close_confirmation.return_value = False
+    lifecycle.execution.futures_api.get_ticker_price.return_value = ticker
+    lifecycle.execute_stop_loss = Mock(return_value=None)
+    lifecycle.execute_trailing = Mock()
+    lifecycle._apply_strategy_signal = Mock()
+    return lifecycle
+
+
+@pytest.mark.parametrize("ticker,closes", [(103.0, False), (100.2, True)])
+def test_a_stale_position_closes_only_when_a_fresh_price_confirms_it(ticker, closes):
+    lifecycle = _closing_lifecycle(ticker, held_days=2)
+    lifecycle._evaluate_strategy = Mock(
+        return_value=LifecycleEvaluation(
+            policy=LifecyclePolicy(stale_position_close_enabled=True),
+            signal=LifecycleSignal(),
+        )
+    )
+
+    # The sweep's price, 100.5, is inside the stale range.
+    lifecycle.exit(100.5)
+
+    assert lifecycle.execution.close_all.called is closes
+
+
+@pytest.mark.parametrize("market_only", [True, False])
+@pytest.mark.parametrize("ticker,closes", [(105.0, False), (99.0, True)])
+def test_a_strategy_exit_needs_a_fresh_price_to_agree(ticker, closes, market_only):
+    lifecycle = _closing_lifecycle(ticker, held_days=0)
+
+    def evaluate(*, current_price: float, **_: Any) -> LifecycleEvaluation:
+        intent = (
+            LifecycleExitIntent(
+                kind=LifecycleExitKind.algorithmic_close,
+                log_message="exit",
+                market_only=market_only,
+            )
+            if current_price < 101
+            else None
+        )
+        return LifecycleEvaluation(
+            policy=LifecyclePolicy(strategy_exit_before_sizing=True),
+            signal=LifecycleSignal(exit_intent=intent),
+        )
+
+    lifecycle._evaluate_strategy = evaluate
+
+    lifecycle.exit(100.0)
+
+    assert lifecycle.execution.close_all.called is closes
+
+
+def test_no_price_is_read_when_nothing_would_close():
+    lifecycle = _closing_lifecycle(100.0, held_days=0)
+    lifecycle._evaluate_strategy = Mock(
+        return_value=LifecycleEvaluation(
+            policy=LifecyclePolicy(), signal=LifecycleSignal()
+        )
+    )
+
+    lifecycle.exit(100.0)
+
+    lifecycle.execution.futures_api.get_ticker_price.assert_not_called()
+
+
+def _swing_short_lifecycle(ticker: float) -> Any:
+    """A top gainer short entered at 110 with an armed stop at 105, and a
+    confirmed swing stop at 97 above the sweep's price of 95."""
+    now_ms = int(time() * 1000)
+    bot = BotModel(
+        pair="SOL",
+        name="top_gainer_short",
+        market_type=MarketType.FUTURES,
+        position=Position.short,
+        status=Status.active,
+        stop_loss=2,
+        trailing=True,
+        trailing_profit=4.5,
+        trailing_deviation=4.5,
+        deal=DealModel(
+            opening_price=110,
+            opening_timestamp=now_ms - 2 * 60 * 60 * 1000,
+            stop_loss_price=105,
+        ),
+    )
+    lifecycle = cast(Any, Lifecycle.__new__(Lifecycle))
+    lifecycle.klines = []
+    lifecycle.df = DataFrame()
+    lifecycle.btc_df = DataFrame()
+    lifecycle.bb_metrics = None
+    lifecycle.interval_ms = INTERVAL_MS
+    lifecycle.context_evaluator = LifecycleContextEvaluator()
+
+    def protect(*, reference_price: float, **_: Any) -> SwingProtection:
+        return SwingProtection(
+            interval_minutes=5,
+            swing_open_time_ms=now_ms - 60 * 60 * 1000,
+            confirmation_time_ms=now_ms - 1,
+            stop_price=97.0,
+            distance_pct=(97 / reference_price - 1) * 100,
+            candle_range_pct=1.0,
+        )
+
+    lifecycle.base_streaming = types.SimpleNamespace(
+        swing_protection_feed=types.SimpleNamespace(resolve=protect)
+    )
+    lifecycle.execution = Mock(active_bot=bot, price_precision=2, exchange_symbol="SOL")
+    lifecycle.execution.open_deal.return_value = bot
+    lifecycle.execution._direction_multiplier.return_value = -1
+    lifecycle.execution._is_recovery_bot.return_value = False
+    lifecycle.execution.awaiting_close_confirmation.return_value = False
+    lifecycle.execution.futures_api.get_ticker_price.return_value = ticker
+    lifecycle.execute_stop_loss = Mock(return_value=None)
+    lifecycle.execute_trailing = Mock()
+    return lifecycle
+
+
+# 98 has passed the swing stop; 96.8 leaves it closer than 0.5%.
+@pytest.mark.parametrize("ticker", [98.0, 96.8])
+def test_a_rejected_swing_keeps_the_configuration_and_the_exchange_stop(ticker):
+    lifecycle = _swing_short_lifecycle(ticker)
+
+    lifecycle.exit(95.0)
+
+    bot = lifecycle.execution.active_bot
+    assert bot.trailing_deviation == 4.5
+    assert bot.deal.stop_loss_price == 105
+    # Reactivation could tighten the exchange stop with the swing's deviation.
+    lifecycle.execution.open_deal.assert_not_called()
+    lifecycle.execution.place_trailing_stop_loss.assert_not_called()
+
+
+def test_an_accepted_swing_takes_its_deviation_from_the_fresh_price():
+    lifecycle = _swing_short_lifecycle(95.5)
+
+    lifecycle.exit(95.0)
+
+    bot = lifecycle.execution.active_bot
+    assert bot.deal.stop_loss_price == 97.0
+    assert bot.trailing_deviation == pytest.approx((97 / 95.5 - 1) * 100)
+    lifecycle.execution.place_trailing_stop_loss.assert_called_once_with()
+
+
+def test_a_cooldown_that_ends_during_the_check_still_needs_a_fresh_price():
+    lifecycle = _trailing_lifecycle(Position.long, ticker=110.0)
+    bot = lifecycle.execution.active_bot
+    bot.deal.stop_loss_price = 105
+    # On cooldown at the first check, off it at any later one.
+    lifecycle.execution.last_trailing_stop_replace_ts_ms.side_effect = [
+        int(time() * 1000),
+        None,
+    ]
+
+    lifecycle.execute_trailing(114.0)
+
+    lifecycle.execution.place_trailing_stop_loss.assert_not_called()
+    assert bot.deal.stop_loss_price == 105

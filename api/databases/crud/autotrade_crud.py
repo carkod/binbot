@@ -1,6 +1,7 @@
 import logging
 from api.databases.tables.autotrade_table import (
     AutotradeTable,
+    PaperAutotradeTable,
     SettingsDocument,
 )
 from api.databases.tables.bot_table import BotTable
@@ -33,10 +34,17 @@ OPEN_LADDER_STATUSES = (
 )
 
 
-class AutotradeCrud:
+class AutotradeCrudBase[Settings: SettingsDocument]:
     """
-    Database operations for Autotrade settings
+    Database operations for one autotrade settings table.
+
+    AutotradeCrud reads the live settings, PaperAutotradeCrud the paper
+    trading settings. Each subclass names its table and the exchanges its
+    bots can trade on.
     """
+
+    settings_table: type[Settings]
+    supported_exchanges: tuple[ExchangeId, ...]
 
     def __init__(
         self,
@@ -48,8 +56,10 @@ class AutotradeCrud:
         self.document_id = document_id
         self._external_session = session
 
-    def get_settings(self) -> AutotradeTable:
-        statement = select(AutotradeTable).where(AutotradeTable.id == self.document_id)
+    def get_settings(self) -> Settings:
+        statement = select(self.settings_table).where(
+            self.settings_table.id == self.document_id
+        )
 
         with get_db_session(self._external_session) as s:
             results = s.exec(statement)
@@ -61,31 +71,31 @@ class AutotradeCrud:
             s.expunge(settings)
             return settings
 
-    @staticmethod
-    def validate_new_values(update_data: dict) -> None:
-        """Refuse an exchange that binbot cannot trade on. Only values that
-        the request sets are checked. The fiat needs no check here:
+    @classmethod
+    def validate_new_values(cls, update_data: dict) -> None:
+        """Refuse an exchange that these bots cannot trade on. Only values
+        that the request sets are checked. The fiat needs no check here:
         AutotradeSettingsSchema only accepts a FiatCurrency.
         """
         if (
             "exchange_id" in update_data
-            and ExchangeId(update_data["exchange_id"]) not in AUTOTRADE_EXCHANGES
+            and ExchangeId(update_data["exchange_id"]) not in cls.supported_exchanges
         ):
             raise BinbotErrors(
                 f"Autotrade on {ExchangeId(update_data['exchange_id']).value} is not "
                 "supported yet; use one of "
-                f"{', '.join(exchange.value for exchange in AUTOTRADE_EXCHANGES)}"
+                f"{', '.join(exchange.value for exchange in cls.supported_exchanges)}"
             )
 
-    def edit_settings(self, data: AutotradeSettingsSchema) -> SettingsDocument:
+    def edit_settings(self, data: AutotradeSettingsSchema) -> Settings:
         """
         Edit autotrade settings based on document_id.
         """
-        settings_data = AutotradeTable.model_validate(data)
+        settings_data = self.settings_table.model_validate(data)
         update_data = data.model_dump(include=data.model_fields_set)
         self.validate_new_values(update_data)
         with get_db_session(self._external_session) as s:
-            settings = s.get(AutotradeTable, settings_data.id)
+            settings = s.get(self.settings_table, settings_data.id)
 
             assert settings is not None, (
                 f"No autotrade settings found for id {self.document_id}"
@@ -177,3 +187,25 @@ class AutotradeCrud:
     def get_fiat(self):
         data = self.get_settings()
         return data.fiat
+
+
+class AutotradeCrud(AutotradeCrudBase[AutotradeTable]):
+    """
+    Database operations for the live autotrade settings
+    """
+
+    settings_table = AutotradeTable
+    supported_exchanges = AUTOTRADE_EXCHANGES
+
+
+class PaperAutotradeCrud(AutotradeCrudBase[PaperAutotradeTable]):
+    """
+    Database operations for the paper trading autotrade settings.
+
+    Paper bots trade Hyperliquid futures against a simulated exchange, so
+    Hyperliquid is the only exchange; its row is created with it, and so
+    the exchange never changes.
+    """
+
+    settings_table = PaperAutotradeTable
+    supported_exchanges = (ExchangeId.HYPERLIQUID,)

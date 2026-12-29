@@ -2,7 +2,7 @@ from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
-from pybinbot import ExchangeId, KucoinKlineIntervals
+from pybinbot import ExchangeId, HyperliquidFutures, KucoinKlineIntervals
 
 from api.databases.tables.autotrade_table import AutotradeTable
 from streaming.base import BaseStreaming
@@ -52,6 +52,8 @@ def test_streaming_uses_configured_fiat_and_processes_registered_positions(
     assert streaming.interval == KucoinKlineIntervals.FIFTEEN_MINUTES
     assert set(streaming.active_bot_pairs) == {f"SOL{fiat}", f"ETH{fiat}"}
     assert streaming.active_grid_ladder_pairs == [f"ETH{fiat}", f"SOL{fiat}"]
+    # KuCoin has no all-mids read, so its candles are read every sweep.
+    assert streaming.market_feed.hyperliquid is None
 
 
 @pytest.mark.parametrize("entrypoint", [BaseStreaming, load_contracts])
@@ -83,7 +85,7 @@ def test_hyperliquid_streaming_trades_and_benchmarks_on_hyperliquid(monkeypatch,
     monkeypatch.setattr(
         "streaming.base.AutotradeCrud.get_settings", lambda self: settings
     )
-    hyperliquid = Mock()
+    hyperliquid = Mock(spec=HyperliquidFutures)
     factory = Mock(return_value=hyperliquid)
     for name in ("Config", "TelegramDelivery", "KucoinApi", "SymbolsCrud"):
         monkeypatch.setattr(f"streaming.base.{name}", Mock())
@@ -103,6 +105,8 @@ def test_hyperliquid_streaming_trades_and_benchmarks_on_hyperliquid(monkeypatch,
     # BTC candles come from Hyperliquid's own BTC contract.
     assert streaming.benchmark_api is hyperliquid
     assert streaming.benchmark_symbol == "BTC"
+    # Hyperliquid mids keep the shared candles current between reads.
+    assert streaming.market_feed.hyperliquid is hyperliquid
 
 
 @pytest.mark.parametrize(

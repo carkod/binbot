@@ -97,11 +97,12 @@ This separation gives us the flexibility to release API changes independently of
 
 ### PostgreSQL table relationships
 
-This diagram is a snapshot from before CVD history was added. The current schema
-is defined by the [SQLModel tables](../api/databases/tables/) and
+The schema is defined by the [SQLModel tables](../api/databases/tables/) and
 [Alembic migrations](../api/alembic/versions/). The diagram shows key columns
 only. A line represents a declared foreign key; `o` means the relationship is
-optional and a crow's foot means many rows are allowed.
+optional and a crow's foot means many rows are allowed. The diagram source is
+[database-schema.mmd](assets/database-schema.mmd); the command to generate the
+image again is in that file.
 
 ![PostgreSQL tables and their declared foreign-key relationships](assets/database-schema.png)
 
@@ -110,9 +111,15 @@ The two links between `bot` and `recovery_bot_table` use different foreign keys:
 `recovery_bot_table.source_bot_id` points back to a source bot. Both columns are
 nullable and unique. `bot.deal_id` is nullable but is **not** unique in the
 database, even though the ORM treats the deal as a single object. Symbols in
-signals, bots, grid ladders, and market samples are strings, not foreign keys to
+bots, grid ladders, and market samples are strings, not foreign keys to
 `symbol`. Likewise, `grid_order.exchange_order_id` is an exchange identifier,
 not a foreign key to `exchange_order`.
+
+The paper trading tables `paper_bot`, `paper_deal`, `paper_order` and
+`paper_autotrade` share their columns with `bot`, `deal`, `exchange_order` and
+`autotrade` through common base classes. `paper_deal` adds `total_funding`.
+Paper bots have no recovery, so `paper_bot` has no `recovery_mode_id`. No
+foreign key joins a paper table to a live table.
 
 ### Table usage
 
@@ -121,11 +128,13 @@ brochure site, and shared `pybinbot` client are listed below:
 
 | Tables | Current use |
 | --- | --- |
-| `bot`, `deal`, `exchange_order`, `recovery_bot_table`, `signals` | Trading state, orders, recovery, and signal history. |
+| `bot`, `deal`, `exchange_order`, `recovery_bot_table` | Trading state, orders, and recovery. |
+| `paper_bot`, `paper_deal`, `paper_order`, `paper_autotrade` | Paper trading bots, simulated orders, and paper settings. Kept apart from live trading. |
 | `grid_ladder`, `grid_level`, `grid_order` | Grid trading lifecycle and order tracking. |
 | `symbol`, `symbol_exchange`, `autotrade` | Exchange symbol metadata and trading settings. |
 | `consolidated_balances`, `balances` | Scheduled balance snapshots and portfolio history. |
 | `market_breadth`, `top_gainers_losers_series`, `futures_price_sample` | Market breadth for binquant strategies; hourly ranking timestamps and full registered-futures price snapshots for the dashboard's seven-day gain/loss trend; price samples also support fastest movers. |
 | `cvd_bucket` | Per-contract CVD minutes. See [stored CVD](market-cvd.md#storage-and-recovery). |
+| `weekly_report_table` | Weekly market reports. |
 | `binbot_user`, `inquirytable` | Authentication and brochure site contact inquiries. |
 | `alembic_version` | Alembic migration state; it must be retained. |

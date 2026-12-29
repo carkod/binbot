@@ -66,6 +66,8 @@ class Lifecycle:
     these operations are triggered by websockets
     """
 
+    # When the candles of this tick were read; 0 when the tick has not read any.
+    klines_read_ms = 0
     RECOVERY_ATR_WINDOW = 14
     RECOVERY_STRUCTURE_WINDOW = 4
     RECOVERY_STOP_CAP_PCT = 6.5
@@ -95,6 +97,18 @@ class Lifecycle:
     def lifecycle_candle_interval(self) -> KucoinKlineIntervals:
         strategy = self.context_evaluator.resolve(self.execution.active_bot.name)
         return strategy.candlestick_interval or self.base_streaming.interval
+
+    def closed_candles(self) -> list:
+        """The candles that had closed when they were read.
+
+        A period can end while the tick runs. The candle that was open at the
+        read still holds that moment's prices, not the exchange's close.
+        """
+        closed, _ = Candles.partition_closed_candles(
+            self.klines or [],
+            now_ms=self.klines_read_ms or int(time() * 1000),
+        )
+        return closed
 
     def _evaluate_strategy(
         self,
@@ -196,11 +210,7 @@ class Lifecycle:
         if reference_price <= 0 or self.klines is None:
             return None
 
-        closed_candles, _ = Candles.partition_closed_candles(
-            self.klines,
-            now_ms=int(time() * 1000),
-        )
-        atr = closed_candle_atr(closed_candles)
+        atr = closed_candle_atr(self.closed_candles())
         if atr is None:
             return None
 
@@ -217,10 +227,7 @@ class Lifecycle:
             )
             return None
 
-        closed_candles, _ = Candles.partition_closed_candles(
-            self.klines,
-            now_ms=int(time() * 1000),
-        )
+        closed_candles = self.closed_candles()
         if len(closed_candles) < self.RECOVERY_STRUCTURE_WINDOW:
             self.execution.active_bot.add_log(
                 "Recovery skipped: fewer than four closed candles available for structure invalidation."
@@ -492,6 +499,31 @@ class Lifecycle:
         )
         return self.execution.close_all(deal_type=intent.deal_type, market_only=True)
 
+    def next_trailing_stop(self, price: float) -> float | None:
+        """The stop that `price` would lock in, when the live stop should move
+        to it."""
+        bot = self.execution.active_bot
+        direction = self.execution._direction_multiplier()
+        new_stop = protective_stop_price(
+            price,
+            bot.trailing_deviation,
+            direction,
+            resolve_tick_size(
+                self.execution.contract_spec.tick_size, self.execution.price_precision
+            ),
+        )
+        # A trail only arms, or moves, to a stop that locks in a profit.
+        if (
+            new_stop - bot.deal.opening_price
+        ) * direction > 0 and should_refresh_trailing_stop_loss(
+            current_stop_price=bot.deal.stop_loss_price if trailing_armed(bot) else 0,
+            new_stop_price=new_stop,
+            direction=direction,
+            last_replace_ts_ms=self.execution.last_trailing_stop_replace_ts_ms(),
+        ):
+            return new_stop
+        return None
+
     def execute_trailing(self, current_price: float) -> None:
         """Arm the trailing stop, then ratchet it as the price breaks the trigger.
 
@@ -505,9 +537,10 @@ class Lifecycle:
 
         direction = self.execution._direction_multiplier()
         precision = self.execution.price_precision
-        armed = trailing_armed(bot)
         # The trigger is measured from the entry, then from each locked stop.
-        reference_price = bot.deal.stop_loss_price if armed else bot.deal.opening_price
+        reference_price = (
+            bot.deal.stop_loss_price if trailing_armed(bot) else bot.deal.opening_price
+        )
         trailing_price = round_numbers(
             reference_price * (1 + direction * (bot.trailing_profit / 100)),
             precision,
@@ -516,28 +549,29 @@ class Lifecycle:
         if (current_price - trailing_price) * direction < 0:
             return
 
-        new_stop = protective_stop_price(
-            current_price,
-            bot.trailing_deviation,
-            direction,
-            resolve_tick_size(self.execution.contract_spec.tick_size, precision),
-        )
+        # `current_price` can be the sweep's mid, read before the earlier bots
+        # were processed. Before the live stop moves, check a fresh price.
+        # The check reads the clock for the cooldown, so a sweep price is
+        # checked once: a stop comes only from a price read here.
+        new_stop = None
+        if self.next_trailing_stop(current_price) is not None:
+            current_price = round_numbers(
+                self.execution.futures_api.get_ticker_price(
+                    self.execution.exchange_symbol
+                ),
+                precision,
+            )
+            if (current_price - trailing_price) * direction < 0:
+                return
+            new_stop = self.next_trailing_stop(current_price)
+
         old_stop = bot.deal.stop_loss_price
         # Keep the next trailing trigger ahead of the current price move.
         bot.deal.trailing_profit_price = round_numbers(
             current_price * (1 + direction * (bot.trailing_profit / 100)),
             precision,
         )
-
-        # A trail only arms, or moves, to a stop that locks in a profit.
-        if (
-            new_stop - bot.deal.opening_price
-        ) * direction > 0 and should_refresh_trailing_stop_loss(
-            current_stop_price=old_stop if armed else 0,
-            new_stop_price=new_stop,
-            direction=direction,
-            last_replace_ts_ms=self.execution.last_trailing_stop_replace_ts_ms(),
-        ):
+        if new_stop is not None:
             bot.deal.stop_loss_price = new_stop
             self.execution.place_trailing_stop_loss()
 
@@ -551,6 +585,14 @@ class Lifecycle:
                 f"Updated trailing_profit_price to {bot.deal.trailing_profit_price}."
             )
         self.execution.controller.save(bot)
+
+    def _price_profit(self, price: float) -> float:
+        """The price move since the entry, in percent, in the bot's favour."""
+        opening_price = self.execution.active_bot.deal.opening_price
+        if opening_price <= 0:
+            return 0
+        direction = self.execution._direction_multiplier()
+        return (price - opening_price) / opening_price * 100 * direction
 
     def exit(self, close_price: float) -> BotModel:
         """
@@ -603,13 +645,8 @@ class Lifecycle:
 
         # Anchor exit decisions to timestamp-confirmed completed candles
         # rather than list position.
-        completed_candles: list = []
-        now_ms = int(time() * 1000)
-        if self.klines is not None:
-            completed_candles, _ = Candles.partition_closed_candles(
-                self.klines,
-                now_ms=now_ms,
-            )
+        now_ms = self.klines_read_ms or int(time() * 1000)
+        completed_candles = self.closed_candles()
 
         closed_bot = self.execute_stop_loss(completed_candles)
         if closed_bot is not None:
@@ -622,18 +659,46 @@ class Lifecycle:
         )
 
         # panic close low activity assets
-        opening_price = self.execution.active_bot.deal.opening_price
-        bot_profit = (
-            ((current_price - opening_price) / opening_price) * 100 * direction
-            if opening_price > 0
-            else 0
-        )
+        bot_profit = self._price_profit(current_price)
         evaluation = self._evaluate_strategy(
             current_price=current_price,
             completed_candles=completed_candles,
             bot_profit=bot_profit,
             now_ms=now_ms,
         )
+        is_1_5_days = (
+            self.execution.active_bot.deal.opening_timestamp
+            and (now_ms - self.execution.active_bot.deal.opening_timestamp)
+            >= 1.5 * 24 * 60 * 60 * 1000
+        )
+        # `current_price` can be the sweep's mid, read before the earlier bots
+        # were processed. Before a market close, or a strategy stop, decide again
+        # on a fresh price. A strategy derives its stop and trailing deviation
+        # from one price, so both are replaced or neither is.
+        update = evaluation.signal.parameter_update
+        if (
+            evaluation.signal.exit_intent is not None
+            or (update is not None and update.trailing_stop_price is not None)
+            or (
+                evaluation.policy.stale_position_close_enabled
+                and -1 <= bot_profit < 1
+                and is_1_5_days
+            )
+        ):
+            current_price = round_numbers(
+                self.execution.futures_api.get_ticker_price(
+                    self.execution.exchange_symbol
+                ),
+                self.execution.price_precision,
+            )
+            self.execution.active_bot.deal.current_price = current_price
+            bot_profit = self._price_profit(current_price)
+            evaluation = self._evaluate_strategy(
+                current_price=current_price,
+                completed_candles=completed_candles,
+                bot_profit=bot_profit,
+                now_ms=now_ms,
+            )
         exit_intent = evaluation.signal.exit_intent
         if (
             evaluation.policy.strategy_exit_before_sizing
@@ -649,11 +714,6 @@ class Lifecycle:
 
         self._apply_strategy_signal(evaluation)
 
-        is_1_5_days = (
-            self.execution.active_bot.deal.opening_timestamp
-            and (now_ms - self.execution.active_bot.deal.opening_timestamp)
-            >= 1.5 * 24 * 60 * 60 * 1000
-        )
         # Panic close stale low-conviction positions after 1.5 days.
         if (
             evaluation.policy.stale_position_close_enabled
@@ -770,12 +830,14 @@ class Lifecycle:
                 execution=self.execution,
             )
             self.api = self.base_streaming.kucoin_api
-            close_price = self.base_streaming.kucoin_api.get_ticker_price(
-                self.execution.active_bot.pair
+            close_price = self.base_streaming.market_feed.price(
+                self.base_streaming.kucoin_api, self.execution.active_bot.pair
             )
 
         market_interval = self.lifecycle_candle_interval()
         self.interval_ms = market_interval.get_ms()
+        # Taken before the read: a candle open now is not yet closed.
+        self.klines_read_ms = int(time() * 1000)
         klines, btc_klines = cls.dataframe_ops(
             interval=market_interval,
         )
@@ -801,8 +863,9 @@ class Lifecycle:
                     self.execution.exchange_symbol
                 )
                 if close_price <= 0:
-                    close_price = self.base_streaming.futures_api.get_ticker_price(
-                        self.execution.exchange_symbol
+                    close_price = self.base_streaming.market_feed.price(
+                        self.base_streaming.futures_api,
+                        self.execution.exchange_symbol,
                     )
 
             if self.execution.awaiting_close_confirmation():

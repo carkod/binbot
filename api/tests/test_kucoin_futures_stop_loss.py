@@ -1196,6 +1196,11 @@ def test_exit_panic_closes_stale_mild_loser_after_three_days(monkeypatch):
     )
     closed: list[bool] = []
     cast(Any, deal.execution).close_all = lambda: closed.append(True)
+    # The close is confirmed on a fresh price before it is sent.
+    cast(Any, deal.execution).futures_api = types.SimpleNamespace(
+        get_ticker_price=lambda symbol: 99.5
+    )
+    cast(Any, deal.execution).exchange_symbol = "BEATUSDTM"
 
     monkeypatch.setattr(
         "streaming.lifecycle.time",

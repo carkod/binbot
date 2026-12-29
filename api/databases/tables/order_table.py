@@ -3,13 +3,22 @@ from pydantic import ValidationInfo, field_validator
 from pybinbot import DealType, OrderStatus
 from sqlmodel import Field, Relationship, SQLModel
 from uuid import UUID, uuid4
-from sqlalchemy import Column, BigInteger
+from sqlalchemy import BigInteger
 
 if TYPE_CHECKING:
-    from api.databases.tables.bot_table import BotTable
+    from api.databases.tables.bot_table import BotTable, PaperBotTable
 
 
 class OrderTableBase(SQLModel):
+    """
+    Order columns shared by ExchangeOrderTable and PaperOrderTable.
+
+    Columns use sa_type, never sa_column: a Column object can belong to one
+    table only. Each table adds its own bot_id foreign key.
+
+    id: our row id. order_id is the exchange's identifier.
+    """
+
     order_type: str = Field(
         description="Because every exchange has different naming, we should keep it as a str rather than OrderType enum"
     )
@@ -26,6 +35,14 @@ class OrderTableBase(SQLModel):
     status: OrderStatus
     price: float
     deal_type: DealType
+    id: UUID = Field(
+        primary_key=True, default_factory=uuid4, nullable=False, unique=True, index=True
+    )
+    timestamp: int = Field(sa_type=BigInteger, nullable=True)
+
+    if TYPE_CHECKING:
+        # Every order table links its own bot table.
+        bot_id: UUID | None
 
     model_config = {
         "from_attributes": True,
@@ -48,33 +65,6 @@ class OrderTableBase(SQLModel):
         },
     }
 
-
-class ExchangeOrderTable(OrderTableBase, table=True):
-    """
-    Data provided by Crypto Exchange,
-    therefore they should be all be strings
-
-    This should be an immutable source of truth
-    whatever shape comes from third party provider,
-    should be stored the same way
-
-    id: orderId from Exchange
-    """
-
-    __tablename__ = "exchange_order"
-
-    id: UUID = Field(
-        primary_key=True, default_factory=uuid4, nullable=False, unique=True, index=True
-    )
-
-    timestamp: int = Field(sa_column=Column(BigInteger()))
-
-    # Relationships
-    bot_id: Optional[UUID] = Field(
-        default=None, foreign_key="bot.id", ondelete="CASCADE", index=True
-    )
-    bot: Optional["BotTable"] = Relationship(back_populates="orders")
-
     @field_validator("price", "qty")
     @classmethod
     def validate_str_numbers(cls, v, info: ValidationInfo):
@@ -96,3 +86,35 @@ class ExchangeOrderTable(OrderTableBase, table=True):
             return str(v)
         else:
             raise ValueError(f"{info.field_name} must be str or int")
+
+
+class ExchangeOrderTable(OrderTableBase, table=True):
+    """
+    Data provided by Crypto Exchange,
+    therefore they should be all be strings
+
+    This should be an immutable source of truth
+    whatever shape comes from third party provider,
+    should be stored the same way
+    """
+
+    __tablename__ = "exchange_order"
+
+    # Relationships
+    bot_id: Optional[UUID] = Field(
+        default=None, foreign_key="bot.id", ondelete="CASCADE", index=True
+    )
+    bot: Optional["BotTable"] = Relationship(back_populates="orders")
+
+
+class PaperOrderTable(OrderTableBase, table=True):
+    """
+    Order of a paper trading bot, filled by the simulated exchange.
+    """
+
+    __tablename__ = "paper_order"
+
+    bot_id: Optional[UUID] = Field(
+        default=None, foreign_key="paper_bot.id", ondelete="CASCADE", index=True
+    )
+    bot: Optional["PaperBotTable"] = Relationship(back_populates="orders")

@@ -6,7 +6,10 @@ from uuid import UUID
 # The import below is required to register all models for SQLModel metadata. Do not remove!
 import api.databases.tables  # noqa: F401
 import pytest
-from api.databases.tables.autotrade_table import AutotradeTable
+from api.databases.tables.autotrade_table import (
+    AutotradeTable,
+    PaperAutotradeTable,
+)
 from api.databases.tables.bot_table import BotTable
 from api.databases.tables.deal_table import DealTable
 from api.databases.utils import get_session
@@ -120,6 +123,17 @@ def create_test_tables():
             enable_grid_ladders=True,
         )
         session.add(mock_autotrade)
+        # Paper trading settings: their own row, on Hyperliquid.
+        session.add(
+            PaperAutotradeTable(
+                id="autotrade_settings",
+                base_order_size=25.0,
+                fiat="USDC",
+                autotrade=True,
+                max_active_autotrade_bots=2,
+                exchange_id=ExchangeId.HYPERLIQUID,
+            )
+        )
 
         # Create test deals for the bots
         test_deals = [

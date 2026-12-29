@@ -1,6 +1,6 @@
 from time import time
 from typing import Optional
-from sqlalchemy import Column, Enum
+from sqlalchemy import Enum
 from sqlmodel import Field, SQLModel
 from pybinbot import (
     ExchangeId,
@@ -11,7 +11,9 @@ from pybinbot.shared.enums import AutotradeSettingsDocument
 
 class SettingsDocument(SQLModel):
     """
-    Base model for autotrade settings
+    Base model for autotrade settings, shared by the live settings
+    (AutotradeTable) and the paper trading settings (PaperAutotradeTable).
+    Each table holds one row, keyed by AutotradeSettingsDocument.settings.
     """
 
     autotrade: bool = Field(default=False)
@@ -45,18 +47,6 @@ class SettingsDocument(SQLModel):
         default=ExchangeId.KUCOIN,
         description="Exchange where autotrade bots will operate",
     )
-
-
-class AutotradeTable(SettingsDocument, table=True):
-    """
-    Generic settings for bots that set parameters for autotrading
-
-    Bots will be triggered by signals
-    and they will trade using these settings when applicable
-    """
-
-    __tablename__ = "autotrade"
-
     id: Optional[str] = Field(
         default=AutotradeSettingsDocument.settings,
         primary_key=True,
@@ -65,7 +55,8 @@ class AutotradeTable(SettingsDocument, table=True):
     )
     close_condition: CloseConditions = Field(
         default=CloseConditions.timestamp,
-        sa_column=Column(Enum(CloseConditions)),
+        sa_type=Enum(CloseConditions),
+        nullable=True,
     )
 
     model_config = {
@@ -92,3 +83,24 @@ class AutotradeTable(SettingsDocument, table=True):
             ],
         },
     }
+
+
+class AutotradeTable(SettingsDocument, table=True):
+    """
+    Generic settings for bots that set parameters for autotrading
+
+    Bots will be triggered by signals
+    and they will trade using these settings when applicable
+    """
+
+    __tablename__ = "autotrade"
+
+
+class PaperAutotradeTable(SettingsDocument, table=True):
+    """
+    Autotrade settings of paper trading bots, kept apart from the live
+    settings, for example their own base_order_size and
+    max_active_autotrade_bots.
+    """
+
+    __tablename__ = "paper_autotrade"

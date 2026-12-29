@@ -1,0 +1,172 @@
+---
+title: PostgreSQL tables and foreign keys
+config:
+  theme: redux-color
+  er:
+    useMaxWidth: false
+---
+%% Source of database-schema.png. Key columns only; the SQLModel tables in
+%% api/databases/tables/ define the full schema. Regenerate the image with:
+%% npx -y @mermaid-js/mermaid-cli -i docs/assets/database-schema.mmd \
+%%   -o docs/assets/database-schema.png -s 2
+erDiagram
+    direction LR
+    %% Live bots
+    deal |o--o{ bot : deal_id
+    recovery_bot_table |o--o| bot : recovery_mode_id
+    bot |o--o| recovery_bot_table : source_bot_id
+    bot |o--o{ exchange_order : bot_id
+
+    %% Paper bots: same columns as the live tables, no recovery
+    paper_deal |o--o{ paper_bot : deal_id
+    paper_bot |o--o{ paper_order : bot_id
+
+    %% Grid ladders
+    grid_ladder ||--o{ grid_level : ladder_id
+    grid_ladder ||--o{ grid_order : ladder_id
+    grid_level |o--o{ grid_order : level_id
+
+    %% Symbols and balances
+    symbol |o--o{ symbol_exchange : symbol_id
+    consolidated_balances |o--o{ balances : consolidated_balances_id
+
+    bot {
+        uuid id PK
+        uuid deal_id FK
+        uuid recovery_mode_id FK
+        string pair
+        string exchange_id
+        string status
+    }
+    deal {
+        uuid id PK
+        float opening_price
+        float stop_loss_price
+        float total_commissions
+    }
+    exchange_order {
+        uuid id PK
+        uuid bot_id FK
+        string order_id
+        string deal_type
+        string status
+    }
+    recovery_bot_table {
+        uuid id PK
+        uuid source_bot_id FK
+        string source_close_order_id
+    }
+    paper_bot {
+        uuid id PK
+        uuid deal_id FK
+        string pair
+        string exchange_id
+        string status
+    }
+    paper_deal {
+        uuid id PK
+        float opening_price
+        float stop_loss_price
+        float total_commissions
+        float total_funding
+    }
+    paper_order {
+        uuid id PK
+        uuid bot_id FK
+        string order_id
+        string deal_type
+        string status
+    }
+    grid_ladder {
+        uuid id PK
+        string symbol
+        string status
+    }
+    grid_level {
+        uuid id PK
+        uuid ladder_id FK
+        int level_index
+        float price
+    }
+    grid_order {
+        uuid id PK
+        uuid ladder_id FK
+        uuid level_id FK
+        string exchange_order_id
+    }
+    symbol {
+        string id PK
+        string base_asset
+        string quote_asset
+    }
+    symbol_exchange {
+        int id PK
+        string symbol_id FK
+        string exchange_id
+        string instrument_id
+    }
+    consolidated_balances {
+        int id PK
+        float estimated_total_fiat
+    }
+    balances {
+        uuid id PK
+        int consolidated_balances_id FK
+        string asset
+        float quantity
+    }
+
+    %% Tables without foreign keys
+    autotrade {
+        string id PK
+        string exchange_id
+        string fiat
+    }
+    paper_autotrade {
+        string id PK
+        string exchange_id
+        string fiat
+    }
+    binbot_user {
+        uuid id PK
+        string email
+        string role
+    }
+    inquirytable {
+        uuid id PK
+        string email
+        float created_at
+    }
+    market_breadth {
+        int id PK
+        datetime timestamp
+        string source
+        float adp
+    }
+    top_gainers_losers_series {
+        int id PK
+        datetime recorded_at
+        string symbol
+        int rank
+    }
+    futures_price_sample {
+        int id PK
+        datetime recorded_at
+        string symbol
+        float last_price
+    }
+    cvd_bucket {
+        string source PK
+        string symbol PK
+        int minute PK
+        float buy
+        float sell
+    }
+    weekly_report_table {
+        int id PK
+        date report_date
+        string exchange
+    }
+    alembic_version {
+        string version_num PK
+    }

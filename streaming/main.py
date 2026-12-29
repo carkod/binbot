@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 HEARTBEAT_PATH = Path("/tmp/binbot_streaming.heartbeat")
 SWEEP_INTERVAL_SECONDS = 15
+WEIGHT_LOG_INTERVAL_SECONDS = 60
 log = logging.getLogger(__name__)
 
 
@@ -55,15 +56,29 @@ def run_positions(stop: Event) -> None:
     """Keep blocking position work sequential and off the collector event loop."""
     from api.databases.utils import get_db_session
     from api.grid_ladders.lifecycle import GridLadderLifecycle
+    from streaming.market_feed import rest_weight_used
     from streaming.position_manager import BaseStreaming, PositionManager
 
     bs = BaseStreaming()
     # Last failure reported per symbol: a repeating error alerts once, and a
     # symbol that recovers will alert again if it fails again.
     reported_failures: dict[str, str] = {}
+    weight_logged_at = monotonic()
     try:
         while not stop.is_set():
             sweep_started_at = monotonic()
+            hyperliquid = bs.market_feed.hyperliquid
+            if (
+                hyperliquid is not None
+                and sweep_started_at - weight_logged_at >= WEIGHT_LOG_INTERVAL_SECONDS
+            ):
+                weight_logged_at = sweep_started_at
+                log.info(
+                    "Hyperliquid REST weight used in the last minute: %d of %d",
+                    rest_weight_used(hyperliquid.rate_limiter),
+                    hyperliquid.rate_limiter.max_weight,
+                )
+            bs.market_feed.start_sweep()
             for symbol in tuple(bs.active_bot_pairs):
                 if stop.is_set():
                     return
