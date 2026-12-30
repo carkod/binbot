@@ -1,41 +1,42 @@
-import { Grid } from "@mantine/core";
-import { useState } from "react";
+import { useContext, useEffect } from "react";
 import { useParams } from "react-router";
-import { useGetPaperBotQuery } from "../../features/paperTradingApiSlice";
-import BotInfo from "../components/BotInfo";
-import LogsInfo from "../components/LogsInfo";
-import PaperBotCard from "../components/PaperBotCard";
-import PaperBotDeactivation from "../components/PaperBotDeactivation";
+import { selectBot, setBot } from "../../features/bots/botSlice";
+import {
+  paperBotActions,
+  useGetPaperBotQuery,
+} from "../../features/paperTradingApiSlice";
+import { MarketType } from "../../utils/enums";
+import BotDetailView from "../components/BotDetailView";
+import { useAppDispatch, useAppSelector } from "../hooks";
+import { SpinnerContext } from "../spinner-context";
 
-/** Read-only view of a paper bot: its summary, orders, deal and logs. */
+/** The futures bot detail page on a paper bot and the paper routes. */
 export default function PaperBotDetail() {
   const { id } = useParams();
 
-  const { data: bot } = useGetPaperBotQuery(id as string, {
-    refetchOnFocus: true,
+  const dispatch = useAppDispatch();
+
+  const { setSpinner } = useContext(SpinnerContext);
+
+  const { data, isLoading } = useGetPaperBotQuery(id as string, {
     refetchOnMountOrArgChange: true,
   });
 
-  const [botToDeactivate, setBotToDeactivate] = useState<string | null>(null);
+  // The detail components read the bot from the store.
+  const { bot } = useAppSelector(selectBot);
 
-  if (!bot) return null;
+  useEffect(() => {
+    if (data) {
+      dispatch(setBot({ bot: { ...data, market_type: MarketType.FUTURES } }));
+    }
+  }, [data, dispatch]);
 
-  return (
-    <Grid key={bot.id}>
-      <Grid.Col span={{ base: 12, md: 4, lg: 3 }}>
-        <PaperBotCard bot={bot} handleDeactivate={setBotToDeactivate} />
-      </Grid.Col>
+  useEffect(() => {
+    setSpinner(isLoading);
+  }, [isLoading, setSpinner]);
 
-      <Grid.Col span={{ base: 12, md: 8, lg: 9 }}>
-        <BotInfo bot={bot} />
+  // Until this bot is loaded, the store still holds the last bot viewed.
+  if (bot.id !== id) return null;
 
-        {bot.logs?.length > 0 && <LogsInfo events={bot.logs} />}
-      </Grid.Col>
-
-      <PaperBotDeactivation
-        botId={botToDeactivate}
-        onClose={() => setBotToDeactivate(null)}
-      />
-    </Grid>
-  );
+  return <BotDetailView actions={paperBotActions} />;
 }

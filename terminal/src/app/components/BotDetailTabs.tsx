@@ -2,25 +2,30 @@ import { Box, Button, SimpleGrid, Tabs } from "@mantine/core";
 import { useContext, useEffect, useState, type FC } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
-  useActivateBotMutation,
-  useCreateBotMutation,
-  useDeactivateBotMutation,
-  useEditBotMutation,
-} from "../../features/bots/botsApiSlice";
+  liveBotActions,
+  type BotActions,
+} from "../../features/bots/botActions";
 import { selectBot, setBot } from "../../features/bots/botSlice";
 import { SpinnerContext } from "../spinner-context";
-import { BotStatus, MarketType, TabsKeys } from "../../utils/enums";
+import { BotStatus, TabsKeys, type MarketType } from "../../utils/enums";
 import { useAppDispatch, useAppSelector } from "../hooks";
 import BaseOrderTab from "./BaseOrderTab";
 import StopLossTab from "./StopLossTab";
 import TakeProfit from "./TakeProfitTab";
 
 const BotDetailTabs: FC<{
+  actions?: BotActions;
   marketType: MarketType;
   fiatAvailable?: number | null;
   activeTab?: TabsKeys;
   onTabChange?: (tab: string | null) => void;
-}> = ({ marketType, fiatAvailable, activeTab, onTabChange }) => {
+}> = ({
+  actions = liveBotActions,
+  marketType,
+  fiatAvailable,
+  activeTab,
+  onTabChange,
+}) => {
   const { bot } = useAppSelector(selectBot);
 
   const { id } = useParams<{
@@ -33,22 +38,19 @@ const BotDetailTabs: FC<{
 
   const { setSpinner } = useContext(SpinnerContext);
 
-  const [updateBot] = useEditBotMutation();
+  const [updateBot] = actions.useEditBot();
 
-  const [createBot] = useCreateBotMutation();
+  const [createBot] = actions.useCreateBot();
 
   const [trigger, { isLoading: isActivating, data: activatedBot }] =
-    useActivateBotMutation();
+    actions.useActivateBot();
 
   const [deactivateBot, { isLoading: isDeactivating, data: deactivatedBot }] =
-    useDeactivateBotMutation();
+    actions.useDeactivateBot();
 
   const [enableActivation, setEnableActivation] = useState(id ? true : false);
 
-  const getEditPath = (botId: string) =>
-    marketType === MarketType.FUTURES
-      ? `/bots/futures/edit/${botId}`
-      : `/bots/edit/${botId}`;
+  const getEditPath = (botId: string) => actions.editPath(botId, marketType);
 
   // Activate and get bot again
   // Deals and orders information need to come from the server
@@ -78,7 +80,8 @@ const BotDetailTabs: FC<{
       await updateBot({ body: bot, id });
       navigate(getEditPath(id));
     } else {
-      const submitData = { ...bot, id: undefined };
+      // The copy of a completed bot has not traded yet.
+      const submitData = { ...bot, id: undefined, status: BotStatus.INACTIVE };
 
       const { data } = await createBot(submitData);
 

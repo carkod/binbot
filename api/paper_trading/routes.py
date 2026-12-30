@@ -129,6 +129,8 @@ def create_paper_bot(
     inactive_reason = inactive_symbol_message(session, bot_item.pair)
     if inactive_reason:
         raise HTTPException(status_code=400, detail=inactive_reason)
+    # A new bot has no trade yet, whatever a copied bot says.
+    bot_item.status = Status.inactive
     bot_row = PaperBotCrud(session).create(bot_item)
     return BotResponse(
         message="Successfully created one paper bot.",

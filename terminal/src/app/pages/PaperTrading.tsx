@@ -5,6 +5,7 @@ import {
   NativeSelect,
   SimpleGrid,
   Tabs,
+  VisuallyHidden,
 } from "@mantine/core";
 import { useContext, useEffect, useState } from "react";
 import { computeNetPnl } from "../../features/bots/profits";
@@ -68,10 +69,15 @@ export default function PaperTradingPage() {
           <Badge
             size="xl"
             h={36}
+            leftSection={
+              <i className="fa-solid fa-dollar-sign" aria-hidden="true" />
+            }
             title="Sum over the closed bots in this list, after fees and funding"
             color={netPnl < 0 ? "danger" : "success"}
           >
-            {`Net P&L ${roundDecimals(netPnl, 4)} ${settings?.fiat ?? ""}`}
+            <VisuallyHidden>Net P&L</VisuallyHidden>
+
+            {`${roundDecimals(netPnl, 4)} ${settings?.fiat ?? ""}`}
           </Badge>
         </Flex>
 

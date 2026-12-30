@@ -2,7 +2,14 @@ import { readApiResponse } from "../utils/api";
 import type { StandardResponse } from "../utils/api.types";
 import type { BotStatus } from "../utils/enums";
 import type { AutotradeSettings } from "./autotradeApiSlice";
+import type { BotActions } from "./bots/botActions";
 import type { Bot } from "./bots/botInitialState";
+import type {
+  BotDetailsState,
+  EditBotParams,
+  SingleBotResponse,
+} from "./bots/bots";
+import { postBotAction, toCreatedBot, toEditedBot } from "./bots/botsApiSlice";
 import { userApiSlice, userMutationQuery } from "./userApiSlice";
 
 const PAPER_BOTS_URL = "/paper-trading";
@@ -23,13 +30,37 @@ export const paperTradingApiSlice = userApiSlice.injectEndpoints({
       transformResponse: (response: StandardResponse<Bot | null>) =>
         readApiResponse(response),
     }),
-    deactivatePaperBot: build.mutation<Bot, string>({
+    createPaperBot: build.mutation<SingleBotResponse, Bot>({
+      query: (body) => ({ url: PAPER_BOTS_URL, method: "POST", body }),
+      invalidatesTags: ["paper-bots"],
+      transformResponse: toCreatedBot,
+    }),
+    editPaperBot: build.mutation<SingleBotResponse | null, EditBotParams>({
+      query: ({ body, id }) => ({
+        url: `${PAPER_BOTS_URL}/${id}`,
+        method: "PUT",
+        body,
+      }),
+      invalidatesTags: ["paper-bots"],
+      transformResponse: toEditedBot,
+    }),
+    activatePaperBot: build.mutation<BotDetailsState, string>({
       queryFn: (id, api, extraOptions) =>
-        userMutationQuery<Bot>(
-          { url: `${PAPER_BOTS_URL}/deactivate/${id}`, method: "POST" },
+        postBotAction(
+          `${PAPER_BOTS_URL}/activate/${id}`,
+          "Paper bot activation failed",
           api,
           extraOptions,
+        ),
+      invalidatesTags: ["paper-bots"],
+    }),
+    deactivatePaperBot: build.mutation<SingleBotResponse, string>({
+      queryFn: (id, api, extraOptions) =>
+        postBotAction(
+          `${PAPER_BOTS_URL}/deactivate/${id}`,
           "Closing paper bot failed",
+          api,
+          extraOptions,
         ),
       invalidatesTags: ["paper-bots"],
     }),
@@ -59,3 +90,11 @@ export const {
   useGetPaperSettingsQuery,
   useEditPaperSettingsMutation,
 } = paperTradingApiSlice;
+
+export const paperBotActions: BotActions = {
+  useCreateBot: paperTradingApiSlice.useCreatePaperBotMutation,
+  useEditBot: paperTradingApiSlice.useEditPaperBotMutation,
+  useActivateBot: paperTradingApiSlice.useActivatePaperBotMutation,
+  useDeactivateBot: paperTradingApiSlice.useDeactivatePaperBotMutation,
+  editPath: (botId) => `/paper-trading/${botId}`,
+};

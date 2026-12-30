@@ -339,3 +339,11 @@ def test_every_pybinbot_paper_path_is_served(monkeypatch: pytest.MonkeyPatch):
     }
 
     assert {(m, url.removeprefix("http://binbot")) for m, url in expected} <= routes
+
+
+def test_a_copied_completed_paper_bot_starts_inactive(client: TestClient, make_pair):
+    response = client.post(
+        "/paper-trading", json=payload(make_pair()) | {"status": "completed"}
+    )
+
+    assert response.json()["data"]["status"] == "inactive"

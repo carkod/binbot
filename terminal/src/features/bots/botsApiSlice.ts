@@ -1,5 +1,6 @@
 import type { StandardResponse } from "../../utils/api.types";
 import { createEntityAdapter } from "@reduxjs/toolkit";
+import type { BaseQueryApi } from "@reduxjs/toolkit/query";
 import { notifification, readApiResponse } from "../../utils/api";
 import { userApiSlice, userMutationQuery } from "../userApiSlice";
 import type { Bot, BotEntity } from "./botInitialState";
@@ -23,6 +24,54 @@ export type AlgoRankingItem = {
   name: string;
   count: number;
   bot_profit: number;
+};
+
+// Shared with paper trading, whose bot routes answer in the same shapes.
+export const toCreatedBot = ({
+  data,
+  message,
+  error,
+}: StandardResponse<Bot>): SingleBotResponse => {
+  if (error && error === 1) {
+    notifification("error", message);
+  } else {
+    notifification("success", message);
+  }
+
+  return { bot: data };
+};
+
+export const toEditedBot = ({
+  data,
+  message,
+  error,
+}: StandardResponse<Bot>): SingleBotResponse | null => {
+  if (error && error === 1) {
+    notifification("error", message);
+
+    return null;
+  }
+
+  notifification("success", message);
+
+  return { bot: data };
+};
+
+/** Activate or deactivate a bot: both answer with the bot as it is now. */
+export const postBotAction = async (
+  url: string,
+  fallbackMessage: string,
+  api: BaseQueryApi,
+  extraOptions: unknown,
+) => {
+  const result = await userMutationQuery<Bot>(
+    { url, method: "POST" },
+    api,
+    extraOptions,
+    fallbackMessage,
+  );
+
+  return "error" in result ? result : { data: { bot: result.data } };
 };
 
 export const botsAdapter = createEntityAdapter<Bot>({
@@ -105,17 +154,7 @@ export const botsApiSlice = userApiSlice.injectEndpoints({
         body,
       }),
       invalidatesTags: ["bots"],
-      transformResponse: ({ data, message, error }) => {
-        if (error && error === 1) {
-          notifification("error", message);
-        } else {
-          notifification("success", message);
-        }
-
-        return {
-          bot: data,
-        };
-      },
+      transformResponse: toCreatedBot,
     }),
     editBot: build.mutation<SingleBotResponse | null, EditBotParams>({
       query: ({ body, id }) => ({
@@ -127,17 +166,7 @@ export const botsApiSlice = userApiSlice.injectEndpoints({
         "bots",
         { type: "bot", id },
       ],
-      transformResponse: ({ data, message, error }) => {
-        if (error && error === 1) {
-          notifification("error", message);
-
-          return null;
-        }
-
-        notifification("success", message);
-
-        return { bot: data };
-      },
+      transformResponse: toEditedBot,
     }),
     deleteBot: build.mutation<DefaultBotsResponse, string[]>({
       query: (ids) => ({
@@ -153,32 +182,23 @@ export const botsApiSlice = userApiSlice.injectEndpoints({
         readApiResponse(response, true),
     }),
     activateBot: build.mutation<BotDetailsState, string>({
-      queryFn: async (id, api, extraOptions) => {
-        const result = await userMutationQuery<Bot>(
-          { url: `${import.meta.env.VITE_ACTIVATE_BOT}/${id}`, method: "POST" },
+      queryFn: (id, api, extraOptions) =>
+        postBotAction(
+          `${import.meta.env.VITE_ACTIVATE_BOT}/${id}`,
+          "Bot activation failed",
           api,
           extraOptions,
-          "Bot activation failed",
-        );
-
-        return "error" in result ? result : { data: { bot: result.data } };
-      },
+        ),
       invalidatesTags: ["bots", "bot"],
     }),
     deactivateBot: build.mutation<SingleBotResponse, string>({
-      queryFn: async (id, api, extraOptions) => {
-        const result = await userMutationQuery<Bot>(
-          {
-            url: `${import.meta.env.VITE_DEACTIVATE_BOT}/${id}`,
-            method: "POST",
-          },
+      queryFn: (id, api, extraOptions) =>
+        postBotAction(
+          `${import.meta.env.VITE_DEACTIVATE_BOT}/${id}`,
+          "Closing bot failed",
           api,
           extraOptions,
-          "Closing bot failed",
-        );
-
-        return "error" in result ? result : { data: { bot: result.data } };
-      },
+        ),
       invalidatesTags: ["bots", "bot"],
     }),
     getAlgoRanking: build.query<AlgoRankingItem[], void>({

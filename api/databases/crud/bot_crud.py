@@ -494,9 +494,10 @@ class BotCrudBase[
             if (ordered or bot_row.status in ACTIVE_BOT_STATUSES) and changed & {
                 "pair",
                 "market_type",
+                "position",
             }:
                 raise BotEditRejected(
-                    "The pair and market cannot change after the trade starts"
+                    "The pair, market and position cannot change after the trade starts"
                 )
             saved = BotModel.dump_from_table(bot_row).model_dump()
             merged = BotBase.model_validate(
