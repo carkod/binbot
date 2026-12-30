@@ -29,6 +29,7 @@ const activeBot: Bot = {
   ...singleBot,
   id: "paper-2",
   pair: "ETHUSDC",
+  market_type: MarketType.FUTURES,
   status: BotStatus.ACTIVE,
 };
 
@@ -45,6 +46,9 @@ const settings = {
   fiat: "USDC",
   exchange_id: "hyperliquid",
 };
+
+// The chart needs a browser; it has its own tests.
+vi.mock("../../components/BotChartTabs", () => ({ default: () => null }));
 
 const requests: { method: string; path: string; body: string }[] = [];
 
@@ -66,7 +70,15 @@ beforeEach(() => {
       ? settings
       : path === "/paper-trading"
         ? [closedBot, activeBot]
-        : closedBot;
+        : path.endsWith("paper-2")
+          ? activeBot
+          : path.startsWith("/paper-trading")
+            ? closedBot
+            : path.startsWith("/symbols")
+              ? []
+              : path.startsWith("/symbol/")
+                ? { symbol: "ETH" }
+                : null;
 
     return new Response(JSON.stringify({ message: "ok", data }), {
       headers: { "Content-Type": "application/json" },
@@ -89,7 +101,14 @@ test("shows closed paper bots net of fees and funding", async () => {
   renderAt("/paper-trading");
 
   // 2 * 10 = 20 gross, less 0.5 fees and 0.25 funding, on a 200 entry.
-  expect(await screen.findByText("Net P&L 19.25 USDC")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      screen.getByTitle(
+        "Sum over the closed bots in this list, after fees and funding",
+      ),
+    ).toHaveTextContent("19.25 USDC"),
+  );
+
   expect(screen.getByText("9.63%")).toBeInTheDocument();
   expect(screen.getByText("-0.25 USDC")).toBeInTheDocument();
 });
@@ -140,4 +159,44 @@ test("shows a paper bot's orders and logs", async () => {
 
   expect(await screen.findByText("Bot information")).toBeInTheDocument();
   expect(screen.getByText("Paper entry filled")).toBeInTheDocument();
+});
+
+test("saves and updates an open paper bot through the paper routes only", async () => {
+  const { user } = renderAt("/paper-trading/paper-2");
+
+  expect(await screen.findByText("Estimated PnL")).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Base order" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Take Profit" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Update deal" }));
+
+  await waitFor(() =>
+    expect(
+      requests
+        .filter((request) => request.method !== "GET")
+        .map(({ method, path }) => `${method} ${path}`),
+    ).toEqual([
+      "PUT /paper-trading/paper-2",
+      "POST /paper-trading/activate/paper-2",
+    ]),
+  );
+});
+
+test("saves a completed paper bot as a new inactive one", async () => {
+  const { user } = renderAt("/paper-trading/paper-1");
+
+  await user.click(await screen.findByRole("button", { name: "Save" }));
+
+  await waitFor(() => {
+    const create = requests.find((request) => request.method === "POST");
+
+    expect(create?.path).toBe("/paper-trading");
+    expect(JSON.parse(create!.body).status).toBe(BotStatus.INACTIVE);
+  });
+});
+
+test("locks the position of an open paper trade", async () => {
+  renderAt("/paper-trading/paper-2");
+
+  expect(await screen.findByLabelText("Position")).toBeDisabled();
 });

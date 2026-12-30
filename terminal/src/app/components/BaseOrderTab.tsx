@@ -274,6 +274,11 @@ const BaseOrderTab: FC<{
                 <NativeSelect
                   id="position"
                   name="position"
+                  // An open trade cannot turn around.
+                  disabled={
+                    bot.status === BotStatus.ACTIVE ||
+                    bot.status === BotStatus.PENDING
+                  }
                   {...register("position", {
                     required: "Position is required",
                     onChange: (event) =>
