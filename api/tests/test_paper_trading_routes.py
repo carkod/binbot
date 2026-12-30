@@ -347,3 +347,11 @@ def test_a_copied_completed_paper_bot_starts_inactive(client: TestClient, make_p
     )
 
     assert response.json()["data"]["status"] == "inactive"
+
+
+def test_paper_bots_are_always_settled_in_usdc(client: TestClient, make_pair):
+    response = client.post(
+        "/paper-trading", json=payload(make_pair()) | {"fiat": "USDT"}
+    )
+
+    assert response.json()["data"]["fiat"] == "USDC"

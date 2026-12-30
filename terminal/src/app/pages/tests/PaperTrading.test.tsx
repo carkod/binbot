@@ -101,15 +101,19 @@ test("shows closed paper bots net of fees and funding", async () => {
   renderAt("/paper-trading");
 
   // 2 * 10 = 20 gross, less 0.5 fees and 0.25 funding, on a 200 entry.
-  await waitFor(() =>
-    expect(
-      screen.getByTitle(
-        "Sum over the closed bots in this list, after fees and funding",
-      ),
-    ).toHaveTextContent("19.25 USDC"),
-  );
+  // One closed winner and one open bot with no trade: totals follow the cards.
+  expect(
+    await screen.findByTitle(
+      "Sum of the profit shown on each bot card in this list",
+    ),
+  ).toHaveTextContent("9.63%");
 
-  expect(screen.getByText("9.63%")).toBeInTheDocument();
+  expect(
+    screen.getByTitle("Winning bots minus losing bots in this list"),
+  ).toHaveTextContent("1");
+
+  // The total badge and the card.
+  expect(screen.getAllByText("9.63%")).toHaveLength(2);
   expect(screen.getByText("-0.25 USDC")).toBeInTheDocument();
 });
 

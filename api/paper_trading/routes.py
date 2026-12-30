@@ -131,6 +131,8 @@ def create_paper_bot(
         raise HTTPException(status_code=400, detail=inactive_reason)
     # A new bot has no trade yet, whatever a copied bot says.
     bot_item.status = Status.inactive
+    # The simulated exchange settles in USDC.
+    bot_item.fiat = "USDC"
     bot_row = PaperBotCrud(session).create(bot_item)
     return BotResponse(
         message="Successfully created one paper bot.",

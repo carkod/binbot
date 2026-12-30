@@ -1,4 +1,4 @@
-import { BotPosition } from "../../utils/enums";
+import { BotPosition, BotStatus } from "../../utils/enums";
 import { roundDecimals } from "../../utils/math";
 import { type Bot } from "./botInitialState";
 
@@ -133,10 +133,20 @@ export function computeNetPnl(bot: Bot) {
   };
 }
 
-/** Sum of each bot's card profit (`computeSingleBotProfit`), ignoring position size. */
-export function computeTotalProfit(bots: Bot[] = []) {
+/** A paper card's profit: net of fees and funding once the trade has closed. */
+export function computePaperBotProfit(bot: Bot) {
+  const netPnl = bot.status === BotStatus.COMPLETED ? computeNetPnl(bot) : null;
+
+  return netPnl?.percent ?? computeSingleBotProfit(bot);
+}
+
+/** Sum of each bot's card profit, ignoring position size. */
+export function computeTotalProfit(
+  bots: Bot[] = [],
+  cardProfit: (bot: Bot) => number = computeSingleBotProfit,
+) {
   const totalProfit = bots.reduce(
-    (accumulator, bot) => accumulator + computeSingleBotProfit(bot),
+    (accumulator, bot) => accumulator + cardProfit(bot),
     0,
   );
 
@@ -144,9 +154,12 @@ export function computeTotalProfit(bots: Bot[] = []) {
 }
 
 /** Winning bots minus losing bots, by card profit. Break-even bots do not count. */
-export function computeBotNetCount(bots: Bot[] = []) {
+export function computeBotNetCount(
+  bots: Bot[] = [],
+  cardProfit: (bot: Bot) => number = computeSingleBotProfit,
+) {
   return bots.reduce(
-    (netCount, bot) => netCount + Math.sign(computeSingleBotProfit(bot)),
+    (netCount, bot) => netCount + Math.sign(cardProfit(bot)),
     0,
   );
 }
