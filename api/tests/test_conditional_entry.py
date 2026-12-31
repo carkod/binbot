@@ -146,7 +146,7 @@ def test_manual_activation_submits_the_limit_order_immediately(conditional_deal)
     assert len(result.orders) == 1
 
 
-def test_activation_without_a_free_slot_waits_and_streaming_submits_later(
+def test_activation_without_a_free_slot_leaves_candidate_inactive(
     conditional_deal, monkeypatch
 ):
     execution, _ = conditional_deal
@@ -166,15 +166,13 @@ def test_activation_without_a_free_slot_waits_and_streaming_submits_later(
         )
 
     slots(0)
-    with pytest.raises(BinbotErrors, match="Waiting for an available bot slot"):
+    with pytest.raises(BinbotErrors, match="Active bot limit reached"):
         execution.open_deal()
-    assert execution.active_bot.status == Status.pending
+    assert execution.active_bot.status == Status.inactive
     execution.futures_api.place_futures_limit_order.assert_not_called()
 
     slots(10)
-    lifecycle = Lifecycle.__new__(Lifecycle)
-    lifecycle.execution = execution
-    result = lifecycle.process_tick()
+    result = execution.open_deal()
     execution.futures_api.place_futures_limit_order.assert_called_once()
     assert result.deal.entry_client_oid is not None
 
@@ -1072,3 +1070,37 @@ def test_an_exchange_switch_before_arming_leaves_the_bot_inactive(
         saved = session.get(BotTable, bot_id)
         assert saved is not None
         assert saved.status == Status.inactive
+
+
+def test_cancelled_entry_saves_its_final_order_status(conditional_deal, monkeypatch):
+    execution, _ = conditional_deal
+    execution.open_deal()
+    execution.active_bot.entry_mode = EntryMode.immediate
+    execution.controller.update_order = Mock()
+    execution._actual_fill = Mock(return_value=(0, 0))
+    order = execution.active_bot.orders[0]
+    api = Mock()
+    api.get_order.return_value = exchange_order(
+        str(order.order_id), size=9, done=True, side=OrderSide.sell
+    )
+    api.get_position.return_value = None
+    position = FuturesPosition.__new__(FuturesPosition)
+    position.execution = execution
+    position.price_precision = 2
+    position.qty_precision = 0
+    monkeypatch.setattr(
+        position,
+        "base_streaming",
+        SimpleNamespace(
+            futures_api=api,
+            exchange=ExchangeId.KUCOIN,
+            interval=SimpleNamespace(get_ms=lambda: 900_000),
+        ),
+        raising=False,
+    )
+
+    position.order_updates()
+
+    assert execution.active_bot.status == Status.error
+    assert order.status == OrderStatus.CANCELED
+    execution.controller.update_order.assert_called_once_with(order)

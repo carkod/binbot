@@ -1,5 +1,6 @@
 import re
 from abc import ABC, abstractmethod
+from contextlib import nullcontext
 from typing import Any, List, Sequence, cast
 from uuid import UUID
 
@@ -34,6 +35,7 @@ from api.databases.tables.order_table import (
 from api.databases.tables.recovery_bot_table import RecoveryBotTable
 from api.databases.tables.symbol_table import SymbolTable
 from api.databases.utils import detach_bot_graph, get_db_session
+from api.tools.utils import submission_lock
 
 # Deal with SQLModel vs mypy issues
 BOT_DEAL_REL = cast(QueryableAttribute[Any], BotTable.deal)
@@ -45,6 +47,19 @@ ACTIVE_BOT_STATUSES = (Status.active, Status.pending)
 def streaming_bot_filter(bot_table: type[BotTableBase]) -> ColumnElement[bool]:
     """Unsettled exits remain active until their native protection is retired."""
     return col(bot_table.status).in_(ACTIVE_BOT_STATUSES)
+
+
+class LiveBotCapacityError(BinbotErrors):
+    """A new live bot would exceed the configured active and pending limit."""
+
+
+def require_live_bot_slot(session: Session, limit: int) -> None:
+    """Check the live slot count while holding the submission lock."""
+    occupied = session.exec(
+        select(func.count()).select_from(BotTable).where(streaming_bot_filter(BotTable))
+    ).one()
+    if occupied >= limit:
+        raise LiveBotCapacityError(f"Active bot limit reached ({occupied}/{limit})")
 
 
 class BotEditRejected(ValueError):
@@ -467,16 +482,35 @@ class BotCrudBase[
         span fields are checked on the merged bot, from this same read.
         """
         sent = set(update.model_fields_set)
-        with get_db_session(self._external_session) as s:
-            bot_row = s.exec(
+        checks_capacity = (
+            self.bot_table is BotTable
+            and "status" in sent
+            and update.status in ACTIVE_BOT_STATUSES
+        )
+        with (
+            get_db_session(self._external_session) as s,
+            submission_lock(s) if checks_capacity else nullcontext(),
+        ):
+            statement = (
                 select(self.bot_table)
                 .where(self.bot_table.id == UUID(bot_id))
                 .options(
                     *(selectinload(relationship) for relationship in self.eager_loads)
                 )
-            ).first()
+            )
+            if checks_capacity:
+                statement = statement.with_for_update(of=self.bot_table)
+            bot_row = s.exec(statement).first()
             if bot_row is None or bot_row.status == Status.closed:
                 raise BinbotErrors("Bot not found")
+            if checks_capacity and bot_row.status not in ACTIVE_BOT_STATUSES:
+                try:
+                    require_live_bot_slot(
+                        s,
+                        self.settings_crud(s).get_settings().max_active_autotrade_bots,
+                    )
+                except LiveBotCapacityError as error:
+                    raise BotEditRejected(str(error)) from error
             changed = {
                 field
                 for field in sent & self.bot_table.model_fields.keys()

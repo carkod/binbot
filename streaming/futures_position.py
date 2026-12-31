@@ -596,6 +596,7 @@ class FuturesPosition(PositionMarket):
                             # Fill history and the exchange position were checked above.
                             self._inactivate_expired_conditional_entry(order)
                             return self.execution.active_bot
+                        order.status = status
                         self.execution.controller.update_order(order)
                         self.execution.active_bot.status = Status.error
                         self.execution.active_bot.add_log(
