@@ -262,7 +262,7 @@ requires-dist = [
     { name = "alembic-postgresql-enum" },
     { name = "apscheduler", specifier = ">=3.6.3" },
     { name = "coverage", marker = "extra == 'dev'" },
-    { name = "fastapi", extras = ["standard"], specifier = ">=0.136.3" },
+    { name = "fastapi", extras = ["standard"], specifier = ">=0.170.3" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28.1" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.1.0" },
     { name = "numpy", specifier = "==2.5.4" },
