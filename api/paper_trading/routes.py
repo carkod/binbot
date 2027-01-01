@@ -10,6 +10,7 @@ from pybinbot import (
     BotPairsList,
     BotResponse,
     BotUpdate,
+    BulkDeleteRequest,
     ExchangeId,
     Status,
 )
@@ -159,6 +160,29 @@ def edit_paper_bot(
         }
         require_paper_market(session, bot_item, changed)
     return edit_configuration(bot_id, bot_item, crud)
+
+
+@paper_trading_blueprint.delete("", response_model=BotResponse)
+def delete_paper_bots(
+    payload: BulkDeleteRequest,
+    session: Session = Depends(get_session),
+    _: UserTokenData = Depends(get_current_user),
+):
+    """Delete closed or never opened bots. The simulated exchange keeps a
+    position per pair, so deleting a bot that holds one would leave it open."""
+    crud = PaperBotCrud(session)
+    for bot_id in payload.ids:
+        bot = crud.get_one(bot_id=bot_id)
+        holds_trade = bot.status in (Status.active, Status.pending) or (
+            bot.status == Status.error and bot.deal.opening_qty > bot.deal.closing_qty
+        )
+        if holds_trade:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Deactivate the {bot.pair} paper bot before deleting it",
+            )
+    crud.delete(bot_ids=payload.ids)
+    return BotResponse(message="Successfully deleted paper bots.")
 
 
 @paper_trading_blueprint.post("/activate/{bot_id}", response_model=BotResponse)

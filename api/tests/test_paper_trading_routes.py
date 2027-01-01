@@ -24,6 +24,7 @@ from sqlmodel import Session, col, delete, func, select
 
 from api.databases.crud.symbols_crud import SymbolsCrud
 from api.databases.tables.bot_table import BotTable, PaperBotTable
+from api.databases.tables.deal_table import PaperDealTable
 from api.databases.tables.order_table import PaperOrderTable
 from api.databases.tables.symbol_exchange_table import SymbolExchangeTable
 from api.databases.tables.symbol_table import SymbolTable
@@ -179,6 +180,44 @@ def test_open_paper_bots_are_limited_by_the_paper_settings(
 
     assert [result["error"] for result in results] == [0, 0, 1]
     assert "limit of 2" in results[2]["message"]
+
+
+def test_only_paper_bots_without_a_trade_can_be_deleted(
+    client: TestClient, market: Market, make_pair
+):
+    idle, trading = create(client, make_pair()), create(client, make_pair())
+    client.post(f"/paper-trading/activate/{trading}")
+
+    refused = client.request("DELETE", "/paper-trading", json={"ids": [idle, trading]})
+
+    assert refused.status_code == 400
+    assert "Deactivate" in refused.json()["detail"]
+    assert get_bot(client, idle)["id"] == idle
+
+    deleted = client.request("DELETE", "/paper-trading", json={"ids": [idle]})
+
+    assert deleted.status_code == 200, deleted.text
+    assert client.get(f"/paper-trading/{idle}").json()["error"] == 1
+
+
+def test_deleting_a_paper_bot_deletes_its_deal_and_orders(
+    client: TestClient, market: Market, make_pair, create_test_tables
+):
+    bot_id = create(client, make_pair())
+    client.post(f"/paper-trading/activate/{bot_id}")
+    client.post(f"/paper-trading/deactivate/{bot_id}")
+    with Session(create_test_tables) as session:
+        bot = session.get(PaperBotTable, UUID(bot_id))
+        assert bot is not None
+        deal_id = bot.deal_id
+        order_ids = [order.id for order in bot.orders]
+    assert len(order_ids) == 2
+
+    client.request("DELETE", "/paper-trading", json={"ids": [bot_id]})
+
+    with Session(create_test_tables) as session:
+        assert session.get(PaperDealTable, deal_id) is None
+        assert [session.get(PaperOrderTable, i) for i in order_ids] == [None, None]
 
 
 def test_paper_bots_need_an_active_futures_symbol(client: TestClient, make_pair):

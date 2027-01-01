@@ -225,11 +225,18 @@ class PaperBotTable(BotTableBase, table=True):
             "lazy": "joined",
             "single_parent": True,
             "order_by": "PaperOrderTable.timestamp",
+            # The ORM would otherwise keep the orders and clear their bot_id.
+            "cascade": "save-update, merge, delete",
         },
     )
     deal_id: Optional[UUID] = Field(
         default=None, foreign_key="paper_deal.id", ondelete="CASCADE", index=True
     )
     deal: PaperDealTable = Relationship(
-        sa_relationship_kwargs={"lazy": "joined", "single_parent": True}
+        sa_relationship_kwargs={
+            "lazy": "joined",
+            "single_parent": True,
+            # The foreign key only cascades from the deal to the bot.
+            "cascade": "save-update, merge, delete",
+        }
     )

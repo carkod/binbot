@@ -135,6 +135,29 @@ test("deactivates an open paper bot after confirmation", async () => {
   );
 });
 
+test("deletes the selected paper bots in bulk", async () => {
+  const { user } = renderAt("/paper-trading");
+
+  await user.click(
+    (await screen.findAllByRole("button", { name: "Select" }))[0],
+  );
+
+  await user.selectOptions(
+    screen.getByLabelText("Select bulk actions"),
+    "delete-selected",
+  );
+
+  await user.click(screen.getByRole("button", { name: "Apply bulk action" }));
+
+  await waitFor(() =>
+    expect(requests).toContainEqual({
+      method: "DELETE",
+      path: "/paper-trading",
+      body: JSON.stringify({ ids: ["paper-1"] }),
+    }),
+  );
+});
+
 test("saves the paper autotrade settings", async () => {
   const { user } = renderAt("/paper-trading");
 
