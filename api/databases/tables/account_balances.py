@@ -1,7 +1,7 @@
 from typing import Optional
 from uuid import UUID, uuid4
-from sqlalchemy import BigInteger, Column
-from pybinbot import timestamp
+from sqlalchemy import BigInteger, Column, Enum
+from pybinbot import ExchangeId, timestamp
 from sqlmodel import Relationship, SQLModel, Field
 
 
@@ -68,6 +68,14 @@ class ConsolidatedBalancesTable(SQLModel, table=True):
     id: int = Field(
         default_factory=timestamp,
         sa_column=Column(BigInteger(), primary_key=True, index=True),
+    )
+    exchange_id: Optional[ExchangeId] = Field(
+        default=None,
+        sa_type=Enum(ExchangeId, name="exchange_id_enum"),
+        description=(
+            "Exchange that holds the funds of this snapshot. None for a snapshot "
+            "stored before the exchange was recorded."
+        ),
     )
     balances: list[BalancesTable] = Relationship(
         sa_relationship_kwargs={"lazy": "joined", "single_parent": True},

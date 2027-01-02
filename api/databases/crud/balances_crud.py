@@ -21,7 +21,7 @@ class BalancesCrud:
             session = independent_session()
         self.session = session
 
-    def _map_kucoin_balance(self, total_balance, ts) -> list:
+    def _map_asset_totals(self, total_balance, ts) -> list:
         """
         Shape of the data returned is different per exchange
         thus the need to map separately
@@ -50,20 +50,21 @@ class BalancesCrud:
         self,
         total_balance,
         total_estimated_fiat: float,
-        exchange_id: ExchangeId = ExchangeId.KUCOIN,
+        exchange_id: ExchangeId,
     ):
         """
         Abstraction to reduce complexity
         updates balances DB collection
         """
         ts = timestamp()
-        if exchange_id == ExchangeId.KUCOIN:
-            balances = self._map_kucoin_balance(total_balance, ts)
-        else:
+        if exchange_id == ExchangeId.BINANCE:
             balances = self._map_binance_balance(total_balance)
+        else:
+            balances = self._map_asset_totals(total_balance, ts)
 
         consolidated_balance_series = ConsolidatedBalancesTable(
             id=ts,
+            exchange_id=exchange_id,
             balances=balances,
             estimated_total_fiat=total_estimated_fiat,
         )
@@ -73,13 +74,15 @@ class BalancesCrud:
         return consolidated_balance_series
 
     def query_balance_series(
-        self, start_date: int = 0, end_date: int = 0
+        self, exchange_id: ExchangeId, start_date: int = 0, end_date: int = 0
     ) -> Sequence[ConsolidatedBalancesTable]:
         """
         Similar to Binance's balance snapshot (that endpoint has too much weight)
         this data is stored daily by store_balance cronjob
         """
-        query = select(ConsolidatedBalancesTable)
+        query = select(ConsolidatedBalancesTable).where(
+            ConsolidatedBalancesTable.exchange_id == exchange_id
+        )
         if start_date > 0:
             query = query.where(ConsolidatedBalancesTable.id >= int(start_date))
         if end_date > 0:

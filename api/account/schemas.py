@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from pybinbot import ExchangeId, StandardResponse
+from pybinbot import ExchangeId, StandardResponse, round_numbers
 from typing import Dict
 
 
@@ -50,17 +50,21 @@ class BalanceSchema(BaseBalance):
     )
     total_deposit: float = Field(
         default=0,
-        description="Aggregated total deposits from KuCoin Futures deposit history",
+        description="Total deposits to the configured exchange, from its ledger",
     )
     exchanges: list[ExchangeBalance] = Field(
         default=[],
         description=(
             "Funds on each exchange with credentials, the configured exchange "
-            "first. The fields above describe the configured exchange only: "
-            "deposits are known for KuCoin alone, so totals across exchanges "
-            "would break the net balance series."
+            "first. The fields above describe the configured exchange only, "
+            "so that the net balance series covers one exchange."
         ),
     )
+
+    def net_of_deposits(self) -> float:
+        """The value that the balance series records: the funds less the
+        deposits, so that a deposit is not counted as a gain."""
+        return round_numbers(self.estimated_total_fiat - self.total_deposit, 4)
 
 
 class KucoinBalanceResponse(StandardResponse):
