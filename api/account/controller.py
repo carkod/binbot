@@ -13,7 +13,10 @@ from kucoin_universal_sdk.generate.account.account import (
 )
 from typing import Dict
 from enum import Enum
-from api.exchange_apis.hyperliquid.account import hyperliquid_futures
+from api.exchange_apis.hyperliquid.account import (
+    hyperliquid_futures,
+    net_usdc_deposits,
+)
 from api.tools.config import Config, ConfigurationError
 
 
@@ -147,10 +150,12 @@ class ConsolidatedAccounts:
         return bank_transfers
 
     def get_total_deposit(self) -> float:
+        if self.autotrade_settings.exchange_id == ExchangeId.HYPERLIQUID:
+            return net_usdc_deposits(hyperliquid_futures(self.config))
         if self.autotrade_settings.exchange_id != ExchangeId.KUCOIN:
             raise NotImplementedError(
-                "Total deposit aggregation is only implemented for KuCoin; "
-                "Hyperliquid deposits cannot be read from the exchange."
+                "Total deposit aggregation is not implemented for "
+                f"{self.autotrade_settings.exchange_id.value}"
             )
 
         bank_transfers = self._get_bank_transfer_entries()
@@ -225,7 +230,10 @@ class ConsolidatedAccounts:
         result.estimated_total_fiat = estimated_total_fiat
         result.fiat_available = fiat_available
         result.fiat_currency = fiat_currency
-        if self.autotrade_settings.exchange_id == ExchangeId.KUCOIN:
+        if self.autotrade_settings.exchange_id in (
+            ExchangeId.KUCOIN,
+            ExchangeId.HYPERLIQUID,
+        ):
             result.total_deposit = self.get_total_deposit()
         else:
             result.total_deposit = 0.0
@@ -278,24 +286,18 @@ class ConsolidatedAccounts:
         return exchanges
 
     def store_balance(self):
-        if self.autotrade_settings.exchange_id == ExchangeId.HYPERLIQUID:
-            raise NotImplementedError(
-                "The stored balance series is net of deposits, and Hyperliquid "
-                "deposits cannot be read from the exchange."
-            )
-        if self.autotrade_settings.exchange_id == ExchangeId.KUCOIN:
-            kucoin_balances = self.get_balance()
+        exchange_id = self.autotrade_settings.exchange_id
+        if exchange_id in (ExchangeId.KUCOIN, ExchangeId.HYPERLIQUID):
+            balance = self.get_balance()
             net_estimated_total_fiat = (
-                kucoin_balances.estimated_total_fiat - kucoin_balances.total_deposit
+                balance.estimated_total_fiat - balance.total_deposit
             )
-            response = self.balances_crud.create_balance_series(
-                kucoin_balances.balances,
+            return self.balances_crud.create_balance_series(
+                balance.balances,
                 round_numbers(net_estimated_total_fiat, 4),
-                exchange_id=ExchangeId.KUCOIN,
+                exchange_id=exchange_id,
             )
-            return response
-        else:
-            return Assets(session=self.session).store_balance()
+        return Assets(session=self.session).store_balance()
 
     def clean_balance_assets(self, bypass: bool = False):
         """

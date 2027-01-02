@@ -21,7 +21,7 @@ class BalancesCrud:
             session = independent_session()
         self.session = session
 
-    def _map_kucoin_balance(self, total_balance, ts) -> list:
+    def _map_asset_totals(self, total_balance, ts) -> list:
         """
         Shape of the data returned is different per exchange
         thus the need to map separately
@@ -57,10 +57,10 @@ class BalancesCrud:
         updates balances DB collection
         """
         ts = timestamp()
-        if exchange_id == ExchangeId.KUCOIN:
-            balances = self._map_kucoin_balance(total_balance, ts)
-        else:
+        if exchange_id == ExchangeId.BINANCE:
             balances = self._map_binance_balance(total_balance)
+        else:
+            balances = self._map_asset_totals(total_balance, ts)
 
         consolidated_balance_series = ConsolidatedBalancesTable(
             id=ts,

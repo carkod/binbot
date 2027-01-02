@@ -6,6 +6,7 @@ import pytest
 
 from api.account.controller import ConsolidatedAccounts
 from api.account.schemas import ExchangeBalance
+from api.databases.crud.balances_crud import BalancesCrud
 from api.databases.tables.autotrade_table import AutotradeTable
 from api.tools.config import ConfigurationError
 from pybinbot import ExchangeId, HyperliquidErrors
@@ -77,6 +78,8 @@ def _controller(exchange_id: ExchangeId) -> ConsolidatedAccounts:
 
 def _hyperliquid_client(available: float = 40.0, equity: float = 55.0) -> MagicMock:
     client = MagicMock()
+    client.account = "0xMe"
+    client.call.return_value = []
     client.get_balance.return_value = SimpleNamespace(
         available=available, equity=equity
     )
@@ -168,9 +171,60 @@ def test_an_exchange_outage_does_not_hide_the_configured_balance():
     assert exchanges == [configured]
 
 
-@pytest.mark.parametrize("action", ["store_balance", "clean_balance_assets"])
-def test_hyperliquid_balance_actions_that_need_deposits_or_fund_moves_raise(action):
+def _record(time: int, **delta) -> dict:
+    return {"time": time, "hash": f"0x{time}", "delta": delta}
+
+
+def _send(time: int, user: str, destination: str, amount: str, token="USDC") -> dict:
+    return _record(
+        time,
+        type="send",
+        user=user,
+        destination=destination,
+        token=token,
+        amount=amount,
+    )
+
+
+def test_hyperliquid_stored_balance_is_net_of_deposits_and_withdrawals():
+    controller = _controller(ExchangeId.HYPERLIQUID)
+    controller.balances_crud = MagicMock()
+    client = _hyperliquid_client(equity=55.0)
+    first_page = [
+        _record(1, type="deposit", usdc="20"),
+        _send(2, "0xother", "0xme", "30"),
+        # Between the account's own DEX balances: not new money.
+        _send(3, "0xme", "0xme", "7"),
+        # Another token is not part of the USDC balance.
+        _send(4, "0xother", "0xme", "9", token="HYPE"),
+    ]
+    second_page = [
+        first_page[-1],
+        _record(5, type="withdraw", usdc="5", fee="1"),
+        _send(6, "0xme", "0xother", "3"),
+        _record(7, type="accountClassTransfer", usdc="8", toPerp=True),
+    ]
+    client.call.side_effect = [first_page, second_page, second_page[-1:]]
+
+    with patch("api.account.controller.hyperliquid_futures", return_value=client):
+        controller.store_balance()
+
+    # 55 equity - (20 + 30 - 5 - 3) added
+    controller.balances_crud.create_balance_series.assert_called_once_with(
+        {"USDC": 55.0}, 13.0, exchange_id=ExchangeId.HYPERLIQUID
+    )
+
+
+def test_a_hyperliquid_balance_series_stores_each_asset():
+    series = BalancesCrud(session=MagicMock()).create_balance_series(
+        {"USDC": 55.0}, 13.0, exchange_id=ExchangeId.HYPERLIQUID
+    )
+
+    assert [(item.asset, item.quantity) for item in series.balances] == [("USDC", 55.0)]
+
+
+def test_moving_funds_on_hyperliquid_raises():
     controller = _controller(ExchangeId.HYPERLIQUID)
 
     with pytest.raises(NotImplementedError):
-        getattr(controller, action)()
+        controller.clean_balance_assets()

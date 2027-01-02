@@ -50,15 +50,14 @@ class BalanceSchema(BaseBalance):
     )
     total_deposit: float = Field(
         default=0,
-        description="Aggregated total deposits from KuCoin Futures deposit history",
+        description="Total deposits to the configured exchange, from its ledger",
     )
     exchanges: list[ExchangeBalance] = Field(
         default=[],
         description=(
             "Funds on each exchange with credentials, the configured exchange "
-            "first. The fields above describe the configured exchange only: "
-            "deposits are known for KuCoin alone, so totals across exchanges "
-            "would break the net balance series."
+            "first. The fields above describe the configured exchange only, "
+            "so that the net balance series covers one exchange."
         ),
     )
 
