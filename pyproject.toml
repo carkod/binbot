@@ -40,7 +40,7 @@ dev = [
     "types-python-dateutil",
     "httpx>=0.28.1",
     "mypy>=2.1.0",
-    "ruff==0.17.4",
+    "ruff==0.17.8",
 ]
 
 [tool.ruff.lint]
