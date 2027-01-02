@@ -44,6 +44,16 @@ export const paperTradingApiSlice = userApiSlice.injectEndpoints({
       invalidatesTags: ["paper-bots"],
       transformResponse: toEditedBot,
     }),
+    deletePaperBots: build.mutation<void, string[]>({
+      queryFn: (ids, api, extraOptions) =>
+        userMutationQuery<void>(
+          { url: PAPER_BOTS_URL, method: "DELETE", body: { ids } },
+          api,
+          extraOptions,
+          "Deleting paper bots failed",
+        ),
+      invalidatesTags: ["paper-bots"],
+    }),
     activatePaperBot: build.mutation<BotDetailsState, string>({
       queryFn: (id, api, extraOptions) =>
         postBotAction(
@@ -87,6 +97,7 @@ export const {
   useGetPaperBotsQuery,
   useGetPaperBotQuery,
   useDeactivatePaperBotMutation,
+  useDeletePaperBotsMutation,
   useGetPaperSettingsQuery,
   useEditPaperSettingsMutation,
 } = paperTradingApiSlice;

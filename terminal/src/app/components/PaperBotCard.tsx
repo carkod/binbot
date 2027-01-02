@@ -7,12 +7,18 @@ import BotCard from "./BotCard";
 
 type PaperBotCardProps = {
   bot: Bot;
+  botIndex: number;
+  selectedCards: string[];
+  handleSelection: (id: string) => void;
   handleDeactivate: (id: string) => void;
 };
 
 /** A bot card with the P&L of a closed trade net of fees and funding. */
 export default function PaperBotCard({
   bot,
+  botIndex,
+  selectedCards,
+  handleSelection,
   handleDeactivate,
 }: PaperBotCardProps) {
   const netPnl =
@@ -21,6 +27,9 @@ export default function PaperBotCard({
   return (
     <BotCard
       bot={bot}
+      botIndex={botIndex}
+      selectedCards={selectedCards}
+      handleSelection={handleSelection}
       detailPath={`/paper-trading/${bot.id}`}
       handleDeactivate={handleDeactivate}
       profit={netPnl?.percent}
