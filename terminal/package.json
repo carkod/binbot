@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@mantine/core": "^9.8.1",
-    "@mantine/dates": "^9.8.1",
+    "@mantine/dates": "^9.9.3",
     "@mantine/hooks": "^9.8.1",
     "@reduxjs/toolkit": "^2.0.1",
     "binbot-charts": "^0.18.5",
