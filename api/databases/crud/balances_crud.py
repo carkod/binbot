@@ -50,7 +50,7 @@ class BalancesCrud:
         self,
         total_balance,
         total_estimated_fiat: float,
-        exchange_id: ExchangeId = ExchangeId.KUCOIN,
+        exchange_id: ExchangeId,
     ):
         """
         Abstraction to reduce complexity
@@ -64,6 +64,7 @@ class BalancesCrud:
 
         consolidated_balance_series = ConsolidatedBalancesTable(
             id=ts,
+            exchange_id=exchange_id,
             balances=balances,
             estimated_total_fiat=total_estimated_fiat,
         )
@@ -73,13 +74,15 @@ class BalancesCrud:
         return consolidated_balance_series
 
     def query_balance_series(
-        self, start_date: int = 0, end_date: int = 0
+        self, exchange_id: ExchangeId, start_date: int = 0, end_date: int = 0
     ) -> Sequence[ConsolidatedBalancesTable]:
         """
         Similar to Binance's balance snapshot (that endpoint has too much weight)
         this data is stored daily by store_balance cronjob
         """
-        query = select(ConsolidatedBalancesTable)
+        query = select(ConsolidatedBalancesTable).where(
+            ConsolidatedBalancesTable.exchange_id == exchange_id
+        )
         if start_date > 0:
             query = query.where(ConsolidatedBalancesTable.id >= int(start_date))
         if end_date > 0:

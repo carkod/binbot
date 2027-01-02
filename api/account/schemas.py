@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from pybinbot import ExchangeId, StandardResponse
+from pybinbot import ExchangeId, StandardResponse, round_numbers
 from typing import Dict
 
 
@@ -60,6 +60,11 @@ class BalanceSchema(BaseBalance):
             "so that the net balance series covers one exchange."
         ),
     )
+
+    def net_of_deposits(self) -> float:
+        """The value that the balance series records: the funds less the
+        deposits, so that a deposit is not counted as a gain."""
+        return round_numbers(self.estimated_total_fiat - self.total_deposit, 4)
 
 
 class KucoinBalanceResponse(StandardResponse):

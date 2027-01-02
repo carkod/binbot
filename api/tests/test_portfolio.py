@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete
 from sqlmodel import Session
 
+from api.account.schemas import BalanceSchema
 from api.databases.tables.account_balances import ConsolidatedBalancesTable
 from api.portfolio.controller import PortfolioController
 
@@ -39,6 +40,7 @@ def test_get_benchmark_series(
             session.add(
                 ConsolidatedBalancesTable(
                     id=balance_id,
+                    exchange_id=ExchangeId.BINANCE,
                     balances=[],
                     estimated_total_fiat=estimated_total_fiat,
                 )
@@ -86,8 +88,8 @@ def test_get_benchmark_series(
         ),
         patch(
             "api.portfolio.controller.ConsolidatedAccounts.get_balance",
-            return_value=SimpleNamespace(
-                estimated_total_fiat=130.0,
+            return_value=BalanceSchema(
+                estimated_total_fiat=135.0,
                 total_deposit=5.0,
             ),
         ),
@@ -113,6 +115,7 @@ def test_get_benchmark_series(
 
 def test_benchmark_releases_read_transaction_before_exchange_request() -> None:
     controller = PortfolioController.__new__(PortfolioController)
+    controller.exchange = ExchangeId.KUCOIN
     session = MagicMock()
     controller.session = session
     controller.balances_crud = MagicMock()
@@ -160,6 +163,7 @@ def test_benchmark_releases_read_transaction_before_exchange_request() -> None:
 
 def test_benchmark_requests_candles_covering_newest_and_oldest_snapshot():
     controller = PortfolioController.__new__(PortfolioController)
+    controller.exchange = ExchangeId.KUCOIN
     controller.session = MagicMock()
     newest = 1_728_648_000_000
     oldest = newest - 3 * 86_400_000
@@ -188,6 +192,7 @@ def test_portfolio_return_uses_previous_balance_and_handles_zero(
     previous, current, expected
 ):
     controller = PortfolioController.__new__(PortfolioController)
+    controller.exchange = ExchangeId.KUCOIN
     controller.session = MagicMock()
     controller.balances_crud = MagicMock()
     controller.balances_crud.query_balance_series.return_value = [

@@ -1,0 +1,203 @@
+"""The funds on KuCoin, a centralised exchange.
+
+KuCoin splits the funds between account types, holds several currencies and
+records fiat bank deposits in the spot ledger.
+"""
+
+from enum import Enum
+
+from kucoin_universal_sdk.generate.account.account import GetSpotLedgerItems
+from pybinbot import ExchangeId, KucoinApi, KucoinFutures
+from pybinbot.shared.enums import KucoinKlineIntervals
+
+from api.account.schemas import ExchangeBalance, KucoinBalance
+from api.tools.config import Config
+
+
+class KucoinAccount:
+    PAGINATION_PAGE_SIZE = 500
+    BANK_TRANSFER_CURRENCIES = frozenset({"EUR", "GBP"})
+    HISTORICAL_RATE_INTERVAL = KucoinKlineIntervals.ONE_HOUR.value
+
+    def __init__(self, config: Config, fiat: str):
+        self.fiat = fiat
+        self.kucoin_api = KucoinApi(
+            key=config.kucoin_key,
+            secret=config.kucoin_secret,
+            passphrase=config.kucoin_passphrase,
+        )
+        self.kucoin_futures_api = KucoinFutures(
+            key=config.kucoin_key,
+            secret=config.kucoin_secret,
+            passphrase=config.kucoin_passphrase,
+        )
+        self._historical_rate_cache: dict[tuple[str, int], float] = {}
+
+    def get_balance_by_type(self) -> KucoinBalance:
+        """
+        Get balances grouped by account type for KuCoin exchange
+        """
+        balances_by_type = self.kucoin_api.get_account_balance_by_type()
+        futures_balances = self.kucoin_futures_api.get_futures_balance(self.fiat)
+
+        fiat_available = futures_balances.available_balance
+        estimated_total_fiat = futures_balances.account_equity
+
+        result_balances: dict[str, dict[str, float]] = {}
+
+        for account_type, balances in balances_by_type.items():
+            account_type_str = (
+                account_type.value if isinstance(account_type, Enum) else account_type
+            )
+            for key, value in balances.items():
+                if float(value["balance"]) > 0:
+                    if key == self.fiat:
+                        fiat_available += float(value["balance"])
+                    # we don't want to convert USDC, TUSD or USDT to itself
+                    if key != self.fiat:
+                        if key in ["EUR", "GBP", "AUD", "JPY"]:
+                            rate = self.kucoin_api.get_ticker_price(
+                                f"{self.fiat}-{key}"
+                            )
+                            estimated_total_fiat += float(value["balance"]) / float(
+                                rate
+                            )
+                        else:
+                            rate = self.kucoin_api.get_ticker_price(
+                                f"{key}-{self.fiat}"
+                            )
+                            estimated_total_fiat += float(value["balance"]) * float(
+                                rate
+                            )
+                    else:
+                        estimated_total_fiat += float(value["balance"])
+
+                    # Accumulate balances without overwriting other account types
+                    result_balances.setdefault(account_type_str, {})[key] = float(
+                        value["balance"]
+                    )
+
+        return KucoinBalance(
+            balances=result_balances,
+            estimated_total_fiat=estimated_total_fiat,
+            fiat_available=fiat_available,
+            fiat_currency=self.fiat,
+        )
+
+    def get_balance(self) -> ExchangeBalance:
+        """The balance of each asset, added across the account types."""
+        by_type = self.get_balance_by_type()
+        totals: dict[str, float] = {}
+        for balances in by_type.balances.values():
+            for asset, balance in balances.items():
+                totals[asset] = totals.get(asset, 0) + balance
+
+        return ExchangeBalance(
+            exchange_id=ExchangeId.KUCOIN,
+            balances=totals,
+            estimated_total_fiat=by_type.estimated_total_fiat,
+            fiat_available=by_type.fiat_available,
+            fiat_currency=self.fiat,
+        )
+
+    def get_total_deposit(self) -> float:
+        """All the fiat bank deposits, in the trading fiat."""
+        return self._sum_deposit_entries(self._get_bank_transfer_entries())
+
+    @staticmethod
+    def _extract_entry_timestamp(entry: GetSpotLedgerItems) -> int | None:
+        return int(entry.created_at) if entry.created_at is not None else None
+
+    def _get_historical_ticker_price(
+        self, symbol: str, timestamp_ms: int | None
+    ) -> float:
+        if timestamp_ms is None:
+            return float(self.kucoin_api.get_ticker_price(symbol))
+
+        interval_ms = KucoinKlineIntervals.get_interval_ms(
+            self.HISTORICAL_RATE_INTERVAL
+        )
+        candle_open_ms = timestamp_ms - (timestamp_ms % interval_ms)
+        cache_key = (symbol, candle_open_ms)
+        cached = self._historical_rate_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        klines = self.kucoin_api.get_ui_klines(
+            symbol=symbol,
+            interval=self.HISTORICAL_RATE_INTERVAL,
+            limit=1,
+            start_time=candle_open_ms,
+            end_time=candle_open_ms + interval_ms,
+        )
+
+        if klines:
+            price = float(klines[-1][4])
+        else:
+            price = float(self.kucoin_api.get_ticker_price(symbol))
+
+        self._historical_rate_cache[cache_key] = price
+        return price
+
+    def _convert_amount_to_fiat(
+        self, currency: str | None, amount: float, timestamp_ms: int | None = None
+    ) -> float:
+        if amount <= 0 or not currency:
+            return 0.0
+
+        if currency == self.fiat:
+            return amount
+
+        if currency in ["EUR", "GBP", "AUD", "JPY"]:
+            rate = self._get_historical_ticker_price(
+                f"{self.fiat}-{currency}",
+                timestamp_ms=timestamp_ms,
+            )
+            return amount / float(rate)
+
+        rate = self._get_historical_ticker_price(
+            f"{currency}-{self.fiat}",
+            timestamp_ms=timestamp_ms,
+        )
+        return amount * float(rate)
+
+    def _sum_deposit_entries(
+        self,
+        entries: list[GetSpotLedgerItems],
+    ) -> float:
+        total = 0.0
+
+        for entry in entries:
+            timestamp_ms = self._extract_entry_timestamp(entry)
+            total += self._convert_amount_to_fiat(
+                entry.currency,
+                float(entry.amount or 0),
+                timestamp_ms=timestamp_ms,
+            )
+
+        return total
+
+    def _get_bank_transfer_entries(self) -> list[GetSpotLedgerItems]:
+        page = 1
+        bank_transfers: list[GetSpotLedgerItems] = []
+
+        while True:
+            response = self.kucoin_api.get_spot_ledger(
+                current_page=page,
+                page_size=self.PAGINATION_PAGE_SIZE,
+            )
+
+            bank_transfers.extend(
+                entry
+                for entry in (response.items or [])
+                if entry.currency in self.BANK_TRANSFER_CURRENCIES
+                and str(entry.account_type or "").upper() == "MAIN"
+                and str(entry.biz_type or "").lower() == "fiat deposit"
+            )
+
+            if page >= max(int(response.total_page or 1), 1):
+                break
+
+            page += 1
+
+        return bank_transfers

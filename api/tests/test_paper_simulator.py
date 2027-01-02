@@ -114,7 +114,8 @@ class Market:
             ]
 
         for name, fake in (
-            ("get_contract_spec", contract_spec),
+            # The client formats orders from these rules too.
+            ("_contract_rules", contract_spec),
             ("get_order_book", order_book),
             ("get_ui_klines", klines),
             ("get_public_funding_history", funding),

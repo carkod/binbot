@@ -63,9 +63,7 @@ class PortfolioController:
         balances: list[float],
     ) -> None:
         current_balance = ConsolidatedAccounts(session=self.session).get_balance()
-        live_estimated_total_fiat = round_numbers(
-            current_balance.estimated_total_fiat, 4
-        )
+        live_estimated_total_fiat = current_balance.net_of_deposits()
         live_btc_price = float(self.api.get_ticker_price(self.benchmark_symbol))
         live_timestamp = int(datetime.now().timestamp() * 1000)
 
@@ -119,6 +117,7 @@ class PortfolioController:
         """
 
         balance_series = self.balances_crud.query_balance_series(
+            exchange_id=self.exchange,
             start_date=start_date,
             end_date=end_date,
         )

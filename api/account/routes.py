@@ -47,7 +47,7 @@ def get_balance_by_type(
     _: UserTokenData = Depends(get_current_user),
 ):
     accounts = ConsolidatedAccounts(session=session)
-    data = accounts.get_kucoin_balances_by_type()
+    data = accounts.kucoin.get_balance_by_type()
     return {
         "data": data,
         "message": f"Successfully retrieved {accounts.autotrade_settings.exchange_id.name} balance.",
@@ -55,11 +55,13 @@ def get_balance_by_type(
 
 
 @account_blueprint.get("/store-balance", tags=["assets"])
-def store_balance(session: Session = Depends(get_session)):
+def store_balance(
+    session: Session = Depends(get_session),
+    _: UserTokenData = Depends(get_current_user),
+):
     """
-    Internally used to store balance data,
-    no need for authentication, as it also needs
-    API keys for third party exchange APIs
+    Stores a balance snapshot now. The daily cron job does not use this route:
+    it calls ConsolidatedAccounts.store_balance.
     """
     accounts = ConsolidatedAccounts(session=session)
     data = accounts.store_balance()

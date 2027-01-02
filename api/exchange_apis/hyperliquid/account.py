@@ -19,10 +19,6 @@ DAY_MS = 24 * 60 * 60 * 1000
 # Warn once two weeks ahead, then every day from three days ahead.
 EARLY_WARNING_DAYS = 14
 DAILY_WARNING_DAYS = 3
-# Ledger records that move funds from one address to another.
-TRANSFER_TYPES = frozenset(
-    {"send", "spotTransfer", "internalTransfer", "subAccountTransfer"}
-)
 
 
 def hyperliquid_futures(config: Config) -> HyperliquidFutures:
@@ -31,53 +27,6 @@ def hyperliquid_futures(config: Config) -> HyperliquidFutures:
     return HyperliquidFutures(
         account_address=config.hyperliquid_account_address,
         api_private_key=config.hyperliquid_api_private_key,
-    )
-
-
-def usdc_ledger_flow(delta: dict, account: str) -> float:
-    """The USDC that one ledger record adds to the account (positive) or
-    takes from it (negative). Trading results and moves between the account's
-    own balances give 0."""
-    match delta["type"]:
-        case "deposit" | "vaultDistribution":
-            return float(delta["usdc"])
-        case "withdraw" | "vaultDeposit" | "vaultCreate":
-            return -float(delta["usdc"])
-        case "vaultWithdraw":
-            return float(delta["netWithdrawnUsd"])
-        case kind if kind in TRANSFER_TYPES:
-            # send and spotTransfer name the token; the others are USDC only.
-            if delta.get("token", "USDC") != "USDC":
-                return 0.0
-            received = delta["destination"].lower() == account.lower()
-            sent = delta["user"].lower() == account.lower()
-            amount = float(delta["usdc"] if "usdc" in delta else delta["amount"])
-            return amount * (received - sent)
-        case _:
-            return 0.0
-
-
-def net_usdc_deposits(client: HyperliquidFutures) -> float:
-    """All the USDC added to the account, less all the USDC taken out.
-
-    The ledger answers in time order and limits the length of one response,
-    so read from the last record's time until no new record comes back."""
-    records: dict[tuple, dict] = {}
-    start_time = 0
-    while True:
-        page = client.call(
-            client.info.user_non_funding_ledger_updates, client.account, start_time
-        )
-        new_records = {
-            (row["time"], row["hash"], str(row["delta"])): row for row in page
-        }
-        if new_records.keys() <= records.keys():
-            break
-        records.update(new_records)
-        start_time = page[-1]["time"]
-
-    return sum(
-        usdc_ledger_flow(row["delta"], client.account) for row in records.values()
     )
 
 
