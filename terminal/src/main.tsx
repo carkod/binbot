@@ -4,7 +4,6 @@ import "@mantine/dates/styles.css";
 import { MotionConfig } from "motion/react";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import "react-toastify/dist/ReactToastify.css";
 import App from "./App";
 import "./styles/terminal.css";
 import { theme } from "./theme";
