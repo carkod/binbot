@@ -23,6 +23,11 @@ from pybinbot import (
 from sqlalchemy import or_
 from sqlmodel import Session, col, func, select
 
+from api.databases.crud.bot_crud import (
+    ACTIVE_BOT_STATUSES,
+    BotTableCrud,
+    require_live_bot_slot,
+)
 from api.tools.utils import submission_guard
 
 if TYPE_CHECKING:
@@ -137,9 +142,9 @@ class ConditionalEntry:
     def arm(self) -> BotModel:
         """Mark a manually activated candidate pending before its first submission.
 
-        Persisting `pending` first lets streaming retry the submission when no
-        execution slot is free yet. Streaming itself never calls this: a stale
-        worker must not revive a candidate that was deactivated meanwhile.
+        A new live candidate must have a slot before it becomes pending.
+        Streaming can retry submission for a pending candidate. It never arms
+        one, so a stale worker cannot revive a deactivated bot.
         """
         with self.entry_submission(check_capacity=False) as (bot, session):
             self.execution.active_bot = bot
@@ -151,9 +156,15 @@ class ConditionalEntry:
             if bot.deal.entry_client_oid is None and not bot.orders:
                 # A pending bot blocks an exchange change and cannot be
                 # deactivated on another exchange, so check before arming.
-                mismatch = self.execution.settings_crud(session).venue_mismatch(
-                    bot.exchange_id
-                )
+                settings = self.execution.settings_crud(session)
+                if (
+                    self.execution.crud_class is BotTableCrud
+                    and bot.status not in ACTIVE_BOT_STATUSES
+                ):
+                    require_live_bot_slot(
+                        session, settings.get_settings().max_active_autotrade_bots
+                    )
+                mismatch = settings.venue_mismatch(bot.exchange_id)
                 if mismatch:
                     raise BinbotErrors(mismatch)
                 if timestamp() >= bot.entry_expires_at:

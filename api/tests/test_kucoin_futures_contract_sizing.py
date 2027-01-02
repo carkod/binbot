@@ -54,9 +54,14 @@ _sizing_bots: dict = {}
 @pytest.fixture(autouse=True)
 def isolate_entry_submission(monkeypatch):
     _sizing_bots.clear()
+    session = Mock()
+    session.exec.return_value.one.return_value = 0
+    settings = session.exec.return_value.first.return_value
+    settings.max_active_autotrade_bots = 1
+    settings.exchange_id = ExchangeId.KUCOIN
     monkeypatch.setattr(
         "api.deals.futures.futures_deal.submission_guard",
-        lambda bot_id, _crud: nullcontext((_sizing_bots[bot_id], None)),
+        lambda bot_id, _crud: nullcontext((_sizing_bots[bot_id], session)),
     )
     conditional_entry = Mock(
         side_effect=AssertionError(

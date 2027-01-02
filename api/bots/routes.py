@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from time import time
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.encoders import jsonable_encoder
@@ -27,12 +28,18 @@ from api.bots.handlers import (
     edit_configuration,
     inactive_symbol_message,
 )
-from api.databases.crud.bot_crud import BotTableCrud
+from api.databases.crud.bot_crud import (
+    ACTIVE_BOT_STATUSES,
+    BotTableCrud,
+    LiveBotCapacityError,
+    require_live_bot_slot,
+)
 from api.databases.crud.autotrade_crud import AutotradeCrud
 from api.databases.crud.grid_ladder_crud import GridLadderCrud
 from api.databases.utils import get_session
 from api.deals.gateway import DealGateway
 from api.user.services.auth import get_current_user
+from api.tools.utils import submission_lock
 from uuid import UUID
 
 bot_blueprint = APIRouter()
@@ -223,7 +230,15 @@ def create_bot(
             detail="An active grid ladder already exists for this symbol",
         )
 
-    bot_row = crud.create(bot_item)
+    takes_slot = bot_item.status in ACTIVE_BOT_STATUSES
+    try:
+        with submission_lock(session) if takes_slot else nullcontext():
+            if takes_slot:
+                settings = AutotradeCrud(session).get_settings()
+                require_live_bot_slot(session, settings.max_active_autotrade_bots)
+            bot_row = crud.create(bot_item)
+    except LiveBotCapacityError as error:
+        return BotResponse(message=str(error), error=1)
     bot_model = BotModel.dump_from_table(bot_row)
     return BotResponse(message="Successfully created one bot.", data=bot_model)
 

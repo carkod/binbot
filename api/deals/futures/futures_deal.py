@@ -20,6 +20,11 @@ from pybinbot import (
     round_numbers,
 )
 
+from api.databases.crud.bot_crud import (
+    ACTIVE_BOT_STATUSES,
+    BotTableCrud,
+    require_live_bot_slot,
+)
 from api.deals.conditional_entry import ConditionalEntry
 from api.deals.futures.entry_pricing import EntryPricing
 from api.deals.futures.order_execution import OrderExecution
@@ -196,7 +201,15 @@ class FuturesPositionDeal(OrderExecution):
                     return bot
                 order, contracts, entry_limit_price = restored
             else:
-                mismatch = self.settings_crud(session).venue_mismatch(bot.exchange_id)
+                settings = self.settings_crud(session)
+                if (
+                    self.crud_class is BotTableCrud
+                    and bot.status not in ACTIVE_BOT_STATUSES
+                ):
+                    require_live_bot_slot(
+                        session, settings.get_settings().max_active_autotrade_bots
+                    )
+                mismatch = settings.venue_mismatch(bot.exchange_id)
                 if mismatch:
                     raise BinbotErrors(mismatch)
                 if bot.fiat_order_size <= 0:
@@ -528,6 +541,18 @@ class FuturesPositionDeal(OrderExecution):
         ):
             raise BinbotErrors(
                 "This conditional entry has expired. Create a new bot to submit another order."
+            )
+
+        # A finished entry with no fill has no order left to wait for. Saving it
+        # as pending would take a live slot that nothing releases.
+        if (
+            base_order is not None
+            and base_order.status
+            in {OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.REJECTED}
+            and self.active_bot.deal.opening_price == 0
+        ):
+            raise BinbotErrors(
+                "This entry ended without a fill. Create a new bot to submit another order."
             )
 
         if not base_order:
